@@ -189,8 +189,11 @@ export default function AddLiquidity() {
 
   return (
     <div className="mx-auto flex max-w-[520px] flex-col gap-3 px-4 py-8">
-      <div className="flex items-center justify-between">
-        <h1 className="page-h">New position</h1>
+      <div className="mb-2 flex items-end justify-between">
+        <div>
+          <div className="eyebrow mb-3">Liquidity</div>
+          <h1 className="page-h sm">New <em>position.</em></h1>
+        </div>
         <button className="text-[13px] text-[var(--muted)] hover:text-[var(--ink)]" onClick={() => router.push("/pool")}>
           Cancel
         </button>

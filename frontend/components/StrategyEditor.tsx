@@ -69,6 +69,7 @@ import {
   describeAction,
   describeLane,
   describeTrigger,
+  materialize,
   emptyLane,
   get,
   has,
@@ -380,8 +381,8 @@ export default function StrategyEditor(p: StrategyEditorProps) {
         <button className="ed-icon" onClick={p.onClose} aria-label="Back" title="Back">
           <ArrowLeft className="h-4 w-4" />
         </button>
-        <div className="min-w-0 flex-1 truncate text-[14px] font-semibold">
-          {pool.base.symbol} / {pool.quote.symbol} <span className="font-normal text-[var(--muted)]">· strategy</span>
+        <div className="min-w-0 flex-1 truncate text-[14px] font-semibold max-[400px]:invisible">
+          {pool.base.symbol} / {pool.quote.symbol} <span className="font-normal text-[var(--muted)] max-sm:hidden">· strategy</span>
         </div>
         {!empty && (
           <Pop
@@ -412,13 +413,14 @@ export default function StrategyEditor(p: StrategyEditorProps) {
           <AdvancedFields value={advanced} onChange={setAdvanced} />
         </Pop>
         {p.range && (
-          <button className="ed-ghost" disabled={empty || !isValid(v)} onClick={() => setBacktest(true)} title="Replay real swap history with this strategy">
+          <button className="ed-ghost" disabled={empty || !isValid(v)} onClick={() => setBacktest(true)} title="Replay real swap history with this strategy" aria-label="Backtest">
             <LineChartIcon className="h-4 w-4" />
             <span className="max-sm:hidden">Backtest</span>
           </button>
         )}
         <button className="btn btn-dark !px-4 !py-2 text-[13px]" disabled={p.busy || empty || !isValid(v)} onClick={() => p.onSave(rules, advanced)}>
-          {p.saveLabel}
+          <span className="max-sm:hidden">{p.saveLabel}</span>
+          <span className="sm:hidden">Save</span>
         </button>
       </header>
 
@@ -521,7 +523,7 @@ function Pop({
         aria-label={iconOnly ? title : undefined}
       >
         <Icon className="h-3.5 w-3.5" />
-        {!iconOnly && label}
+        {!iconOnly && <span className="max-sm:hidden">{label}</span>}
       </button>
       {open && (
         <div className="ed-menu !w-[340px] !p-4" role="dialog" aria-label={title}>
@@ -544,9 +546,9 @@ function TemplatesMenu({ items, current, onPick }: { items: { id: string; name: 
     return () => window.removeEventListener("mousedown", away);
   }, [open]);
   return (
-    <div ref={ref} className="relative max-md:hidden">
-      <button className="ed-ghost" onClick={() => setOpen((o) => !o)} aria-haspopup="menu" aria-expanded={open}>
-        <LayoutTemplate className="h-4 w-4" /> Templates <ChevronDown className="h-3.5 w-3.5 opacity-60" />
+    <div ref={ref} className="relative shrink-0">
+      <button className="ed-ghost" onClick={() => setOpen((o) => !o)} aria-haspopup="menu" aria-expanded={open} aria-label="Templates" title="Templates">
+        <LayoutTemplate className="h-4 w-4" /> <span className="max-md:hidden">Templates</span> <ChevronDown className="h-3.5 w-3.5 opacity-60 max-md:hidden" />
       </button>
       {open && (
         <div className="ed-menu" role="menu">
@@ -596,6 +598,13 @@ type ColumnProps = {
   backLocked: boolean;
 };
 
+/** "Back in my range" is a fixed price, set from the range when the strategy is saved: show it. */
+function backAt(pool: Pool, rules: Rules, backId: LaneId, ticks?: [number, number]): string | undefined {
+  if (!rules.plan?.back[backId].trigger?.backIn || !ticks) return undefined;
+  const t = materialize(pool, rules, ticks).plan!.back[backId].trigger!;
+  return `${backId === "up" ? "Above" : "Below"} ${fmt(t.price ?? 0)} ${pool.quote.symbol}, fixed when you save`;
+}
+
 function Column(c: ColumnProps) {
   const { lane, pool, rules } = c;
   const L = rules[lane];
@@ -607,7 +616,7 @@ function Column(c: ColumnProps) {
   const locked = c.moved; // the position's own sides wait while the money is moved
   const Icon = up ? ArrowUpRight : ArrowDownRight;
 
-  const cards: { id: CardId; kicker: string; title: string; headline?: string; sub?: string; icon: LucideIcon; tone?: "when" | "move"; warn?: string; body: React.ReactNode; remove?: () => void; editable?: boolean }[] = [];
+  const cards: { id: CardId; kicker: string; title: string; headline?: string; sub?: string; note?: string; icon: LucideIcon; tone?: "when" | "move"; warn?: string; body: React.ReactNode; remove?: () => void; editable?: boolean }[] = [];
   const update = (fn: (l: Lane) => Lane) => c.setLane(lane, fn);
   const num = (s: string) => (s === "" ? NaN : Number(s));
 
@@ -699,6 +708,7 @@ function Column(c: ColumnProps) {
       id: { lane, part: "back" },
       kicker: "Come back when",
       title: B.trigger ? describeTrigger(pool, backId, B.trigger) : "Choose when",
+      note: backAt(pool, rules, backId, c.ticks),
       icon: RotateCcw,
       tone: "move",
       warn: B.trigger ? c.v[backId === "down" ? "backDown" : "backUp"][0] : "Set when the money comes back",
@@ -773,6 +783,7 @@ function Column(c: ColumnProps) {
               <span className="min-w-0 flex-1">
                 <span className="block text-[11.5px] text-[var(--muted)]">{card.kicker}</span>
                 <span className="line-clamp-2 block text-[13.5px] font-medium leading-snug text-[var(--ink)]">{card.headline ?? card.title}</span>
+                {card.note && <span className="mt-0.5 block text-[11.5px] text-[var(--glow)]">{card.note}</span>}
               </span>
               {card.warn && (
                 <span className="fl-warn" title={card.warn}>

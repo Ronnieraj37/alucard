@@ -53,11 +53,13 @@ export default function Docs() {
     <div className="mx-auto max-w-[1200px] px-4">
       {/* hero */}
       <div className="border-b border-[var(--line)] pb-6 pt-8">
-        <div className="flex items-center gap-2 text-[13px] font-medium text-[var(--accent-ink)]">
-          <BookOpen className="h-4 w-4" /> Documentation
+        <div className="eyebrow flex items-center gap-2">
+          <BookOpen className="h-3.5 w-3.5" /> Documentation
         </div>
-        <h1 className="mt-1 text-[34px] font-semibold tracking-tight">How {APP_NAME} works</h1>
-        <p className="mt-1 max-w-[620px] text-[15px] text-[var(--muted)]">
+        <h1 className="page-h mt-3">
+          How {APP_NAME} <em>works.</em>
+        </h1>
+        <p className="mt-3 max-w-[620px] text-[15px] text-[var(--muted)]">
           How to swap, place limit orders and put a strategy on your liquidity, and how it all works inside: contracts, storage, encodings, formulas and APIs.
         </p>
       </div>

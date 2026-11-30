@@ -64,8 +64,9 @@ export default function Keeper() {
     <div className="mx-auto flex max-w-[760px] flex-col gap-4 px-4 py-8">
       <div className="flex items-start gap-3">
         <div>
-          <h1 className="page-h">Keeper</h1>
-          <div className="page-sub">Anyone can run a ready step and earn its fee. Bots do it all day; you can too.</div>
+          <div className="eyebrow mb-3">Earn fees</div>
+          <h1 className="page-h">The <em>keeper.</em></h1>
+          <div className="page-sub mt-3">Anyone can run a ready step and earn its fee. Bots do it all day; you can too.</div>
         </div>
         <button className="btn btn-light ml-auto !p-2" onClick={() => q.refetch()} title="Refresh">
           <RefreshCw className={`h-4 w-4 ${q.isFetching ? "animate-spin" : ""}`} />

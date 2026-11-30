@@ -4,7 +4,7 @@ import { ArrowLeftRight, Bot, FlaskConical, Layers, LineChart, ShieldCheck, Spar
 import Link from "next/link";
 import { DEPLOYMENTS } from "@/lib/deployments";
 import { POOLS } from "@/lib/pools";
-import { Callout, Cards, Code, Dev, Kbd, Section, Steps } from "./ui";
+import { Callout, Cards, Code, Dev, Kbd, Section, Shot, Steps } from "./ui";
 import { Architecture, BitMap, Decoder, RangeSides } from "./visuals";
 
 const A = ({ a, explorer }: { a: string; explorer: string }) => (
@@ -38,6 +38,11 @@ export const SECTIONS: DocSection[] = [
             Dune, via The Block
           </a>
           ).
+        </p>
+        <p>
+          <strong>Why is it so common?</strong> A Uniswap position has two buttons: add and remove. There is nothing to set and nothing to trigger, so
+          nothing happens unless you are watching. Uniswap v4 changes that: a <strong>hook</strong> is code that runs with the pool, so when something runs,
+          and how, can both be defined. That is what Alucard is built on.
         </p>
         <p>
           Some apps add a stop-loss, a limit order or auto-compounding: a few fixed buttons. Alucard lets you write the plan you actually want, as a{" "}
@@ -135,6 +140,7 @@ export const SECTIONS: DocSection[] = [
           Type an amount and the app asks Uniswap’s quoter for the best price across the pools of that pair. When a pair has more than one pool you can pick
           the route; swaps in pools that use Alucard’s hook also fill limit orders and move the prices strategies watch. Swaps accept up to 0.5% slippage.
         </p>
+        <Shot src="/shots/swap.jpg" alt="The swap page" />
         <Dev>
           <p>
             Quotes: Uniswap v4 <code>V4Quoter.quoteExactInputSingle</code> via <code>eth_call</code> (the quoter is not a view function). Swaps: hookmate
@@ -201,10 +207,12 @@ export const SECTIONS: DocSection[] = [
             </>,
           ]}
         />
+        <Shot src="/shots/new-position.jpg" alt="The new position page" />
         <p>
           Plain positions are ordinary Uniswap NFTs in your wallet. Positions with a strategy are held by the Alucard contract for you; you can edit the
           strategy or withdraw everything at any time from <Link href="/pool">Pool</Link>.
         </p>
+        <Shot src="/shots/position.jpg" alt="A position with a strategy" caption="A position page says in one line what it is doing and what it watches, and when each side last ran." />
         <Dev>
           <p>
             No strategy: <code>PositionManager.modifyLiquidities</code> with <code>MINT_POSITION, SETTLE_PAIR, SWEEP</code> through Permit2. With one:{" "}
@@ -222,6 +230,7 @@ export const SECTIONS: DocSection[] = [
     render: () => (
       <Section id="strategies" title="Strategies" lead="Two sides: what happens if the price falls, and what happens if it rises. Each side is: when this is true, do these steps.">
         <RangeSides />
+        <Shot src="/shots/editor.jpg" alt="The strategy builder: the position at the top, a plan for a fall and one for a rise" caption="The builder with the “move to another pool while out of range” template. Each card is one step; click it to open its settings." />
         <p>
           The builder shows the strategy as a flow: your position at the top, branching into the two sides, each a short chain of step cards read top to
           bottom. Click a step to open its settings; the <Kbd>+</Kbd> at the end of a side only offers what fits after the steps above it, and greys out
@@ -293,6 +302,13 @@ export const SECTIONS: DocSection[] = [
           If both sides move the money, they share the same place and both ways back watch it, so each way back must not be true the moment the money arrives
           (the editor tells you when one would be).
         </p>
+        <Callout kind="warn" title="Re-centring and a fixed way back don’t mix">
+          <p>
+            “The same range” and “back in my range” are fixed from your range when you save (the card shows the price, e.g. “Above 1,574.95 USDC, fixed when
+            you save”). If the other side re-centres the range, the money would come back into a range the position has already left, so the builder blocks
+            that combination: come back into “a range around the price”, on a price, a turn or a timer.
+          </p>
+        </Callout>
         <h3>What you can combine</h3>
         <ul>
           <li><strong>Each side:</strong> one condition, or two joined with <em>and</em> (both) or <em>or</em> (either), plus optionally “only if it lasts” (1 to 1,440 minutes in a row).</li>
@@ -438,8 +454,9 @@ export const SECTIONS: DocSection[] = [
           position&apos;s own tokens, whatever the gas price. A fee of 0 is allowed: then you (or anyone kind) run it.
         </p>
         <p>
-          Alucard runs a keeper bot every few minutes, and the <Link href="/keeper">Keeper</Link> page lets anyone run ready steps by hand.
+          A keeper bot can run every few minutes on a schedule, and the <Link href="/keeper">Keeper</Link> page lets anyone run ready steps by hand.
         </p>
+        <Shot src="/shots/keeper.jpg" alt="The keeper page: steps ready to run" />
         <Dev>
           <Code lang="solidity">{`fee   = keeperFeeBps * (tokens the run removed)     // after a swap: of what the swap produced
 paid  : to msg.sender, in the pool's two tokens; everything else to the owner`}</Code>
@@ -465,6 +482,11 @@ paid  : to msg.sender, in the pool's two tokens; everything else to the owner`}<
           contract would store and replays them swap by swap: conditions, holds, the keeper&apos;s delay, withdrawals, swaps with your slippage limit,
           re-ranges, moves and the way back, repeats, and the keeper fee.
         </p>
+        <Shot
+          src="/shots/backtest.jpg"
+          alt="The backtest: the strategy, the same position without it, and just holding"
+          caption="A real run: the “move to USDT/USDC while out of range” template, $10,000 on ETH/USDC 0.30%, 5 Apr – 4 Jul 2026, 49,374 mainnet swaps. $9,839 with the strategy, $8,976 without, $9,285 just holding. One window; past results don’t predict future ones."
+        />
         <ul>
           <li>
             <strong>Real mainnet swaps of your pair</strong> (the default): a testnet pool has no traders, so the replay uses every swap of the Ethereum

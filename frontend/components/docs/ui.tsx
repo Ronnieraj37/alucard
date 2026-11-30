@@ -127,3 +127,14 @@ export function Cards({ items }: { items: { icon: React.ElementType; title: stri
 export function Kbd({ children }: { children: React.ReactNode }) {
   return <span className="rounded-md border border-[var(--line)] bg-[var(--white)] px-1.5 py-0.5 text-[12px] font-medium shadow-[0_1px_0_var(--line)]">{children}</span>;
 }
+
+/** A screenshot of the app, with a caption. */
+export function Shot({ src, alt, caption }: { src: string; alt: string; caption?: React.ReactNode }) {
+  return (
+    <figure className="my-6">
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={src} alt={alt} loading="lazy" className="block h-auto w-full rounded-[14px] border border-[var(--line)] shadow-[0_30px_80px_-40px_rgba(224,97,159,0.45)]" />
+      {caption && <figcaption className="mt-2 text-[13px] leading-relaxed text-[var(--muted)]">{caption}</figcaption>}
+    </figure>
+  );
+}

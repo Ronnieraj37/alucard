@@ -680,6 +680,14 @@ export function validate(p: Pool, r: Rules, range?: [number, number], opts: { pl
         out.advice.push(`${fmt(bd)} is above the range: right after rising out, ${p.base.symbol} can still be below it and the money would come straight back. Use the range's high edge or lower.`);
     }
   }
+  // A re-centring side moves the range, but the way back was fixed from the original range when the strategy was
+  // saved: "the same range" and "back in my range" would mean a range the position has already left behind.
+  if (r.plan && (has(r.down, "follow") || has(r.up, "follow"))) {
+    if (r.plan.returnTo === "same")
+      out.plan.push("The other side re-centres the range, but “the same range” is your range as it is now, fixed when you save. After a re-centre the money would come back into an old range. Come back into “a range around the price” instead.");
+    if (r.plan.back.down.trigger?.backIn || r.plan.back.up.trigger?.backIn)
+      out.plan.push("The other side re-centres the range, but “back in my range” is a fixed price taken from your range as it is now. After a re-centre it can already be true, and the money would come straight back. Use a price, a turn from the low or high, or a timer.");
+  }
   return out;
 }
 

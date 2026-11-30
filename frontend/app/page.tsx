@@ -1,6 +1,6 @@
-import NightLanding from "@/components/night/NightLanding";
-import "@/components/night/night.css";
+import Landing from "@/components/landing/Landing";
+import "@/components/landing/landing.css";
 
 export default function Home() {
-  return <NightLanding />;
+  return <Landing />;
 }

@@ -1,64 +1,127 @@
+<div align="center">
+
+<img src="frontend/app/icon.svg" width="72" alt="Alucard" />
+
 # Alucard
 
-**Your own strategy for a Uniswap v4 position, written once, replayed on real history, run on-chain by anyone.**
+**Your Uniswap v4 position, with your own rules.**<br/>
+Write a strategy once, replay it on real mainnet history, and let any keeper run it on-chain.
 
-**The problem in one paragraph.** When you add liquidity on Uniswap, there is nothing to configure: the money just sits
-in your range. If the price leaves the range you stop earning fees, and the pool has already swapped your whole position
-into the token that fell. It is common: about 4 in 10 positions in Uniswap v3's largest ETH/USDC pool were out of range
-when [CrocSwap counted in 2022](https://crocswap.medium.com/impermanent-loss-and-jit-liquidity-in-the-uniswap-eth-usdc-0-3-pool-8fc58c755d7),
-and about 30% of concentrated-liquidity capital sat out of range over 26 weeks of 2026
-([Dune, via The Block](https://www.theblock.co/news/defi/2026-07-16-dune-research-finds-85-of-concentrated-defi-liquidity-is-underutilized-with-150m-in-annual-fees-foregone-408591)). Some apps offer a stop-loss or auto-compounding
-button. Alucard lets you write any plan you want:
+[Product tour](#product-tour) · [How it works](#how-it-works) · [Safety](#safety-model-what-you-are-trusting) · [Run it](#run-it-locally) · [Deployments](deployments/README.md)
 
-- *If ETH is dumping out of my range,* park the money in the USDT/USDC pool and bring it back when ETH recovers.
-- *If it leaves my range,* re-range around the price, or just withdraw.
-- *If the fee APR drops below 10%,* take my liquidity out (fee rates swing; make them the trigger).
-- *If ETH rises 10%,* take 25% profit, and again every 5% higher.
+![Uniswap v4 hook](https://img.shields.io/badge/Uniswap-v4%20hook-f7a8cf?style=flat-square)
+![Live on Sepolia and Unichain Sepolia](https://img.shields.io/badge/live-Sepolia%20%C2%B7%20Unichain%20Sepolia-9277f5?style=flat-square)
+![161 contract tests](https://img.shields.io/badge/forge%20tests-161%20passing-5ee0a6?style=flat-square)
+![Not audited](https://img.shields.io/badge/audit-not%20yet-fbc34a?style=flat-square)
 
-You sleep. It keeps watch. An LP describes what should happen to their liquidity ("if ETH falls out of my range, move it
-into USDT/USDC and bring it back when ETH is back"; "take 25% profit every 5% up"; "re-range whenever it leaves"),
-replays it on every real mainnet swap of the same pair, and saves it. From then on any keeper can run each step the
-moment its condition is true, for a fee the owner set. The money never leaves Uniswap v4 until the owner withdraws.
+<img src="frontend/public/shots/landing.jpg" alt="The Alucard landing page" width="100%" />
 
-Built for the Uniswap Hook Incubator (UHI11), theme "Active management". **Live on Ethereum Sepolia and Unichain
-Sepolia.** Alucard does not pick strategies or promise returns: it gives LPs the parts, checks what they build, shows how
-it would have done, and runs it exactly as written.
+</div>
 
-## In 60 seconds
+Built for the Uniswap Hook Incubator (UHI11), theme **Active management**.
 
-| | |
-|---|---|
-| **The problem** | Concentrated liquidity earns only in range. Out of range it earns nothing and sits in the falling token, and nothing changes unless the LP watches the price and acts, day and night. |
-| **What Alucard adds** | A **strategy attached to the position**: two sides ("if ETH falls", "if ETH rises"), each a short chain of steps. Steps include **moving the whole position into another pool and coming back by the LP's own rule**: a round trip between Uniswap pools that existing tools do not offer. |
-| **How you build it** | A flow of small step cards (When → Then → Come back when → Back into), or **say it to the assistant** (Gemini): it asks back when something is missing, then fills in the same cards. It cannot build anything the contract would refuse, and it never signs. |
-| **Why you can trust it** | **A pool's price counts only within ~2% of Chainlink's** (0.5% for two stablecoins), so a bigger push fires nothing, however long it is held. **No step sells into a push**: every swap must fill within the owner's slippage of Chainlink's price, or the step waits while the position keeps earning. Want Chainlink itself to confirm a level? Add the **Chainlink price** condition with "and". The owner can always cancel and withdraw. Keepers earn only the fee the owner set. The admin has no instant power: every feed or band change waits 2 days ([details](#safety-model-what-you-are-trusting)). |
-| **Proof it does what it says** | The backtest engine runs the **same order words** as the contract; on 2,000 random orders its steps fire at exactly the same swaps as the contract's, **and the owner ends with the same money (all within 0.1%, 1,987 within 0.01%)** on the strategies that test covers (no swap-to-one-token steps, moves into other pools or fee conditions). 161 contract tests, 48,181 editor-vs-contract cases, every template dry-run against both live deployments. |
+## Contents
+
+- [Why it exists](#why-it-exists)
+- [Product tour](#product-tour)
+- [What you can build](#what-you-can-build)
+- [Your own condition](#your-own-condition)
+- [How it works](#how-it-works)
+- [Safety model](#safety-model-what-you-are-trusting)
+- [Evidence](#evidence)
+- [How it compares](#how-it-compares)
+- [Deployed](#deployed)
+- [Run it locally](#run-it-locally)
+- [Repository layout](#repository-layout)
+
+## Why it exists
+
+About **30% of concentrated-liquidity capital sat out of range** on average over 26 weeks of 2026
+([Dune, via The Block](https://www.theblock.co/news/defi/2026-07-16-dune-research-finds-85-of-concentrated-defi-liquidity-is-underutilized-with-150m-in-annual-fees-foregone-408591)),
+and about 4 in 10 positions in Uniswap v3's largest ETH/USDC pool were out of range when
+[CrocSwap counted them in 2022](https://crocswap.medium.com/impermanent-loss-and-jit-liquidity-in-the-uniswap-eth-usdc-0-3-pool-8fc58c755d7).
+Out of range, a position earns no fees, and the pool has already swapped it entirely into the token that fell.
+
+**Why so much?** A Uniswap position has two buttons: add and remove. There is nothing to set and nothing to trigger, so
+nothing happens unless the LP is watching. LP managers offer a few presets inside their own vaults; limit-order tools
+work on swaps, not positions.
+
+**Uniswap v4 makes it possible.** A hook is code that runs with the pool, so *when* something runs and *how* it runs can
+both be defined. Alucard turns that into a strategy attached to the position:
+
+- *If ETH falls out of my range,* park the money in the USDT/USDC pool and bring it back once ETH is back in my range.
+- *If it leaves my range,* re-centre a new range around the price.
+- *If the fee rate drops below 10% a year,* take my liquidity out.
+- *If ETH rises 10%,* take 25% profit, and again every 5% higher, four times.
+- *If my own contract says so* (a depeg, volatility, a vote), do any of the above.
+
+Alucard does not pick strategies or promise returns. It gives LPs the parts, checks what they build, shows how it would
+have done on real history, and runs it exactly as written.
+
+## Product tour
+
+<table>
+<tr>
+<td width="50%"><img src="frontend/public/shots/editor.jpg" alt="The strategy builder" /></td>
+<td width="50%"><img src="frontend/public/shots/editor-inspector.jpg" alt="A step's settings" /></td>
+</tr>
+<tr>
+<td><b>Build it as a flow.</b> The position at the top, one plan for a fall and one for a rise, each step a card. Templates, or say it to the assistant.</td>
+<td><b>Every step has its settings.</b> "Add" only offers options that fit after the steps above, and gives a reason for the rest. Fixed values (like the come-back price) are shown on the card.</td>
+</tr>
+<tr>
+<td><img src="frontend/public/shots/backtest.jpg" alt="The backtest" /></td>
+<td><img src="frontend/public/shots/position.jpg" alt="A live position" /></td>
+</tr>
+<tr>
+<td><b>Replay it on real history.</b> Every swap of the matching Ethereum mainnet pool, your strategy next to the same position without it and next to just holding, with every step it took.</td>
+<td><b>Always know what it does next.</b> A position says in one line what it is doing, what it is watching, and when each step last ran.</td>
+</tr>
+<tr>
+<td><img src="frontend/public/shots/positions.jpg" alt="Positions" /></td>
+<td><img src="frontend/public/shots/keeper.jpg" alt="The keeper page" /></td>
+</tr>
+<tr>
+<td><b>All your positions,</b> with and without a strategy, and which steps are ready to run.</td>
+<td><b>Anyone can be the keeper.</b> Ready steps are listed; running one earns the fee its owner set.</td>
+</tr>
+</table>
+
+**A real backtest from the app** (the "move to USDT/USDC while out of range" template, $10,000 on ETH/USDC 0.30%,
+5 April – 4 July 2026, 49,374 mainnet swaps): $9,839 with the strategy, $8,976 for the same position without it, $9,285
+for just holding. That is one window; past results do not predict future ones.
+
+<img src="frontend/public/shots/backtest-result.jpg" alt="Backtest result: with the strategy $9,839, without $8,976, just holding $9,285" width="100%" />
 
 ## What you can build
 
 | | Options |
 |---|---|
-| **When** | leaves my range (± a margin) · reaches a price · turns x% from its best price (trailing) · a price in another pool · Chainlink's price reaches a level · on a timer · fees earned reach x% · fee rate below x% a year · **your own condition** (paste any contract that answers true or false) · two of them with and / or · only if it lasts (true for N minutes in a row, up to a day) |
-| **Then** | move the money to another pool · withdraw some or all · swap to one token · re-range around the price · compound · send fees out · repeat (with a run limit; price levels step) |
-| **Where** | **any Uniswap v4 pool of two listed tokens**, with our hook or without one |
-| **Move into** | **any pool that shares a token** with yours (swapped into the shared token on the way, added in a range around that pool's price), or hold one token |
+| **When** | leaves my range (± a margin) · this pool's price reaches a level · a price in **another pool** · **Chainlink's** price reaches a level · turns x% from its best (trailing) · a timer · fees earned reach x% · fee rate below x% a year · **your own condition contract** · two of them with and / or |
+| **Guards** | **only if it lasts** (true for N minutes in a row, up to a day), so a wick or a short push doesn't fire it · **repeat** once, N times, or forever (a repeating price level steps further each run) |
+| **Then** | move the money to another pool · withdraw some or all · swap to one token · re-centre the range around the price · compound · send fees out |
+| **Where** | any Uniswap v4 pool of two listed tokens, with our hook or without one |
+| **Move into** | any pool that shares a token with yours (swapped into the shared token on the way, added in a range around that pool's price), or hold one token |
 | **Come back when** | back in my range (optionally a margin inside it) · turns x% from its low or high · after a time · at a price; into the same range or a new one around the price |
-| **Limits** | slippage, keeper fee, expiry, run counts, all checked by the contract on every run |
+| **Limits** | slippage, keeper fee, expiry, run counts: checked by the contract on every run |
 
-The builder shows the strategy as a flow: the position at the top, branching into the two sides, each step a one-line
-card. A step's settings open only when you click it; "Add" offers only the options that fit after the steps above it.
-Re-ranging moves the range itself, so a side that watches "leaves my range" follows the new range (tested on the contract
-and the engine). Combinations that would loop (a repeating fixed price on a re-ranging side) are refused by the contract.
+The builder refuses combinations that would not work as meant. For example, a side that re-centres the range combined
+with a way back fixed to the original range ("the same range", "back in my range") is blocked, because after a
+re-centre the money would come back into a range the position has left.
 
-**Replay it on real history.** A testnet pool has no traders, so the backtest replays every swap of the Ethereum
-mainnet Uniswap v3 pool with the same two tokens (ETH/USDC 0.05% and 0.30%, WBTC/USDC, WBTC/WETH, USDC/USDT, DAI/USDC,
-LINK/WETH; 5 April – 3 October 2026; up to a million swaps) and shows the result next to the same position without the
-strategy and next to just holding. 180 days of a million swaps replay in about 0.2 s.
+**The assistant.** Type or say what you want ("if ETH drops out of my range, park it in USDT/USDC and bring it back when
+it's back"). It asks back when something is missing, then fills in the same cards. It is checked by the editor's own
+validation, so it cannot build anything the contract would refuse, and it never signs.
+
+**The backtest.** A testnet pool has no traders, so the backtest replays every swap of the Ethereum mainnet Uniswap v3
+pool with the same two tokens (ETH/USDC 0.05% and 0.30%, WBTC/USDC, WBTC/WETH, USDC/USDT, DAI/USDC, LINK/WETH;
+5 April – 3 October 2026; up to a million swaps). 30, 90 or 180 days, or every 30-day window. It counts fees earned,
+swap costs, keeper fees and slippage; a step whose swap would exceed your slippage waits and is retried, as on chain.
+180 days of a million swaps replay in about 0.2 s.
 
 ## Your own condition
 
-For a condition the builder does not have (a depeg, volatility, another protocol's state), anyone can write a contract
-with one function and paste its address into the builder:
+For a condition the builder does not have, anyone can write a contract with one function and paste its address:
 
 ```solidity
 interface IAlucardCondition {
@@ -67,12 +130,11 @@ interface IAlucardCondition {
 ```
 
 It only decides **when**: what the step does, and every guard on it, stays with the vault. It is called read-only
-(`staticcall`) with 200,000 gas, and anything but a clean `true` (a revert, a write, running out of gas, another answer)
-means "not now". There is no registry: the order keeps the one address (`ConditionalOrders.conditionOf`) only if it uses
-one, and clears it on close. The builder checks a pasted address on the spot (a contract is there, it answers `isMet`,
-what it says now, whether it is an upgradeable proxy). An example is deployed on both testnets, a USDC depeg alarm
+(`staticcall`) with 200,000 gas, and anything but a clean `true` (a revert, a write, running out of gas) means "not now".
+There is no registry: the order stores the one address (`ConditionalOrders.conditionOf`) only if it uses one, and
+clears it on close. The builder checks a pasted address on the spot: that a contract is there, that it answers `isMet`,
+what it says now, and whether it is an upgradeable proxy. An example is deployed on both testnets, a USDC depeg alarm
 (`src/examples/DepegCondition.sol`). The backtest cannot run its code on history, so a side using one is not replayed.
-Tests: `test/Conditions.t.sol`.
 
 ## How it works
 
@@ -101,113 +163,84 @@ flowchart LR
 | `RuleHook` | 16.4 KB | The v4 hook: limit orders filled inside the swap that crosses them (at most 3 per swap; a 0.1% reward for filling the rest). |
 | `PriceFeeds` | 8.3 KB | The token list: a Chainlink feed per token, how far a pool may be from Chainlink (200 ticks, ~2%; 50 ticks for two stablecoins), an optional L2 sequencer check. Every change waits 2 days. |
 
-**Why prices can be trusted.** A pool's price counts only while it is within the pair's band of Chainlink (~2%; ~0.5%
-for two stablecoins). Pushing a pool further to fire someone's strategy does nothing, however long it is held, and a
-hold or a trailing high cannot be started, reset or raised by such a push. Inside the band a push can reach a pool-price
-level, but the step cannot sell into it: every swap must fill within the owner's slippage of the better of the pool's
-and Chainlink's price, or the whole step reverts and waits, and the position keeps earning. An owner who wants Chainlink
-to confirm a level adds the Chainlink price condition. In a real move Chainlink moves too, and the step runs at once. No
-price history is stored, so swaps pay nothing for strategies, and strategies work on deep
-existing pools. On a testnet nobody arbitrages the pools, so `frontend/scripts/arb.ts` does: it keeps every pool on
-Chainlink (run it on your machine, `--keep` also runs the keeper).
-
-**Why a hook.** Limit orders are filled inside the swap that crosses them, at the exact price, with no keeper. Strategies
-need decisions a swap cannot take (moving money between pools, waiting, coming back), so keepers run them.
-
 **A move, step by step** (a falling side set to "move into USDT/USDC, come back when WETH is back in my range"):
 
-1. WETH's price leaves the range below (the pool near Chainlink). A keeper calls `execute`.
-2. `Rules.met` confirms it (a price near Chainlink's); `Rules.checkPrice` confirms the pool is still near Chainlink.
-3. The vault removes the position, swaps the WETH to USDC (all of it, within the slippage limit, or the step waits), checks the USDT/USDC pool's
-   price the same way, swaps part to USDT and adds a ±0.2% range there. The order now lives in that pool; its "come
-   back" sides are live.
-4. When WETH is back in the original range, a keeper runs the way back: out of USDT/USDC, into USDC, swapped to
-   the range's mix, added to the original range. The original sides start again.
+1. WETH's price leaves the range below. A keeper calls `execute`.
+2. `Rules.met` confirms the condition on a price near Chainlink's; `Rules.checkPrice` confirms the pool is near Chainlink.
+3. The vault removes the position, swaps the WETH to USDC (all of it, within the slippage limit, or the step waits),
+   checks the USDT/USDC pool's price the same way, swaps part to USDT and adds a ±0.2% range there. Its "come back" sides
+   are now live.
+4. When WETH is back in the original range, a keeper runs the way back: out of USDT/USDC, into USDC, swapped to the
+   range's mix, added to the original range. The original sides start again.
+
+**Why prices can be trusted.** A pool's price counts only while it is within the pair's band of Chainlink (~2%; ~0.5%
+for two stablecoins), so a bigger push fires nothing, however long it is held. Inside the band a push can reach a
+pool-price level, but the step cannot sell into it: every swap must fill within the owner's slippage of the better of
+the pool's and Chainlink's price, or the step reverts and waits while the position keeps earning. An owner who wants
+Chainlink itself to confirm a level adds the Chainlink price condition. No price history is stored, so swaps pay
+nothing for strategies.
+
+**Why a hook, and why keepers.** Limit orders are filled inside the swap that crosses them, at the exact price, with no
+keeper. Strategies need decisions a swap cannot take (moving money between pools, waiting, coming back), so keepers run
+them. On a testnet nobody arbitrages the pools, so `frontend/scripts/arb.ts` keeps every pool on Chainlink.
 
 ## Safety model: what you are trusting
 
 | You trust | What it can do | What it cannot do |
 |---|---|---|
-| **Chainlink** | Decide what a price is: a pool's price counts only within 200 ticks (~2%; 50 for two stablecoins) of the pair's Chainlink price, and a Chainlink price condition reads it directly. A stale or missing feed (or an L2 sequencer outage, when its feed is set) makes every step wait. | Fire a pool-price step on its own: the pool's price must be past your level. Lock your money: `cancel` never checks prices. |
-| **Keepers** (anyone) | Run a step once its condition is true, and pick the moment. | Take more than your keeper fee (0.1% default, at most 1% of what the step moves) as a fee. Skip a hold, or sell your tokens further than your slippage below Chainlink. |
-| **The admin** (the token list and bands) | List a token (at once: no order uses it yet); change or remove a feed, or change a band, **2 days after announcing it**. | Move or take anyone's money, upgrade anything, switch the band off, or pause anything on the spot: there is no upgrade, no pause and no fee switch. |
-| **The testnet** | On Sepolia nobody arbitrages, so `arb.ts` keeps the pools on Chainlink; the USDT "feed" is a mock we set to $1. | |
+| **Chainlink** | Decide what a price is: a pool's price counts only within 200 ticks (~2%; 50 for two stablecoins) of the pair's Chainlink price. A stale or missing feed (or an L2 sequencer outage, when its feed is set) makes every step wait. | Fire a pool-price step on its own: the pool's price must be past your level. Lock your money: `cancel` never checks prices. |
+| **Keepers** (anyone) | Run a step once its condition is true, and pick the moment. | Take more than your keeper fee (0.1% default, at most 1% of what the step moves). Skip a hold, or sell your tokens further than your slippage below Chainlink. |
+| **The admin** (the token list and bands) | List a token; change or remove a feed, or change a band, **2 days after announcing it**. | Move or take anyone's money, upgrade anything, switch the band off, or pause anything: there is no upgrade, no pause and no fee switch. |
+| **The testnet** | On Sepolia nobody arbitrages, so `arb.ts` keeps the pools on Chainlink; the USDT "feed" is a mock set to $1. | |
 
 Guarantees, each with a test:
 
 - **A push far from Chainlink fires nothing**, for a minute or for hours; a real move fires at once
-  (`Manipulation.t.sol`: `test_aPushedPriceDoesNotFire`, `test_aPushHeldForHoursDoesNotFire`).
-- **No step sells into a push**: a pool-price level a 1.5% push reaches still cannot sell below Chainlink; the step
-  waits and runs in full once the pool is back (`test_aPushCannotMakeAStepSellCheap`,
-  `test_aStepWaitsForAFairPriceThenSellsEverything`). With the Chainlink price condition added, the push does not even
-  fire it (`test_aChainlinkConditionIgnoresPushes`).
-- **Holds can't be skipped or started by a push**, in the order's pool or another pool it reads; a push near Chainlink
-  can only make a hold start again, a later step, never an earlier one (`test_aPushInsideTheBandOnlyDelaysAHold`,
-  `test_aPushOfTheOtherPoolCannotResetAHold`). For an LP a late step is cheap: the position keeps earning in range.
+  (`test/Manipulation.t.sol`: `test_aPushedPriceDoesNotFire`, `test_aPushHeldForHoursDoesNotFire`).
+- **No step sells into a push**: a level a 1.5% push reaches still cannot sell below Chainlink; the step waits and runs
+  in full once the pool is back (`test_aPushCannotMakeAStepSellCheap`, `test_aStepWaitsForAFairPriceThenSellsEverything`).
+- **Holds can't be skipped or started by a push**, in the order's pool or another pool it reads; a push can only delay
+  them (`test_aPushInsideTheBandOnlyDelaysAHold`, `test_aPushOfTheOtherPoolCannotResetAHold`).
 - **Your money is yours.** The owner can cancel at any time, wherever the money is; after expiry anyone can close the
-  position, and everything still goes to the owner. Payouts that fail (a wallet refusing ETH) are held for the owner,
-  and nobody else's order can spend them (`KeeperFee.t.sol`).
+  position, and everything still goes to the owner. Failed payouts are held for the owner (`test/KeeperFee.t.sol`).
 
-**Known limits.** Inside the band a push can fire a pool-price level early (the step still cannot sell into it; add the
-Chainlink price condition to rule it out). A step whose own sale moves the pool more than the owner's slippage waits
-until the owner raises it (possible on an open position; the backtest shows such waits as refused steps).
-Keeper transactions are public, so others can trade around them within these limits. Limit-order buckets beyond the
-first three crossed by one swap wait for the next swap or anyone's `fillBucket`. Not audited. Only tokens with a Chainlink feed. A move into a pool with
-no token in common is not supported. A position must be created through Alucard; existing NFT positions can't be
-adopted yet.
+**Known limits.** Not audited. Inside the band a push can fire a pool-price level early (the step still cannot sell into
+it; add the Chainlink price condition to rule it out). A step whose own sale moves the pool more than the owner's
+slippage waits until the owner raises it. Keeper transactions are public. Limit-order buckets beyond the first three
+crossed by one swap wait for the next swap or anyone's `fillBucket`. Only tokens with a Chainlink feed. A position must
+be created through Alucard; existing positions can't be adopted yet.
 
 ## Evidence
 
 | Check | Result |
 |---|---|
 | `forge test` (fuzz included) | 161 passing |
-| Branch coverage of the four contracts and their libraries (`forge coverage --ir-minimum`) | 79% (lines 96%, functions 97%) |
+| Branch coverage of the contracts and libraries (`forge coverage --ir-minimum`) | 79% (lines 96%, functions 97%) |
 | Strategy shapes the editor builds vs what the contract accepts (`test/EditorParity.t.sol`) | 48,181 cases, 0 mismatches |
-| Backtest engine vs contract: when each step fires (holds and re-centring included) | 2,000 random orders, same swaps |
-| Backtest engine vs contract: what the owner ends with (value over just holding, at the last price; strategies without swap-to-one-token steps, moves into other pools or fee conditions, on synthetic price paths) | all 2,000 within 0.1%; 1,987 within 0.01%; largest gap 0.028% |
-| Backtest engine tests (`frontend/api/test_chain_history.py`) | 10 passing |
-| Every template on every pool, dry-run against the live deployments (`frontend/scripts/check-rules.ts`) | 168 / 168 on Sepolia and on Unichain Sepolia |
-| End to end on the live chains: pools on Chainlink (`arb.ts`), strategies created, a keeper runs a real step | done on both chains |
-| End to end on a local fork (`script/sepolia/rehearse-fork.sh`): the market moves, arbitrage follows, the keeper runs | all checks pass |
-
-Tests are written from what an LP should be able to expect (`test/Safety.t.sol`, `Feeds.t.sol`, `LimitSafety.t.sol`,
-`Manipulation.t.sol`, `Strategies.t.sol`, `KeeperFee.t.sol`, `Execution.t.sol`): owners kept apart in the same range,
-money back on cancel for any range and size, a push far from Chainlink held for hours fires nothing while a real move fires at once, holds
-that a push cannot skip or start (only delay), nobody can spend ETH held for another owner, no move into a pushed pool, value
-kept through a move but for the swap fee and the keeper's fee, strategies on a hookless pool, re-ranging both ways.
+| Backtest engine vs contract: when each step fires | 2,000 random orders, same swaps |
+| Backtest engine vs contract: what the owner ends with (strategies without swap-to-one-token steps, moves into other pools or fee conditions) | all 2,000 within 0.1%; 1,987 within 0.01% |
+| Backtest engine tests (`frontend/api/test_chain_history.py`) | 12 passing |
+| Every template on every pool, dry-run against the live deployments (`frontend/scripts/check-rules.ts`) | 168 / 168 on both chains |
+| End to end on a local fork (`script/sepolia/rehearse-fork.sh`) | all checks pass |
 
 ## How it compares
 
 From each project's public docs (November 2026); a dash means we found no such feature.
 
-| | Revert | Krystal | Arrakis, Gamma (vaults) | DualPool (Uniswap + Spark) | **Alucard** |
-|---|---|---|---|---|---|
-| Who decides | the user, from presets | the user, from presets | the vault manager | the pool's hook | **the LP, step by step** |
-| Exit, re-range, compound, trailing stop | yes | yes (with a time buffer) | managed | no | yes |
-| **Move to another Uniswap pool and come back by your own rule** | — | — | — | idle liquidity into lending, decided by the hook | **yes** |
-| Replay on real history before committing | a static range ([backtester](https://docs.revert.finance/revert/technical-docs/backtester)) | — | — | — | **the whole strategy; its steps fire at the same swaps as the contract** |
-| Works on existing pools | yes (v3; v4 per secondary sources) | yes | own vaults | pools with the hook | **any v4 pool of listed tokens, hookless too** |
-| Push-resistant prices | TWAP check (auto-exit) | — | TWAP / deviation checks | — | **Chainlink band on every price condition; swaps anchored to Chainlink; an optional Chainlink price condition** |
-| Audited, live on mainnet, TVL | yes | yes | yes | yes | **no: testnets, not audited** |
+| | Revert | Krystal | Arrakis, Gamma (vaults) | **Alucard** |
+|---|---|---|---|---|
+| Who decides | the user, from presets | the user, from presets | the vault manager | **the LP, step by step** |
+| Exit, re-range, compound, trailing stop | yes | yes | managed | yes |
+| **Move to another Uniswap pool and come back by your own rule** | — | — | — | **yes** |
+| Your own condition contract | — | — | — | **yes** |
+| Replay on real history before committing | a static range | — | — | **the whole strategy, as the contract runs it** |
+| Works on existing pools | yes | yes | own vaults | **any v4 pool of listed tokens, hookless too** |
+| Audited, live on mainnet | yes | yes | yes | **no: testnets, not audited** |
 
-## For reviewers: where to check each claim
-
-| Claim | Where |
-|---|---|
-| A pushed price never fires a strategy; a real move does at once | `test/Manipulation.t.sol`, `src/Rules.sol` (`_cond`, `pricesOf`, `checkPrice`, `swapLimit`) |
-| Moves into another pool and back | `src/ConditionalOrders.sol` (`_move`), `test/Strategies.t.sol` |
-| The backtest runs what the contract runs | `test/EditorParity.t.sol`, `frontend/api/_engine.py`, `frontend/scripts/parity.ts` |
-| The editor never builds what the contract refuses | `frontend/lib/rules.ts` (`validate`), `test/EditorParity.t.sol` |
-| The assistant cannot exceed the editor | `frontend/lib/assistant.ts` (`coerceRules`), `frontend/app/api/assistant/route.ts` |
-| Keepers earn only the owner's fee | `test/KeeperFee.t.sol` |
-| An own condition contract can only decide when, and a bad one never fires | `src/Rules.sol` (`_askCondition`), `src/ConditionalOrders.sol` (`conditionOf`), `test/Conditions.t.sol` |
-| What you trust, and the known limits | [Safety model](#safety-model-what-you-are-trusting) below |
-| Live addresses on both chains | [`deployments/README.md`](deployments/README.md) |
-
-## Deployed (Ethereum Sepolia and Unichain Sepolia)
+## Deployed
 
 The same contracts on both testnets, each with its own test tokens and eight pools. The app's network menu switches
-between them (and follows your wallet).
+between them and follows your wallet.
 
 | Contract | Ethereum Sepolia (11155111) | Unichain Sepolia (1301) |
 |---|---|---|
@@ -216,10 +249,9 @@ between them (and follows your wallet).
 | Rules | [`0xC27f…BA84`](https://sepolia.etherscan.io/address/0xC27fF2783C186aE380928b199D741222296dBA84) | [`0xE8ec…6ae5`](https://sepolia.uniscan.xyz/address/0xE8ec6326D90148D09820b75Ea83d27C345c06ae5) |
 | PriceFeeds | [`0x20dE…DF6d`](https://sepolia.etherscan.io/address/0x20dE4fb4f59DDD3c52560dEb74eA73f86e76DF6d) | [`0x3Fff…dB0E`](https://sepolia.uniscan.xyz/address/0x3FffF954c2A03c2bDF58a726900c3fD8B534dB0E) |
 
-On Unichain Sepolia every token but DAI has a real Chainlink feed (USDT too, which Sepolia lacks); DAI uses a fixed $1
-mock there. Full addresses, tokens, pools and faucets: [`deployments/README.md`](deployments/README.md).
+Full addresses, tokens, pools and faucets: [`deployments/README.md`](deployments/README.md).
 
-## Run it
+## Run it locally
 
 ```bash
 forge install
@@ -229,24 +261,29 @@ cd frontend
 npm install && npm run setup:api
 npm run dev:api                 # backtest API on 127.0.0.1:8787
 npm run dev                     # app on http://localhost:3000
-
-PRIVATE_KEY=0x... npx tsx scripts/arb.ts --keep     # keep the test pools on Chainlink, and run the keeper, every minute
-CHAIN=unichain PRIVATE_KEY=0x... npx tsx scripts/arb.ts --keep   # the same on Unichain Sepolia (RPC: your Sepolia Alchemy key, swapped)
-PRIVATE_KEY=0x... npx tsx scripts/demo-orders.ts    # a few example strategies in tight ranges
-# the assistant: GEMINI_API_KEYS=key1,key2 in frontend/.env.local (server-side only; a rate-limited key is skipped)
 ```
 
-Deploying (Vercel, the keeper on GitHub Actions, contracts): [`DEPLOY.md`](DEPLOY.md). The app's own docs are at `/docs`.
+```bash
+PRIVATE_KEY=0x... npx tsx scripts/arb.ts --keep                  # keep the test pools on Chainlink and run the keeper, every minute
+CHAIN=unichain PRIVATE_KEY=0x... npx tsx scripts/arb.ts --keep   # the same on Unichain Sepolia
+PRIVATE_KEY=0x... npx tsx scripts/demo-orders.ts                 # a few example strategies
+# the assistant: GEMINI_API_KEYS=key1,key2 in frontend/.env.local (server-side only)
+```
 
-## Repository
+Deploying the app, the keeper on GitHub Actions, and the contracts: [`DEPLOY.md`](DEPLOY.md). Full product docs are in
+the app at `/docs`.
+
+## Repository layout
 
 ```
-src/                 RuleHook, ConditionalOrders, Rules, PriceFeeds, libraries/ (OrderState packing, PriceMath)
+src/                 RuleHook, ConditionalOrders, Rules, PriceFeeds, libraries/, interfaces/, examples/DepegCondition
 test/                Foundry tests; utils/RuleSetup.sol sets up a pool, feeds and two LPs
-script/sepolia/      01 tokens · 02 core · 03 pools · 04 trial · 05 faucet (Net.sol: per-chain files and feeds) · ForkMarket · rehearse-fork.sh
-frontend/            Next.js app: builder components/StrategyEditor.tsx (model lib/rules.ts), assistant components/Assistant.tsx
-                     + app/api/assistant (Gemini), landing components/night, chains lib/chain.ts
-frontend/api/        backtest engine (Python, numpy), its tests, and the mainnet swap histories (_data/*.npz)
-frontend/scripts/    arb (arbitrage bot), keeper, demo-orders, check-rules, e2e on a fork, parity helpers, sync
+script/sepolia/      01 tokens · 02 core · 03 pools · 05 faucet · ForkMarket · rehearse-fork.sh
+frontend/            Next.js app
+  components/        StrategyEditor (builder), Assistant, Backtest, landing/, slides/, docs/
+  lib/               rules.ts (the strategy model and its validation), chain, pools, positions
+  api/               backtest engine (Python, numpy), its tests, and mainnet swap histories (_data/*.npz)
+  scripts/           arb, keeper, demo-orders, check-rules, parity helpers, sync
+  public/shots/      the screenshots in this README
 deployments/         addresses written by the deploy scripts, both chains
 ```

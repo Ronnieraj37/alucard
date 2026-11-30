@@ -10,8 +10,8 @@ import { CORE, type Pool, fmt, maxUsable, minUsable, poolByIndex, tickAtPrice } 
 import { type Advanced, type LaneId, type Rules, describeBack, describeLane, encodeRules, laneTitle, sharedToken } from "@/lib/rules";
 
 // Series colors: validated with the dataviz palette checker (contrast, chroma, color-blind separation).
-const C_RULES = "#a78bfa"; // violet: the position with its rules
-const C_PLAIN = "#625b8a"; // pencil: the same position without rules
+const C_RULES = "#f7a8cf"; // pink: the position with its rules
+const C_PLAIN = "#7d7a9c"; // grey violet: the same position without rules
 const C_HOLD = "#ffb46b"; // ember: just holding the tokens
 
 export type BacktestRange = { loPct: number; hiPct: number } | { full: true };
@@ -344,7 +344,7 @@ function SingleResult({ r }: { r: Single }) {
         <Tile
           label="Steps run"
           value={`${r.rules.runs}×`}
-          sub={`${r.rules.moves ? `${r.rules.moves} moves to another pool and back · ` : ""}fees ${usd(r.rules.fees)} · keepers ${usd(r.rules.keeperPaid)}${r.rules.closed ? " · closed" : r.rules.away ? " · ends moved" : ""}`}
+          sub={`${r.rules.moves ? `${r.rules.moves} ${r.rules.moves === 1 ? "move" : "moves"} to another pool · ` : ""}fees ${usd(r.rules.fees)} · keepers ${usd(r.rules.keeperPaid)}${r.rules.closed ? " · closed" : r.rules.away ? " · still moved at the end" : ""}`}
         />
       </div>
 

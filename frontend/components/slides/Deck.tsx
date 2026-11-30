@@ -101,7 +101,7 @@ export default function Deck() {
   const S = SLIDES[i];
 
   return (
-    <div className={`dk dk-${S.theme} ${chrome || notes ? "" : "dk-quiet"}`}>
+    <div className={`dk ${chrome || notes ? "" : "dk-quiet"}`}>
       <div className="dk-stage" style={{ transform: `translate(-50%, -50%) scale(${scale})` }}>
         <AnimatePresence mode="wait">
           <motion.section

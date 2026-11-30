@@ -30,10 +30,11 @@ export default function Positions() {
 
   return (
     <div className="mx-auto flex max-w-[760px] flex-col gap-4 px-4 py-8">
-      <div className="flex items-center justify-between">
+      <div className="mb-2 flex items-end justify-between gap-3">
         <div>
-          <h1 className="page-h">Positions</h1>
-          {viewAs && <div className="text-[12px] text-[var(--muted)]">Viewing {viewAs.slice(0, 6)}…{viewAs.slice(-4)} (read-only)</div>}
+          <div className="eyebrow mb-3">Liquidity</div>
+          <h1 className="page-h">Your <em>positions.</em></h1>
+          {viewAs && <div className="mt-2 text-[12px] text-[var(--muted)]">Viewing {viewAs.slice(0, 6)}…{viewAs.slice(-4)} (read-only)</div>}
         </div>
         <Link href="/pool/new" className="btn btn-dark !rounded-full">
           <Plus className="h-4 w-4" /> New position
@@ -59,6 +60,13 @@ export default function Positions() {
         </Empty>
       )}
       {owner && q.isLoading && <Empty text="Loading your positions…" />}
+      {owner && q.isError && !q.data && (
+        <Empty text="Your positions could not be loaded: the network did not answer. This is usually brief.">
+          <button className="btn btn-light !rounded-full" onClick={() => q.refetch()}>
+            Try again
+          </button>
+        </Empty>
+      )}
       {q.data && all.length === 0 && (
         <Empty text="You have no positions yet.">
           <Link href="/pool/new" className="btn btn-dark !rounded-full">

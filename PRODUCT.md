@@ -15,7 +15,7 @@ Two audiences, equally important:
 
 ## Product Purpose
 
-Alucard runs the LP's own strategy on a Uniswap v4 position: conditions (pool price, another pool's price, time, fees earned, fee rate, trailing, true for N minutes) and steps (move everything into any other pool sharing a token and come back by the LP's own rule, withdraw, swap to one token, follow the price, compound, repeat). A pool's price counts only near Chainlink's and no step sells into a push; strategies work on any v4 pool of listed tokens. Any keeper can run a step on-chain when its condition holds and is paid the owner's keeper fee. The money stays inside Uniswap v4 until the owner withdraws. Alucard is not a strategy maker: it does not pick, rate or promise returns for strategies; it gives more options and runs them faithfully. Success: an LP builds their strategy in a minute, replays it on history, and it runs exactly as the replay said.
+Alucard runs the LP's own strategy on a Uniswap v4 position: conditions (pool price, another pool's price, Chainlink's price, time, fees earned, fee rate, trailing, the LP's own condition contract, true for N minutes) and steps (move everything into any other pool sharing a token and come back by the LP's own rule, withdraw, swap to one token, follow the price, compound, repeat). A pool's price counts only near Chainlink's and no step sells into a push; strategies work on any v4 pool of listed tokens. Any keeper can run a step on-chain when its condition holds and is paid the owner's keeper fee. The money stays inside Uniswap v4 until the owner withdraws. Alucard is not a strategy maker: it does not pick, rate or promise returns for strategies; it gives more options and runs them faithfully. Success: an LP builds their strategy in a minute, replays it on history, and it runs exactly as the replay said.
 
 ## Positioning
 
@@ -40,11 +40,12 @@ Alucard runs the LP's own strategy on a Uniswap v4 position: conditions (pool pr
 
 ## Brand Commitments
 
-- The name **Alucard** is fixed. Everything else (tagline, colors, type, look) may change.
+- The name **Alucard** is fixed.
+- Look: "cosmos", shared by the app, the landing and the pitch deck: a deep void (#05071a), glass panels on a white hairline, a magenta-to-violet nebula for light, pink (#f7a8cf) for focus, Instrument Serif titles with one italic nebula word, mono pink eyebrows, a white pill as the primary button. Tokens live in `frontend/app/globals.css`.
 
 ## Evidence on Hand
 
-- 161 Foundry tests, 48,181 editor-vs-contract parity cases with 0 mismatches, 2,000 engine-vs-contract replays firing at the same swaps and ending within 0.1% of the same money (on the strategies that test covers), 10 engine tests, every template dry-run against both live deployments, end to end on both chains and on a fork.
+- 161 Foundry tests, 48,181 editor-vs-contract parity cases with 0 mismatches, 2,000 engine-vs-contract replays firing at the same swaps and ending within 0.1% of the same money (on the strategies that test covers), 12 engine tests, every template dry-run against both live deployments, end to end on both chains and on a fork.
 - Live deployments on Ethereum Sepolia and Unichain Sepolia (addresses in `deployments/`).
 - No users, testimonials, TVL or partners yet: never invent them.
 

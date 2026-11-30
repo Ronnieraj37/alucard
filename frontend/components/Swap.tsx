@@ -110,7 +110,7 @@ function MarketSwap() {
     <div className="card flex flex-col gap-1 p-2">
       <TokenBox label="You pay" token={tokIn} value={amount} onChange={setAmount} balance={num(balIn, tokIn.decimals)} right={<TokenPill token={tokIn} onClick={() => setMenu("in")} />} />
       <div className="relative z-10 -my-3 flex justify-center">
-        <button className="grid h-9 w-9 place-items-center rounded-[12px] border-4 border-white bg-[var(--line2)] hover:bg-[var(--line)]" onClick={flip}>
+        <button className="grid h-9 w-9 place-items-center rounded-[12px] border-4 border-[#0b0d2a] bg-[var(--white2)] text-[var(--ink2)] transition-colors hover:bg-[var(--steel)] hover:text-white" onClick={flip}>
           <ArrowDown className="h-4 w-4" />
         </button>
       </div>
@@ -274,7 +274,7 @@ function LimitOrder() {
       </div>
       <TokenBox label="Sell" token={sell} value={amount} onChange={setAmount} balance={num(bal, sell.decimals)} right={<TokenPill token={sell} onClick={() => setMenu(true)} />} />
       <div className="relative z-10 -my-4 flex justify-center">
-        <button className="grid h-9 w-9 place-items-center rounded-[12px] border-4 border-white bg-[var(--line2)] hover:bg-[var(--line)]" onClick={() => { setSellBase(!sellBase); setPriceText(""); }}>
+        <button className="grid h-9 w-9 place-items-center rounded-[12px] border-4 border-[#0b0d2a] bg-[var(--white2)] text-[var(--ink2)] transition-colors hover:bg-[var(--steel)] hover:text-white" onClick={() => { setSellBase(!sellBase); setPriceText(""); }}>
           <ArrowDown className="h-4 w-4" />
         </button>
       </div>

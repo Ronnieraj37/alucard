@@ -3,7 +3,7 @@
 import { Check, ChevronDown, Droplets, Wallet } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { APP_NAME } from "@/lib/brand";
-import { Mark } from "@/components/night/NightLanding";
+import { Mark } from "@/components/Mark";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { type Abi } from "viem";
@@ -47,25 +47,26 @@ export default function Header() {
     }, "Added 100 tWETH, 5 tWBTC, 500k tUSDC/tUSDT/tDAI, 20k tLINK");
 
   return (
-    <header className="sticky top-0 z-30 border-b border-[var(--line)] bg-[var(--paper)]/95">
-      <div className="mx-auto flex h-16 max-w-[1200px] items-center gap-2 px-3 sm:gap-6 sm:px-4">
-        <Link href="/" className="flex items-center gap-2.5">
-          <Mark size={28} />
-          <span className="engraved hidden text-[17px] tracking-[0.16em] sm:inline">{APP_NAME}</span>
+    <header className="sticky top-0 z-30 px-2 pt-2 sm:px-3 sm:pt-3">
+      <div className="mx-auto flex h-14 max-w-[1200px] items-center gap-1 rounded-full border border-white/10 bg-[rgba(8,10,32,0.78)] pl-3 pr-1.5 sm:pl-4 sm:pr-2 shadow-[0_20px_50px_-30px_rgba(0,0,0,0.9)] backdrop-blur-md sm:gap-5">
+        <Link href="/" className="flex shrink-0 items-center gap-2.5 max-[359px]:hidden" aria-label="Alucard home">
+          <Mark size={26} />
+          <span className="hidden text-[15px] font-semibold tracking-tight sm:inline">{APP_NAME}</span>
         </Link>
-        <nav className="flex gap-0 sm:gap-1">
+        <nav className="flex gap-0.5">
           {NAV.map((n) => (
             <Link
               key={n.href}
               href={n.href}
-              className={`relative px-1.5 py-1.5 text-[14px] sm:px-3 sm:text-[15px] ${n.href === "/docs" ? "max-sm:hidden " : ""}${path.startsWith(n.href) ? "text-[var(--ink)] after:absolute after:inset-x-3 after:-bottom-[17px] after:h-[2px] after:bg-[var(--glow)] after:shadow-[0_0_12px_var(--glow)]" : "text-[var(--ink2)] hover:text-[var(--ink)]"}`}
+              aria-current={path.startsWith(n.href) ? "page" : undefined}
+              className={`rounded-full px-2 py-1.5 text-[13px] transition-colors sm:px-3.5 sm:py-2 sm:text-sm ${n.href === "/docs" ? "max-sm:hidden " : ""}${path.startsWith(n.href) ? "bg-white/10 text-white" : "text-[var(--muted)] hover:bg-white/5 hover:text-white"}`}
             >
               {n.label}
             </Link>
           ))}
         </nav>
         {mounted && (
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex items-center gap-1 sm:gap-2">
           <span className="hidden lg:contents">
             {tx.state.busy && <span className="text-xs text-[var(--muted)]">{tx.state.message}</span>}
             {!tx.state.busy && tx.state.message && <span className="text-xs text-[var(--sage)]">{tx.state.message}</span>}
@@ -92,7 +93,7 @@ export default function Header() {
               {address!.slice(0, 6)}…{address!.slice(-4)}
             </button>
           ) : (
-            <button className="btn btn-dark !rounded-full max-sm:!px-3.5 max-sm:!py-2" disabled={isPending} onClick={() => connect({ connector: connectors[0] })}>
+            <button className="btn btn-dark !rounded-full !py-2 max-sm:!px-3 max-sm:!text-[13px]" disabled={isPending} onClick={() => connect({ connector: connectors[0] })}>
               Connect
             </button>
           )}
