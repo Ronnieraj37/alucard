@@ -14,7 +14,7 @@ Write a strategy once, replay it on real mainnet history, and let any keeper run
 ![161 contract tests](https://img.shields.io/badge/forge%20tests-161%20passing-5ee0a6?style=flat-square)
 ![Not audited](https://img.shields.io/badge/audit-not%20yet-fbc34a?style=flat-square)
 
-<img src="frontend/public/shots/landing.jpg" alt="The Alucard landing page" width="100%" />
+<img src="frontend/public/shots/landing.jpg" alt="The Alucard home page" width="100%" />
 
 </div>
 
@@ -32,6 +32,8 @@ Built for the Uniswap Hook Incubator (UHI11), theme **Active management**.
 - [How it compares](#how-it-compares)
 - [Deployed](#deployed)
 - [Run it locally](#run-it-locally)
+- [Partner integrations](#partner-integrations)
+- [Credits](#credits)
 - [Repository layout](#repository-layout)
 
 ## Why it exists
@@ -289,6 +291,25 @@ PRIVATE_KEY=0x... npx tsx scripts/demo-orders.ts                 # a few example
 
 Deploying the app, the keeper on GitHub Actions, and the contracts: [`DEPLOY.md`](DEPLOY.md). Full product docs are in
 the app at `/docs`.
+
+## Partner integrations
+
+**Chainlink Data Feeds** are the only partner technology used:
+
+| Where | What it does |
+|---|---|
+| `src/PriceFeeds.sol` (`priceOf`, `pairTick`, `_price`, `_sequencerUp`) | Reads each token's Chainlink USD feed (`latestRoundData`), rejects stale or invalid answers, turns two feeds into a pair price, and optionally checks an L2 sequencer uptime feed. |
+| `src/Rules.sol` (`checkPrice`, `_cond` with `CHECK_LINK`, `swapLimit`) | A pool's price counts only within the pair's band of Chainlink; the "Chainlink price" condition reads the feed directly; every swap a step makes is limited to the owner's slippage from Chainlink. |
+| `script/sepolia/Net.sol`, `script/sepolia/02_DeployCore.s.sol` | The feed addresses per testnet (from Chainlink's published lists) and their heartbeats. |
+
+No other partner integrations. The assistant uses Google Gemini through a server route (`frontend/app/api/assistant`); it is not a hookathon partner integration.
+
+## Credits
+
+- `test/utils/Deployers.sol`, `test/utils/BaseTest.sol` and `test/utils/libraries/EasyPosm.sol` come from Uniswap's [v4-template](https://github.com/uniswapfoundation/v4-template) (test scaffolding: deploying the v4 contracts and minting positions in tests).
+- Libraries: [Uniswap v4 core and periphery](https://github.com/Uniswap), [OpenZeppelin uniswap-hooks](https://github.com/openzeppelin/uniswap-hooks) (`BaseHook`), [hookmate](https://github.com/akshatmittal/hookmate) (canonical v4 addresses and artifacts), [forge-std](https://github.com/foundry-rs/forge-std).
+- The backtest replays public Ethereum mainnet Uniswap v3 swap data.
+- Everything else (the hook, the vault, the rules engine, the price guard, the backtest engine, the builder and the app) was written for this hookathon, from 19 November 2026.
 
 ## Repository layout
 
