@@ -40,9 +40,11 @@ export const SECTIONS: DocSection[] = [
           ).
         </p>
         <p>
-          <strong>Why is it so common?</strong> A Uniswap position has two buttons: add and remove. There is nothing to set and nothing to trigger, so
-          nothing happens unless you are watching. Uniswap v4 changes that: a <strong>hook</strong> is code that runs with the pool, so when something runs,
-          and how, can both be defined. That is what Alucard is built on.
+          <strong>Why is it so common?</strong> In the Uniswap app a position has two buttons: add and remove. There is nothing to set and nothing to
+          trigger, so nothing happens unless you are watching. Automation exists as presets (Revert and Krystal exit, re-range and compound; KyberSwap Smart
+          Exit exits on price and time conditions). What none of them do is move your position into another pool and back by your own rule, fire on your
+          own condition contract, or replay the whole strategy as it will run. Uniswap v4 makes that practical: one <code>PoolManager</code> holds every
+          pool, so a move out and back settles in one transaction, and a salt on every position lets one vault keep each order apart.
         </p>
         <p>
           Some apps add a stop-loss, a limit order or auto-compounding: a few fixed buttons. Alucard lets you write the plan you actually want, as a{" "}
@@ -485,7 +487,7 @@ paid  : to msg.sender, in the pool's two tokens; everything else to the owner`}<
         <Shot
           src="/shots/backtest.jpg"
           alt="The backtest: the strategy, the same position without it, and just holding"
-          caption="A real run: the “move to USDT/USDC while out of range” template, $10,000 on ETH/USDC 0.30%, 5 Apr – 4 Jul 2026, 49,374 mainnet swaps. $9,839 with the strategy, $8,976 without, $9,285 just holding. One window; past results don’t predict future ones."
+          caption="One 90-day run of the “move to USDT/USDC while out of range” template ($10,000, ETH/USDC 0.30%, from 5 Apr 2026). One window can flatter or hide a strategy: use “Every 30-day window”. For this template a step ran in 9 of 22 windows, beat no strategy in 7 of those (the May–June fall) and lost 2; over the full 180 days it trailed."
         />
         <ul>
           <li>
@@ -558,7 +560,8 @@ paid  : to msg.sender, in the pool's two tokens; everything else to the owner`}<
             <tr><td>Use a thin pool someone registered as the trigger</td><td>The same band applies to every pool a condition reads. A pool counts only if both tokens are listed and it has no hook or ours.</td></tr>
             <tr><td>Sandwich or flash-loan the step&apos;s own swap</td><td>Its price limit is the owner&apos;s slippage from the better of the pool&apos;s and Chainlink&apos;s price (<code>Rules.swapLimit</code>); a swap cut short by it makes the step wait. The pool is checked against the band right before the step (<code>Rules.checkPrice</code>).</td></tr>
             <tr><td>Move the money into a pushed pool</td><td>The destination pool is checked the same way before anything is added, and its swap has the same limit.</td></tr>
-            <tr><td>Start, skip or reset an “only if it lasts” hold</td><td>A hold starts when <code>poke</code> sees the condition true at a believable price and runs only once it has lasted. A price pushed away from Chainlink, in any pool the side reads, can neither start nor reset it (<code>Rules.canJudge</code>). A push inside the band can make it start again: a later step, never an earlier one.</td></tr>
+            <tr><td>Start, skip or reset an “only if it lasts” hold</td><td>A hold starts when <code>poke</code> sees the condition true at a believable price and runs only once it has lasted. A price pushed away from Chainlink, in any pool the side reads, can neither start nor reset it (<code>Rules.canJudge</code>). A push inside the band can make it start again, and because a hold counts from the first true <code>poke</code> and clears only on a false
+            one, two in-band pushes N minutes apart can also satisfy it: add the Chainlink price condition when that matters.</td></tr>
             <tr><td>Raise a trailing stop&apos;s best price with a push</td><td><code>poke</code> records a new best price only while the pool is near Chainlink.</td></tr>
             <tr><td>A keeper overcharging</td><td>The fee is the owner&apos;s: a share of what the step moves (at most 1%), whatever the gas price. A side runs at most once a minute.</td></tr>
             <tr><td>Spending ETH held for another owner</td><td>An order in an ETH pool must pay its own ETH (<code>msg.value</code>); held payouts are only withdrawable by their owner.</td></tr>

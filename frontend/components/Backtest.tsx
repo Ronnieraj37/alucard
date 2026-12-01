@@ -34,6 +34,7 @@ type Single = {
   rules: { final: number; fees: number; keeperPaid: number; runs: number; moves: number; timeInRange: number; closed: boolean; away: boolean };
   noRules: { final: number; fees: number; timeInRange: number };
   hold: { final: number };
+  usdc?: { final: number };
   series: { t: number[]; price: number[]; rules: number[]; noRules: number[]; hold: number[]; lo: (number | null)[]; hi: (number | null)[] };
   events: { t: number; price: number; side: string; note: string[] }[];
   caveats: string[];
@@ -46,6 +47,10 @@ type Windows = {
   medianVsNoRules: number;
   worstVsNoRules: number;
   bestVsNoRules: number;
+  fired?: number;
+  firedBeatNoRules?: number;
+  firedBeatHold?: number;
+  firedMeanVsNoRules?: number;
   windowDays: number;
   independent?: number;
   caveats?: string[];
@@ -248,7 +253,7 @@ export default function Backtest({
               title="Your pool is on a testnet, where nobody trades, so the replay uses every real swap of the same pair on mainnet: real prices, volume and fees. Your range and price levels keep their distance from the price, and every swap runs your strategy the way the contract would."
             >
               <Info className="h-3.5 w-3.5 shrink-0" />
-              Replayed on every real swap of mainnet {HISTORY.find((h) => h.key === history)?.hint.split(":")[0].replace("Ethereum mainnet Uniswap v3 ", "")}, 5 Apr – 3 Oct 2026
+              Replayed on every real swap of mainnet {HISTORY.find((h) => h.key === history)?.hint.split(":")[0].replace("Ethereum mainnet Uniswap v3 ", "")}. History available: 5 Apr – 3 Oct 2026
             </p>
           )}
 
@@ -337,10 +342,18 @@ function SingleResult({ r }: { r: Single }) {
   const diff = r.rules.final - r.noRules.final;
   return (
     <>
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
         <Tile label="With the strategy" value={usd(r.rules.final)} sub={`${signed(diff)} vs without`} tone={diff >= 0 ? "good" : "bad"} />
         <Tile label="Same position, no strategy" value={usd(r.noRules.final)} sub={`fees earned ${usd(r.noRules.fees)}`} />
-        <Tile label="Just holding the tokens" value={usd(r.hold.final)} sub={`${signed(r.rules.final - r.hold.final)} for your rules`} tone={r.rules.final >= r.hold.final ? "good" : "bad"} />
+        <Tile label="Just holding the tokens" value={usd(r.hold.final)} sub={`strategy ${signed(r.rules.final - r.hold.final)} vs holding`} tone={r.rules.final >= r.hold.final ? "good" : "bad"} />
+        {r.usdc && (
+          <Tile
+            label="Kept in dollars"
+            value={usd(r.usdc.final)}
+            sub={`strategy ${signed(r.rules.final - r.usdc.final)} vs this`}
+            tone={r.rules.final >= r.usdc.final ? "good" : "bad"}
+          />
+        )}
         <Tile
           label="Steps run"
           value={`${r.rules.runs}×`}
@@ -432,13 +445,16 @@ function WindowsResult({ r }: { r: Windows }) {
     <>
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <Tile label={`Windows of ${r.windowDays} days`} value={String(r.count)} sub={`one starting every week; they overlap, ~${r.independent ?? Math.max(1, Math.round(r.count / 4))} independent`} />
-        <Tile label="Strategy beat no strategy" value={`${r.beatNoRules} of ${r.count}`} />
-        <Tile label="Strategy beat holding" value={`${r.beatHold} of ${r.count}`} />
+        <Tile label="A step ran in" value={`${r.fired ?? r.count} of ${r.count}`} sub="the others: nothing to do, same as no strategy" />
         <Tile
-          label="Median vs no strategy"
-          value={signed(r.medianVsNoRules)}
+          label="When it ran: beat no strategy"
+          value={`${r.firedBeatNoRules ?? r.beatNoRules} of ${r.fired ?? r.count}`}
+          sub={`beat holding ${r.firedBeatHold ?? r.beatHold} of ${r.fired ?? r.count}`}
+        />
+        <Tile
+          label="When it ran: average vs no strategy"
+          value={signed(r.firedMeanVsNoRules ?? r.medianVsNoRules)}
           sub={`worst ${signed(r.worstVsNoRules)} · best ${signed(r.bestVsNoRules)}`}
-          tone={r.medianVsNoRules >= 0 ? "good" : "bad"}
         />
       </div>
       <div className="card p-4">
@@ -458,7 +474,7 @@ function WindowsResult({ r }: { r: Windows }) {
       </div>
       <Caveats
         items={[
-          `Each point is a separate backtest that starts on that date and runs for ${r.windowDays} days. Windows start a week apart, so they overlap: treat “${r.beatNoRules} of ${r.count}” as about ${r.independent ?? Math.max(1, Math.round(r.count / 4))} independent periods, not ${r.count}.`,
+          `Each point is a separate backtest that starts on that date and runs for ${r.windowDays} days. Windows start a week apart, so they overlap: ${r.count} windows are about ${r.independent ?? Math.max(1, Math.round(r.count / 4))} independent periods.`,
           ...(r.caveats ?? ["Past results do not predict future ones."]),
         ]}
       />

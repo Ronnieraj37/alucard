@@ -11,6 +11,6 @@ const chains = [CHAIN_ID, ...SUPPORTED.filter((id) => id !== CHAIN_ID)].map((id)
 export const wagmiConfig = createConfig({
   chains: chains as [(typeof chains)[number], ...(typeof chains)[number][]],
   connectors: [injected()],
-  transports: Object.fromEntries(SUPPORTED.map((id) => [id, http(rpcUrl(id))])),
+  transports: Object.fromEntries(SUPPORTED.map((id) => [id, http(rpcUrl(id), { timeout: 10_000, retryCount: 2 })])),
   ssr: true,
 });

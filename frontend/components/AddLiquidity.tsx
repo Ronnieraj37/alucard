@@ -212,7 +212,7 @@ export default function AddLiquidity() {
             <ChevronDown className="ml-auto h-4 w-4 text-[var(--muted)]" />
           </button>
           <div className="mt-1.5 text-[12px] text-[var(--muted)]">
-            Current price: <b className="text-[var(--ink)]">{fmt(price)} {pool.quote.symbol}</b> per {pool.base.symbol}
+            Current price: <b className="text-[var(--ink)]">{price > 0 ? `${fmt(price)} ${pool.quote.symbol}` : "loading…"}</b> per {pool.base.symbol}
           </div>
         </div>
 
@@ -236,8 +236,8 @@ export default function AddLiquidity() {
             </div>
           </div>
           <div className="grid grid-cols-2 gap-2">
-            <PriceBox label="Low price" value={full ? "0" : lo} quote={pool.quote.symbol} base={pool.base.symbol} onCommit={(t) => setPrice("lo", t)} />
-            <PriceBox label="High price" value={full ? "∞" : hi} quote={pool.quote.symbol} base={pool.base.symbol} onCommit={(t) => setPrice("hi", t)} />
+            <PriceBox label="Low price" value={full ? "0" : price > 0 ? lo : "—"} quote={pool.quote.symbol} base={pool.base.symbol} onCommit={(t) => setPrice("lo", t)} />
+            <PriceBox label="High price" value={full ? "∞" : price > 0 ? hi : "—"} quote={pool.quote.symbol} base={pool.base.symbol} onCommit={(t) => setPrice("hi", t)} />
           </div>
         </div>
 

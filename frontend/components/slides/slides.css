@@ -224,6 +224,21 @@
 .wy-pair{ margin-top: 36px; display: flex; gap: 18px; }
 .wy-pair span{ flex: 1; padding: 26px; border-radius: 22px; text-align: center; font-size: 32px; background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.12); }
 .wy-pair em{ font-family: var(--font-instrument), serif; font-size: 48px; }
+.wy-miss{ margin-top: 28px !important; padding: 22px 26px; border-radius: 20px; border: 1.5px dashed rgba(247, 168, 207, 0.45); font-size: 26px; line-height: 1.4; color: var(--ink); }
+.wy-x{ color: var(--sage) !important; background: var(--sage-lt) !important; }
+.wy-v4-row{ display: flex; flex-direction: column; gap: 6px; padding: 22px 0; border-top: 1px solid rgba(255, 255, 255, 0.1); }
+.wy-v4-row:first-of-type{ margin-top: 16px; }
+.wy-v4-row b{ font-size: 34px; font-weight: 600; }
+.wy-v4-row span{ font-size: 24px; color: var(--ink2); }
+.bt-res{ margin-top: 40px; display: grid; grid-template-columns: 500px 1fr; column-gap: 48px; row-gap: 20px; align-items: start; }
+.bt-nums{ display: flex; flex-direction: column; gap: 22px; }
+.bt-nums > div{ border-top: 1px solid rgba(255, 255, 255, 0.12); padding-top: 16px; }
+.bt-nums .num{ font-size: 76px; line-height: 1; }
+.bt-nums .num.glow{ background: linear-gradient(100deg, #ffd3ea, #ef7bb4 40%, #b594ff); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.bt-nums span{ display: block; margin-top: 8px; font-size: 23px; color: var(--ink2); }
+.bt-res img{ display: block; width: 100%; border-radius: 20px; border: 1px solid rgba(255, 255, 255, 0.14); box-shadow: 0 40px 100px -40px rgba(224, 97, 159, 0.5); }
+.bt-res > p{ grid-column: 1 / -1; font-size: 21px; line-height: 1.45; color: var(--muted); max-width: 1500px; }
+.cl-url{ color: var(--ink) !important; font-size: 40px; }
 .wy-v4-s{ margin-top: 28px !important; font-size: 30px; color: var(--ink2); }
 
 /* ---------------------------------------------------------------- 5 · when */

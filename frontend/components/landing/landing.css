@@ -88,7 +88,7 @@
 .lo-tried > div{ display: grid; grid-template-columns: 40px 1fr; column-gap: 12px; padding: 16px 0; border-top: 1px solid rgba(255, 255, 255, 0.08); }
 .lo-tried b{ font-size: 18px; font-weight: 600; }
 .lo-tried > div > span:last-child{ grid-column: 2; font-size: 15px; color: var(--muted); }
-.lo-x{ grid-row: span 2; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; color: var(--rose); background: var(--rose-lt); font-size: 13px; }
+.lo-x{ grid-row: span 2; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; color: var(--sage); background: var(--sage-lt); font-size: 13px; }
 .lo-v4{ padding: clamp(24px, 4vw, 40px); border-color: rgba(247, 168, 207, 0.3); box-shadow: 0 40px 120px -40px rgba(224, 97, 159, 0.5); }
 .lo-v4-h{ margin-top: 14px; font-size: clamp(22px, 2.4vw, 28px); line-height: 1.2; }
 .lo-v4-pair{ margin-top: 24px; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
@@ -144,6 +144,16 @@
 .lo-chart-cap{ margin-top: 12px; text-align: center; font-size: 15px; color: var(--ink2); min-height: 1.5em; }
 
 /* the backtest */
+.lo-btnums{ margin-top: 36px; display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); }
+.lo-btnum{ height: 100%; padding: 20px 22px; }
+.lo-btnum b{ display: block; font-family: var(--font-instrument), serif; font-weight: 400; font-size: clamp(2.4rem, 4vw, 3.2rem); line-height: 1; color: #fff; }
+.lo-btnum b.hi{ background: linear-gradient(100deg, #ffd3ea, #ef7bb4 40%, #b594ff); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.lo-btnum span{ display: block; margin-top: 8px; font-size: 14.5px; line-height: 1.5; color: var(--ink2); }
+.lo-v4-list{ margin-top: 10px; display: grid; }
+.lo-v4-list > div{ display: grid; gap: 4px; padding: 16px 0; border-top: 1px solid rgba(255, 255, 255, 0.08); }
+.lo-v4-list > div:first-child{ border-top: 0; }
+.lo-v4-list b{ font-size: 18px; font-weight: 600; }
+.lo-v4-list span{ font-size: 15px; color: var(--ink2); line-height: 1.55; }
 .lo-shot{ margin-top: 28px; }
 .lo-shot img{ display: block; width: 100%; height: auto; border-radius: 20px; border: 1px solid rgba(255, 255, 255, 0.14); box-shadow: 0 50px 120px -40px rgba(224, 97, 159, 0.45); }
 .lo-shot figcaption{ margin-top: 12px; font-size: 13.5px; color: var(--muted); line-height: 1.55; }

@@ -103,7 +103,7 @@ function Problem({ step }: { step: number }) {
         </div>
         {step >= 1 && (
           <div className="pb-why in">
-            <p className="pb-why-h">Why? A position has two buttons.</p>
+            <p className="pb-why-h">Why? On Uniswap, a position has two buttons.</p>
             <div className="uni">
               <div className="uni-top">
                 <span>ETH / USDC · 0.3%</span>
@@ -162,38 +162,40 @@ function Idea() {
 
 function Why({ step }: { step: number }) {
   const tried = [
-    ["The Uniswap app", "Add or remove. That’s it."],
-    ["LP managers", "A few presets, inside their vault"],
-    ["Limit-order tools", "For swaps, not for your position"],
+    ["Revert, Krystal", "Exit, re-range, compound: presets"],
+    ["KyberSwap Smart Exit", "Price and time, and / or: exits only"],
+    ["LP vaults", "Someone else’s strategy, in their vault"],
+  ];
+  const v4 = [
+    ["One PoolManager holds every pool", "a move into another pool and back is one transaction"],
+    ["A salt on every position", "one vault keeps each order’s liquidity apart"],
+    ["A hook inside every swap", "fills limit orders at the exact price, no keeper"],
   ];
   return (
     <>
-      <Head eyebrow="So I looked for a way" title={step === 0 ? <>Nothing let me <em>do it.</em></> : <>Uniswap v4 <em>does.</em></>} />
+      <Head eyebrow="So I looked for a way" title={step === 0 ? <>Presets exist. <em>Your rules don’t.</em></> : <>What Uniswap v4 <em>makes possible.</em></>} />
       <div className="wy">
         <div className={`wy-tried ${step >= 1 ? "dim" : ""}`}>
           {tried.map(([h, t], k) => (
             <div key={h} className="wy-row in" style={d(250 + k * 160)}>
-              <span className="wy-x">✕</span>
+              <span className="wy-x">✓</span>
               <b>{h}</b>
               <span>{t}</span>
             </div>
           ))}
+          <p className="wy-miss in" style={d(800)}>
+            Missing: move into another pool and come back by your rule, your own condition, a replay that matches the contract.
+          </p>
         </div>
         {step >= 1 && (
           <div className="wy-v4 in">
-            <p className="wy-v4-k">A v4 hook</p>
-            <p className="wy-v4-h">Code that runs with the pool, on every swap.</p>
-            <div className="wy-pair">
-              <span className="in" style={d(300)}>
-                <em>When</em> it runs
-              </span>
-              <span className="in" style={d(450)}>
-                <em>How</em> it runs
-              </span>
-            </div>
-            <p className="wy-v4-s in" style={d(650)}>
-              Both are yours to define.
-            </p>
+            <p className="wy-v4-k">Uniswap v4</p>
+            {v4.map(([h, t], k) => (
+              <div key={h} className="wy-v4-row in" style={d(200 + k * 180)}>
+                <b>{h}</b>
+                <span>{t}</span>
+              </div>
+            ))}
           </div>
         )}
       </div>
@@ -442,11 +444,26 @@ function Backtest({ step }: { step: number }) {
         </div>
       )}
       {step >= 2 && (
-        <div className="bt-shot in" style={d(100)}>
+        <div className="bt-res in" style={d(100)}>
+          <div className="bt-nums">
+            <div>
+              <p className="num">9 of 22</p>
+              <span>monthly windows where a step ran</span>
+            </div>
+            <div>
+              <p className="num glow">7 of 9</p>
+              <span>of those beat the same position without it: the May–June fall</span>
+            </div>
+            <div>
+              <p className="num">2 of 9</p>
+              <span>lost, in choppy June</span>
+            </div>
+          </div>
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/shots/backtest-result.jpg" alt="The app's backtest: with the strategy $9,839, same position without $8,976, just holding $9,285, over 90 days of mainnet swaps" />
+          <img src="/shots/backtest-windows.jpg" alt="The app's backtest over every 30-day window: a step ran in 9 of 22; when it ran it beat no strategy 7 of 9" />
           <p>
-            “Move to USDT/USDC while out of range”, $10,000, 5 Apr – 4 Jul 2026, 49,374 real swaps. One window: past results don’t predict future ones.
+            “Move to USDT/USDC while out of range”, $10,000 on mainnet ETH/USDC 0.30%, 5 Apr – 3 Oct 2026. Over all 180 days, which ended in a recovery, it
+            trailed: $10,241 vs $10,604 without it, $11,481 holding. It does what you tell it; the replay shows when that helps.
           </p>
         </div>
       )}
@@ -459,7 +476,7 @@ function Backtest({ step }: { step: number }) {
 function Proof() {
   const nums: [number, string, string][] = [
     [48181, "", "strategy shapes: the builder and the contract agree on every one"],
-    [0.1, "%", "the replay matches the contract’s money, within"],
+    [0.1, "%", "the replay ends within this of the contract’s money"],
     [161, "", "contract tests, attacks included"],
   ];
   return (
@@ -509,6 +526,7 @@ function Close() {
           Set your strategy. <em>Then put it down.</em>
         </h1>
         <div className="cl-links in" style={d(360)}>
+          <p className="cl-url">alucard.finance</p>
           <p>Live on Ethereum Sepolia and Unichain Sepolia</p>
           <p>github.com/Ronnieraj37/alucard</p>
         </div>
@@ -559,7 +577,8 @@ function Attacks() {
 
 function Landscape() {
   const rows = [
-    ["What you can set", "A few presets: exit at a price, re-range, compound", "Your own strategy: conditions, steps, moves to another pool and back, your own condition contract"],
+    ["What you can set", "Presets (Revert, Krystal); price and time exits (KyberSwap)", "Your own strategy: conditions, steps, moves to another pool and back, your own condition contract"],
+    ["Positions you already hold", "Yes", "Not yet: create it through Alucard"],
     ["Where it runs", "The platform’s own vaults or pools", "Any Uniswap v4 pool of listed tokens, with or without our hook"],
     ["What it trusts", "The pool price, or the operator", "A pool’s price only near Chainlink; no step sells into a push"],
     ["Who runs it", "The platform’s own bot", "Any keeper, paid the fee you set"],
@@ -621,10 +640,10 @@ export const SLIDES: Slide[] = [
   },
   {
     id: "why",
-    title: "Nothing let me; v4 does",
+    title: "Presets exist; what v4 adds",
     C: Why,
     steps: 2,
-    notes: "I looked for a way to do this. The Uniswap app lets you add or remove. LP managers give a few presets inside their own vault. Limit-order tools are for swaps, not positions. Nothing let me do it. [click] With Uniswap v4 it is possible: a hook is code that runs with the pool, so we can define when something runs and how it runs.",
+    notes: "I looked for a way to do this. Revert and Krystal give presets: exit, re-range, compound. KyberSwap’s Smart Exit takes price and time conditions, but only to exit. Vaults run someone else’s strategy. What nobody lets you do: move into another pool and come back by your own rule, plug in your own condition, and replay it exactly as it will run. [click] Uniswap v4 is what makes that practical: one PoolManager holds every pool, so a move out and back is a single transaction; a salt per position lets one vault keep every order apart; and our hook fills limit orders inside the swap.",
   },
   {
     id: "when",
@@ -665,7 +684,7 @@ export const SLIDES: Slide[] = [
     title: "The backtest",
     C: Backtest,
     steps: 3,
-    notes: "But say you built a strategy: how do you even know if it’s any good? [click] We built a complete backtesting engine. It replays every real swap from Ethereum mainnet, runs your rules exactly as the contract does (we check it matches the contract’s money within 0.1%), and counts the fees, keeper fees and slippage. [click] Here is a real run: the move-and-return strategy over 90 days. It ended at $9,839, against $8,976 for the same position without it, and $9,285 for just holding. One window, so no promises, but now you can see before you commit.",
+    notes: "So how do you know a strategy is any good? [click] We built a backtesting engine: every real mainnet swap, your rules exactly as the contract runs them, within 0.1% of the contract’s money, with fees, keeper fees and slippage. [click] Honest result for the move template: across 22 monthly windows a step ran in 9, and won 7 of them, all in the May–June fall. It lost two in choppy June, and over the full 180 days it trailed. It does what you tell it; the replay shows you when that helps.",
   },
   {
     id: "proof",
@@ -683,7 +702,7 @@ export const SLIDES: Slide[] = [
     id: "close",
     title: "Thank you",
     C: Close,
-    notes: "That’s Alucard: set your strategy once, then put it down. The code is public, and I’m happy to show the app or the backtest live. Thank you.",
+    notes: "That’s Alucard: set your strategy once, then put it down. It’s live at alucard.finance on Sepolia and Unichain Sepolia, the code is public, and I’m happy to show the app or the backtest live. Thank you.",
   },
   {
     id: "attacks",

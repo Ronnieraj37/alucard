@@ -113,8 +113,8 @@ function Hero() {
           <em>with your rules.</em>
         </motion.h1>
         <motion.p className="lo-lead" initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 1.1, delay: 0.4, ease: EASE }}>
-          A Uniswap position can’t be told anything. Alucard lets you tell it what to do: park in a stablecoin pool while ETH falls and come back after,
-          re-range, take profit, leave when fees dry up. Replay it on real history first. Then any keeper runs it on-chain, and the money never leaves Uniswap v4.
+          Write what your position should do: park in another pool while ETH falls and come back by your own rule, re-range, take profit, leave when fees
+          dry up, or fire on your own contract. Replay it on real mainnet swaps first. Then any keeper runs it on-chain, and the money never leaves Uniswap v4.
         </motion.p>
         <motion.div className="mt-9 flex flex-col gap-3 sm:flex-row" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 1, delay: 0.65 }}>
           <Link href="/pool/new" className="lo-btn lo-btn-primary">
@@ -145,7 +145,7 @@ function Problem() {
             token that fell. Nothing changes until you notice and act yourself, at any hour.
           </p>
           <p className="lo-p">
-            <b>Why is it so common?</b> Because a Uniswap position has two buttons: add and remove. There is nothing to set and nothing to trigger.
+            <b>Why is it so common?</b> Because in the Uniswap app a position has two buttons: add and remove. There is nothing to set and nothing to trigger.
           </p>
           <div className="lo-two">
             <span>Add liquidity</span>
@@ -240,41 +240,48 @@ function OutOfRange() {
 
 function WhyV4() {
   const tried = [
-    ["The Uniswap app", "Add or remove. That’s it."],
-    ["LP managers", "A few presets, inside their own vault"],
-    ["Limit-order tools", "For swaps, not for your position"],
+    ["Revert, Krystal", "Exit, re-range, compound: presets (Krystal adds a time buffer)"],
+    ["KyberSwap Smart Exit", "Price and time conditions with and / or: exits only"],
+    ["LP vaults (Arrakis, Gamma)", "Someone else’s strategy, in their vault"],
+  ];
+  const v4 = [
+    ["One PoolManager holds every pool", "A move into another pool and back settles in one transaction."],
+    ["A salt on every position", "One vault keeps each order’s liquidity apart, in any pool."],
+    ["A hook inside every swap", "Limit orders fill at the exact price as the swap crosses them, with no keeper."],
   ];
   return (
     <section className="lo-sec">
       <div className="lo-wrap grid items-center gap-12 lg:grid-cols-2">
         <Rise className="min-w-0">
-          <Kicker icon={Zap}>Why now</Kicker>
+          <Kicker icon={Zap}>What exists</Kicker>
           <h2 className="lo-h2">
-            Nothing let you do it. <em>Uniswap v4 does.</em>
+            Presets exist. <em>Your rules don’t.</em>
           </h2>
           <div className="lo-tried">
             {tried.map(([h, t]) => (
               <div key={h}>
-                <span className="lo-x">✕</span>
+                <span className="lo-x">✓</span>
                 <b>{h}</b>
                 <span>{t}</span>
               </div>
             ))}
           </div>
+          <p className="lo-p">
+            <b>What none of them do:</b> move your position into another pool and bring it back by your own rule, fire on your own condition contract, or
+            replay the whole strategy exactly as it will run.
+          </p>
         </Rise>
         <Rise delay={0.12} className="min-w-0">
           <div className="lo-panel lo-v4">
-            <p className="lo-eyebrow">A v4 hook</p>
-            <p className="lo-v4-h">Code that runs with the pool, on every swap.</p>
-            <div className="lo-v4-pair">
-              <span>
-                <em>When</em> it runs
-              </span>
-              <span>
-                <em>How</em> it runs
-              </span>
+            <p className="lo-eyebrow">What Uniswap v4 makes possible</p>
+            <div className="lo-v4-list">
+              {v4.map(([h, t]) => (
+                <div key={h}>
+                  <b>{h}</b>
+                  <span>{t}</span>
+                </div>
+              ))}
             </div>
-            <p className="lo-p !mt-5">Both are yours to define. Alucard’s hook watches the price; the vault runs your steps; any keeper calls it.</p>
           </div>
         </Rise>
       </div>
@@ -536,22 +543,20 @@ function Backtest() {
             Is your strategy any good? <em>Replay it.</em>
           </h2>
           <p className="lo-p">
-            Every strategy can be replayed on every real swap of an Ethereum mainnet pool, before any money moves. The engine runs your rules the way the
+            Every strategy can be replayed on every real swap of an Ethereum mainnet pool, before any money moves: one period, or every 30-day window. The engine runs your rules the way the
             contract does (we test that it ends within 0.1% of the contract’s money) and counts fees earned, swap costs, keeper fees and slippage.
           </p>
         </Rise>
-        <div className="mt-10 grid gap-4 md:grid-cols-3">
+        <div className="lo-btnums">
           {[
-            ["Real swaps", "Swap by swap from mainnet pools: 30, 90 or 180 days, or every 30-day window."],
-            ["Three lines", "Your strategy, the same position without it, and just holding the tokens."],
-            ["Every step it took", "When it acted, at what price, and what it did, so you can check it against your intent."],
-          ].map(([h, t], k) => (
-            <Rise key={h} delay={k * 0.08}>
-              <div className="lo-panel lo-mini">
-                <div>
-                  <b>{h}</b>
-                  <p>{t}</p>
-                </div>
+            ["9 of 22", "monthly windows where a step ran"],
+            ["7 of 9", "of those beat the same position without it: every window in the May–June fall"],
+            ["2 of 9", "lost, in choppy June"],
+          ].map(([n, t], k) => (
+            <Rise key={n} delay={k * 0.08}>
+              <div className="lo-panel lo-btnum">
+                <b className={k === 1 ? "hi" : ""}>{n}</b>
+                <span>{t}</span>
               </div>
             </Rise>
           ))}
@@ -559,10 +564,11 @@ function Backtest() {
         <Rise delay={0.1}>
           <figure className="lo-shot">
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/shots/backtest-result.jpg" alt="The app's backtest: with the strategy $9,839; same position without it $8,976; just holding $9,285" loading="lazy" />
+            <img src="/shots/backtest-windows.jpg" alt="The app's backtest over every 30-day window: a step ran in 9 of 22; when it ran it beat no strategy 7 of 9" loading="lazy" />
             <figcaption>
-              A real run in the app: “move to USDT/USDC while out of range”, $10,000 on ETH/USDC 0.30%, 5 Apr – 4 Jul 2026, 49,374 swaps. One window; past
-              results don’t predict future ones.
+              The app’s own replay of “move to USDT/USDC while out of range”: $10,000 on mainnet ETH/USDC 0.30%, every 30-day window from 5 Apr to 3 Oct 2026.
+              Over all 180 days, which ended in a recovery, it trailed: $10,241 against $10,604 without it and $11,481 holding. It does what you tell it; the
+              replay shows when that helps.
             </figcaption>
           </figure>
         </Rise>

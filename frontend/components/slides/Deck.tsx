@@ -120,7 +120,7 @@ export default function Deck() {
 
       {notes && (
         <div className="dk-notes" role="note">
-          <p className="dk-notes-h">Speaker notes · {i + 1} / {n}</p>
+          <p className="dk-notes-h">Speaker notes · {S.backup ? "Backup" : `${i + 1} / ${main}`}</p>
           <p>{S.notes}</p>
         </div>
       )}

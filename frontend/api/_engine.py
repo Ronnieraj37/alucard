@@ -1185,7 +1185,7 @@ def run_series(s: Series, other: Series | None, req: dict) -> dict:
             "runs": final.runs,
             "moves": final.moves,
             "refused": sim.failed,
-            "timeInRange": final.in_range_s / max(final.live_s, 1.0) if final.live_s else 0.0,
+            "timeInRange": final.in_range_s / max(plain_final.live_s, 1.0),
             "closed": not final.open,
             "away": not final.home,
         },
@@ -1240,6 +1240,9 @@ def run_windows(req: dict, window_days: int = 30, every_days: int = 7) -> dict:
         out.append({"start": r["start"], "rules": r["rules"]["final"], "noRules": r["noRules"]["final"], "hold": r["hold"]["final"], "runs": r["rules"]["runs"]})
         start += every_days * 86400
     beat_plain = sum(1 for x in out if x["rules"] > x["noRules"])
+    # a window where no step ran is a tie, not a loss: say how often it acted, and how it did when it did
+    fired = [x for x in out if x["runs"] > 0]
+    fired_diffs = [x["rules"] - x["noRules"] for x in fired]
     beat_hold = sum(1 for x in out if x["rules"] > x["hold"])
     diffs = sorted(x["rules"] - x["noRules"] for x in out)
     return {
@@ -1250,6 +1253,10 @@ def run_windows(req: dict, window_days: int = 30, every_days: int = 7) -> dict:
         "medianVsNoRules": diffs[len(diffs) // 2] if diffs else 0.0,
         "worstVsNoRules": diffs[0] if diffs else 0.0,
         "bestVsNoRules": diffs[-1] if diffs else 0.0,
+        "fired": len(fired),
+        "firedBeatNoRules": sum(1 for d in fired_diffs if d > 0),
+        "firedBeatHold": sum(1 for x in fired if x["rules"] > x["hold"]),
+        "firedMeanVsNoRules": sum(fired_diffs) / len(fired_diffs) if fired_diffs else 0.0,
         "windowDays": window_days,
         "everyDays": every_days,
         # windows start every few days, so they overlap: this many share no days

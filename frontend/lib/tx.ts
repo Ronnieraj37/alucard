@@ -6,6 +6,7 @@ import { type Abi, BaseError, ContractFunctionRevertedError, maxUint256 } from "
 import { useAccount, useBalance, usePublicClient, useReadContract, useWriteContract } from "wagmi";
 import { testTokenAbi } from "./generated/abis";
 import { type Token } from "./pools";
+import { toast } from "@/components/Toasts";
 
 export type TxState = { busy: boolean; message: string | null; error: string | null; hash: string | null };
 
@@ -25,8 +26,13 @@ export function useTx() {
       const estimate = await client!.estimateContractGas({ ...(req as object), account: address } as never);
       const hash = await writeContractAsync({ ...req, gas: withHeadroom(estimate) } as never);
       setState((s) => ({ ...s, message: `${label}: waiting for the block…`, hash }));
+      const id = toast({ tone: "pending", title: `${label}: submitted`, body: "Waiting for the block…", hash });
       const receipt = await client!.waitForTransactionReceipt({ hash });
-      if (receipt.status !== "success") throw new Error(`${label} failed on-chain`);
+      if (receipt.status !== "success") {
+        toast({ id, tone: "error", title: `${label}: failed on-chain`, hash });
+        throw new Error(`${label} failed on-chain`);
+      }
+      toast({ id, tone: "ok", title: `${label}: confirmed`, hash });
       return receipt;
     },
     [address, client, writeContractAsync],
@@ -59,7 +65,10 @@ export function useTx() {
       setState({ busy: false, message: done, error: null, hash: null });
       return true;
     } catch (e) {
-      setState({ busy: false, message: null, error: explain(e), hash: null });
+      const msg = explain(e);
+      setState({ busy: false, message: null, error: msg, hash: null });
+      // a failure on-chain already has its own notice; a refusal before sending gets one here
+      if (!(e instanceof Error && e.message.endsWith("failed on-chain"))) toast({ tone: "error", title: "Not sent", body: msg });
       return false;
     }
   }, []);

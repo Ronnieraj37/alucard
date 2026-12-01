@@ -223,13 +223,13 @@ export function useMyPositions(owner?: `0x${string}`) {
       // payouts held for this wallet (if a transfer to it ever failed), in any token an order can hold
       const held: { symbol: string; amount: number; currency: `0x${string}` }[] = [];
       const seen = new Set<string>(rules.flatMap((x) => [x.pool.token0.address, x.pool.token1.address, x.livePool.token0.address, x.livePool.token1.address]));
-      for (const a of seen) {
-        const amount = await client!.readContract({ ...c, functionName: "owed", args: [owner!, a as `0x${string}`] });
-        if (amount > 0n) {
+      const owed = await Promise.all([...seen].map((a) => client!.readContract({ ...c, functionName: "owed", args: [owner!, a as `0x${string}`] })));
+      [...seen].forEach((a, k) => {
+        if (owed[k] > 0n) {
           const t = tokenByAddress(a);
-          held.push({ symbol: t.symbol, amount: Number(amount) / 10 ** t.decimals, currency: t.address });
+          held.push({ symbol: t.symbol, amount: Number(owed[k]) / 10 ** t.decimals, currency: t.address });
         }
-      }
+      });
       return { rules, plain, held };
     },
   });
