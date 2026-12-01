@@ -114,7 +114,7 @@ function Problem({ step }: { step: number }) {
                 <span>Remove liquidity</span>
               </div>
               <div className="uni-none in" style={d(500)}>
-                <span>When ETH leaves my range…</span>
+                <span>When the price leaves my range…</span>
                 <b>no such setting</b>
               </div>
             </div>
@@ -131,7 +131,7 @@ function Problem({ step }: { step: number }) {
 /* ------------------------------------------------------------------ 3 · the idea */
 
 const IDEA = [
-  { tag: "Move and return", when: "ETH falls out of my range", then: "Park it in USDT/USDC. Bring it back when ETH recovers." },
+  { tag: "Move and return", when: "the price falls out of my range", then: "Park it in a stablecoin pool. Bring it back when the price recovers." },
   { tag: "Leave when fees dry up", when: "fees earn less than 10% a year", then: "Take my liquidity out." },
   { tag: "Your own condition", when: "my contract says yes", then: "Anything you can write: a depeg, volatility." },
 ];
@@ -206,9 +206,9 @@ function Why({ step }: { step: number }) {
 /* ------------------------------------------------------------------ 5 · when: from one price to anything */
 
 const WHEN: { t: string; s: string; at: number }[] = [
-  { t: "This pool’s price", s: "WETH drops below 1,650", at: 0 },
+  { t: "This pool’s price", s: "drops below a price you set", at: 0 },
   { t: "Leaves my range", s: "or moves 2% past it", at: 0 },
-  { t: "Another pool’s price", s: "WBTC / USDC rises above 98k", at: 1 },
+  { t: "Another pool’s price", s: "any pool, any pair of listed tokens", at: 1 },
   { t: "Chainlink’s price", s: "the market price of the pair", at: 1 },
   { t: "A turn from the high", s: "falls 8% from its best", at: 2 },
   { t: "A timer", s: "every 24 hours", at: 2 },
@@ -292,7 +292,7 @@ function Guard({ step }: { step: number }) {
           <svg viewBox={`0 0 ${W} ${H}`} width="100%" aria-hidden="true">
             <line x1="0" x2={W} y1={trig} y2={trig} className="gd-trig" />
             <text x={W - 8} y={trig - 12} textAnchor="end" className="gd-trig-t">
-              trigger: WETH below 1,650
+              trigger: below your price
             </text>
             <path d={path} className="gd-line" />
           </svg>
@@ -636,7 +636,7 @@ export const SLIDES: Slide[] = [
     id: "idea",
     title: "The idea",
     C: Idea,
-    notes: "So I wanted to tell my position what to do. If ETH falls out of my range, park it in the USDT/USDC pool and bring it back when ETH recovers. If fees earn less than 10% a year, take my liquidity out. Or my own condition.",
+    notes: "So I wanted to tell my position what to do. If the price falls out of my range, park it in a stablecoin pool and bring it back when the price recovers. If fees earn less than 10% a year, take my liquidity out. Or my own condition.",
   },
   {
     id: "why",
@@ -670,7 +670,7 @@ export const SLIDES: Slide[] = [
     title: "Build it",
     C: Build,
     steps: 3,
-    notes: "Building one takes a minute. [click] If WETH falls out of the range, move into USDT/USDC, and come back when it’s back. [click] If it rises, take 25% profit, up to four times. That’s the whole strategy. You can also just say it to the assistant.",
+    notes: "Building one takes a minute. Take a WETH/USDC position as an example. [click] If WETH falls out of the range, move into USDT/USDC, and come back when it’s back. [click] If it rises, take 25% profit, up to four times. That’s the whole strategy. You can also just say it to the assistant.",
   },
   {
     id: "position",
