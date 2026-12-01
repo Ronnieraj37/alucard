@@ -301,11 +301,6 @@ select.input option{ background: var(--white); color: var(--ink); }
 .fl-status.warn{ color: var(--amber); background: var(--amber-lt); }
 .fl-inspector{ position: fixed; top: 72px; right: 20px; z-index: 47; display: flex; width: 360px; max-height: calc(100vh - 92px); flex-direction: column; border-radius: 16px;
   background: rgba(12, 14, 42, 0.92) linear-gradient(180deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.01)); backdrop-filter: blur(14px); box-shadow: inset 0 0 0 1px var(--line), inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 40px 90px -40px rgba(0, 0, 0, 0.9); animation: panel-in 0.16s ease-out; }
-.fl-ask{ position: fixed; bottom: 24px; left: 50%; translate: -50% 0; z-index: 45; display: inline-flex; align-items: center; gap: 8px; height: 44px; padding: 0 8px 0 16px;
-  border-radius: 999px; font-size: 14px; font-weight: 500; color: var(--ink); background: rgba(12, 14, 42, 0.85); backdrop-filter: blur(12px);
-  box-shadow: inset 0 0 0 1px rgba(247, 168, 207, 0.3), 0 18px 40px -16px rgba(224, 97, 159, 0.55), 0 0 60px -26px rgba(146, 119, 245, 0.9); transition: box-shadow 0.2s, transform 0.2s; }
-.fl-ask:hover{ transform: translateY(-1px); box-shadow: inset 0 0 0 1px rgba(247, 168, 207, 0.6), 0 22px 46px -14px rgba(224, 97, 159, 0.8), 0 0 80px -22px rgba(146, 119, 245, 1); }
-.fl-ask kbd{ margin-left: 4px; padding: 3px 8px; border-radius: 999px; font-family: var(--font-geist-mono), monospace; font-size: 11px; color: var(--muted); background: var(--line2); }
 .fl-chat{ position: fixed; right: 20px; bottom: 20px; z-index: 50; width: 400px; height: min(620px, calc(100vh - 96px)); overflow: hidden; border-radius: 18px;
   background: rgba(12, 14, 42, 0.92) linear-gradient(180deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.01)); backdrop-filter: blur(14px); box-shadow: inset 0 0 0 1px var(--line), inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 40px 90px -40px rgba(0, 0, 0, 0.9); animation: panel-in 0.18s ease-out; }
 .fl-chat .ai-head, .fl-chat .ai-composer{ background: transparent; }
@@ -321,8 +316,7 @@ select.input option{ background: var(--white); color: var(--ink); }
   .fl-split{ display: none; }
   .fl-inspector{ top: auto; left: 10px; right: 10px; bottom: 10px; width: auto; max-height: 75vh; }
   .fl-chat{ inset: 0; width: auto; height: auto; border-radius: 0; }
-  .fl-ask kbd{ display: none; }
-}
+  }
 @media (prefers-reduced-motion: reduce) { .fl-inspector, .fl-chat{ animation: none; } }
 
 /* ---------------------------------------------------------------- shared: lists of one-line rows, status pills
@@ -378,3 +372,5 @@ a > .row:hover, button.row:hover{ background: rgba(255, 255, 255, 0.04); }
 @media (prefers-reduced-motion: reduce) { .toast{ animation: none; } }
 /* the editor's top bar (and its menus) above the canvas */
 .ed-top{ position: relative; z-index: 30; }
+.ed-ask{ box-shadow: inset 0 0 0 1px rgba(247, 168, 207, 0.3); }
+.ed-ask:hover:not(:disabled), .ed-ask.on{ box-shadow: inset 0 0 0 1px rgba(247, 168, 207, 0.6); background: rgba(224, 97, 159, 0.1); color: var(--ink); }

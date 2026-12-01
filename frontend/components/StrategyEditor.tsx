@@ -408,6 +408,12 @@ export default function StrategyEditor(p: StrategyEditorProps) {
             )}
           </Pop>
         )}
+        {!planLocked && (
+          <button className={`ed-ghost ed-ask ${chat ? "on" : ""}`} onClick={() => setChat((c) => !c)} aria-label="Ask Alucard" title="Ask Alucard (⌘K)" aria-pressed={chat}>
+            <Sparkles className="h-4 w-4 text-[var(--glow)]" />
+            <span className="max-md:hidden">Ask Alucard</span>
+          </button>
+        )}
         {!moved && usable.length > 0 && <TemplatesMenu items={usable} current={template} onPick={applyTemplate} />}
         <Pop label="" icon={Settings2} title="Settings" iconOnly>
           <AdvancedFields value={advanced} onChange={setAdvanced} />
@@ -457,9 +463,8 @@ export default function StrategyEditor(p: StrategyEditorProps) {
         </div>
       </main>
 
-      {/* the assistant floats over the canvas: a pill until you use it */}
-      {!planLocked &&
-        (chat ? (
+      {/* the assistant opens in a floating panel from the top bar, so nothing sits on the steps */}
+      {!planLocked && chat && (
           <aside className="fl-chat">
             <Assistant
               pool={pool}
@@ -476,13 +481,7 @@ export default function StrategyEditor(p: StrategyEditorProps) {
               onBacktest={p.range ? () => setBacktest(true) : undefined}
             />
           </aside>
-        ) : (
-          <button className={`fl-ask ${open || adding ? "max-md:hidden" : ""}`} onClick={() => setChat(true)}>
-            <Sparkles className="h-4 w-4 text-[var(--glow)]" />
-            Ask Alucard
-            <kbd>⌘K</kbd>
-          </button>
-        ))}
+      )}
       {backtest && p.range && <Backtest pool={pool} price={price} range={p.range} rules={rules} advanced={advanced} onClose={() => setBacktest(false)} />}
     </div>
   );

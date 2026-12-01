@@ -73,12 +73,27 @@ async function homePoolOf(id: bigint, livePool: number, plan: ChainPlan): Promis
   if (plan.here.kind === LEG.NONE) return livePool;
   if (plan.here.kind === LEG.IDLE) return Number(plan.here.poolIndex);
   if (plan.there.kind === LEG.IDLE) return Number(plan.there.poolIndex);
-  const logs = (await getLogsSinceDeploy({
+  // Two pool legs. The app parks in a range around the other pool's price (CENTERED), and "back into the same range"
+  // is a fixed range (RANGE): when exactly one leg is fixed, it is home, with no log scan.
+  if ((plan.here.kind === LEG.RANGE) !== (plan.there.kind === LEG.RANGE)) return Number((plan.here.kind === LEG.RANGE ? plan.here : plan.there).poolIndex);
+  const home = (await createdPools()).get(id);
+  return home ?? livePool;
+}
+
+/** Every order's creation pool, from one scan of OrderCreated (shared by all orders on the page, cached per chain).
+ * One scan per order would send hundreds of requests per order on a chain with one-second blocks. */
+let created: Promise<Map<bigint, number>> | null = null;
+function createdPools(): Promise<Map<bigint, number>> {
+  created ??= getLogsSinceDeploy({
     address: CORE.conditionalOrders,
     event: conditionalOrdersAbi.find((x) => x.type === "event" && x.name === "OrderCreated")!,
-    args: { orderId: id },
-  })) as { args: { poolIndex: number } }[];
-  return logs.length ? Number(logs[0].args.poolIndex) : livePool;
+  })
+    .then((logs) => new Map((logs as unknown as { args: { orderId: bigint; poolIndex: number } }[]).map((l) => [l.args.orderId, Number(l.args.poolIndex)])))
+    .catch((e) => {
+      created = null; // try again next time
+      throw e;
+    });
+  return created;
 }
 
 export async function loadRulePosition(client: Client, id: bigint): Promise<RulePosition | null> {
@@ -219,7 +234,6 @@ export function useMyPositions(owner?: `0x${string}`) {
     queryFn: async () => {
       const ids = await client!.readContract({ ...c, functionName: "ordersOf", args: [owner!] });
       const rules = (await Promise.all([...ids].reverse().map((id) => loadRulePosition(client!, id)))).filter(Boolean) as RulePosition[];
-      const plain = await loadPlain(client!, owner!).catch(() => [] as PlainPosition[]);
       // payouts held for this wallet (if a transfer to it ever failed), in any token an order can hold
       const held: { symbol: string; amount: number; currency: `0x${string}` }[] = [];
       const seen = new Set<string>(rules.flatMap((x) => [x.pool.token0.address, x.pool.token1.address, x.livePool.token0.address, x.livePool.token1.address]));
@@ -230,8 +244,20 @@ export function useMyPositions(owner?: `0x${string}`) {
           held.push({ symbol: t.symbol, amount: Number(owed[k]) / 10 ** t.decimals, currency: t.address });
         }
       });
-      return { rules, plain, held };
+      return { rules, held };
     },
+  });
+}
+
+/** Plain Uniswap positions (no strategy). Found by scanning event logs, which is slow on a fast chain, so it loads on
+ * its own and never holds up the positions that have a strategy. */
+export function usePlainPositions(owner?: `0x${string}`) {
+  const client = usePublicClient();
+  return useQuery({
+    queryKey: ["plain-positions", owner],
+    enabled: !!owner && !!client,
+    queryFn: () => loadPlain(client!, owner!),
+    refetchInterval: 60_000,
   });
 }
 

@@ -7,9 +7,14 @@ import { CORE } from "./pools";
 // and it makes a block every second). What has been scanned is cached in the browser per chain and query, so a later
 // visit only reads the blocks since then.
 const { url: LOGS_RPC, chunk: CHUNK } = logsRpc();
-const PARALLEL = 6;
+// the public Unichain node rate-limits hard: fewer requests at once there
+const PARALLEL = CHAIN_ID === 1301 ? 2 : 6;
 
-export const logsClient = createPublicClient({ chain: CHAIN, transport: http(LOGS_RPC, { retryCount: 2 }) });
+// on Unichain, back off and retry when the public node rate-limits, rather than give up
+export const logsClient = createPublicClient({
+  chain: CHAIN,
+  transport: http(LOGS_RPC, CHAIN_ID === 1301 ? { retryCount: 6, retryDelay: 600 } : { retryCount: 2 }),
+});
 
 type GetLogsArgs = Parameters<typeof logsClient.getLogs>[0];
 

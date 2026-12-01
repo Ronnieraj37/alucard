@@ -7,7 +7,7 @@ import { type Abi } from "viem";
 import { useAccount } from "wagmi";
 import { Empty, PoolIcons, TxLine } from "@/components/ui";
 import { conditionalOrdersAbi } from "@/lib/generated/abis";
-import { type PlainPosition, type RulePosition, useMyPositions } from "@/lib/positions";
+import { type PlainPosition, type RulePosition, useMyPositions, usePlainPositions } from "@/lib/positions";
 import { CORE, fmt, maxUsable, minUsable, priceRange } from "@/lib/pools";
 import { useTx } from "@/lib/tx";
 
@@ -18,6 +18,7 @@ export default function Positions() {
   useEffect(() => setViewAs(new URLSearchParams(window.location.search).get("as")), []);
   const owner = (viewAs as `0x${string}` | null) ?? connected;
   const q = useMyPositions(owner);
+  const pq = usePlainPositions(owner);
   const tx = useTx();
 
   const withdrawHeld = (currency: `0x${string}`) =>
@@ -26,7 +27,7 @@ export default function Positions() {
       q.refetch();
     });
 
-  const all = [...(q.data?.rules ?? []), ...(q.data?.plain ?? [])];
+  const all = [...(q.data?.rules ?? []), ...(pq.data ?? [])];
 
   return (
     <div className="mx-auto flex max-w-[760px] flex-col gap-4 px-4 py-8">
@@ -67,7 +68,7 @@ export default function Positions() {
           </button>
         </Empty>
       )}
-      {q.data && all.length === 0 && (
+      {q.data && !pq.isLoading && all.length === 0 && (
         <Empty text="You have no positions yet.">
           <Link href="/pool/new" className="btn btn-dark !rounded-full">
             <Plus className="h-4 w-4" /> New position
@@ -77,7 +78,7 @@ export default function Positions() {
 
       {[
         ["With a strategy", q.data?.rules ?? []],
-        ["Without a strategy", q.data?.plain ?? []],
+        ["Without a strategy", pq.data ?? []],
       ].map(([title, list]) =>
         (list as (RulePosition | PlainPosition)[]).length ? (
           <section key={title as string}>
@@ -90,6 +91,8 @@ export default function Positions() {
           </section>
         ) : null,
       )}
+      {owner && q.data && pq.isLoading && <p className="text-[12.5px] text-[var(--muted)]">Looking for positions without a strategy…</p>}
+      {owner && pq.isError && <p className="text-[12.5px] text-[var(--muted)]">Positions without a strategy could not be listed right now (the network is busy).</p>}
     </div>
   );
 }
