@@ -294,13 +294,15 @@ the app at `/docs`.
 
 ## Partner integrations
 
-**Chainlink Data Feeds** are the only partner technology used:
+**Chainlink Data Feeds** decide which prices can be trusted:
 
 | Where | What it does |
 |---|---|
 | `src/PriceFeeds.sol` (`priceOf`, `pairTick`, `_price`, `_sequencerUp`) | Reads each token's Chainlink USD feed (`latestRoundData`), rejects stale or invalid answers, turns two feeds into a pair price, and optionally checks an L2 sequencer uptime feed. |
 | `src/Rules.sol` (`checkPrice`, `_cond` with `CHECK_LINK`, `swapLimit`) | A pool's price counts only within the pair's band of Chainlink; the "Chainlink price" condition reads the feed directly; every swap a step makes is limited to the owner's slippage from Chainlink. |
 | `script/sepolia/Net.sol`, `script/sepolia/02_DeployCore.s.sol` | The feed addresses per testnet (from Chainlink's published lists) and their heartbeats. |
+
+**Unichain**: the full set of contracts, the hook included, is deployed on Unichain Sepolia (addresses under [Deployed](#deployed)). `script/sepolia/Net.sol` holds its network settings, and the app's network menu switches to it. No Unichain-only features are used.
 
 No other partner integrations. The assistant uses Google Gemini through a server route (`frontend/app/api/assistant`); it is not a hookathon partner integration.
 
