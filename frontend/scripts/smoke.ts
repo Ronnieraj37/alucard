@@ -1,7 +1,7 @@
 // Smoke test of the deployed shared exits on a REAL testnet, with test tokens: two wallets' worth of checks in one
 // account. Joins, swaps across the exit at the wallet's own gas estimate (no headroom unless HEADROOM=1), claims.
 //   CHAIN=sepolia PRIVATE_KEY=0x... npx tsx scripts/smoke.ts
-import { createPublicClient, createWalletClient, http, maxUint256, type Hex } from "viem";
+import { createPublicClient, createWalletClient, http, maxUint256, parseEventLogs, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { CHAIN, rpcUrl } from "../lib/chain";
 import { withHeadroom } from "../lib/gas";
@@ -29,6 +29,8 @@ async function send(label: string, req: object, gasLimit?: bigint) {
       await new Promise((r) => setTimeout(r, 5000));
     }
   const rc = await client.waitForTransactionReceipt({ hash });
+  const refund = parseEventLogs({ abi: sharedPositionsAbi, logs: rc.logs, eventName: "GasRefunded" }).map((e) => `${e.args.amount} of ${e.args.currency} to ${e.args.payer}`);
+  if (refund.length) console.log(`  refunds at base fee ${(await client.getBlock({ blockNumber: rc.blockNumber }).catch(() => null))?.baseFeePerGas ?? "?"}: ${refund.join(", ")}`);
   console.log(`${label}: ${rc.status}, estimate ${est}, limit ${gas}, used ${rc.gasUsed} ${hash}`);
   return rc;
 }
@@ -43,7 +45,7 @@ async function main() {
   const N = Number(process.env.N ?? 1); // SWEEP=1 N=0: sweep over the groups that are already there
   const [sqrtX96, t] = await client.readContract({ address: CORE.rules, abi: rulesAbi, functionName: "poolState", args: [pool.index] });
   const px = priceAtTick(pool, Number(t));
-  const ids: bigint[] = [];
+  const ids: bigint[] = (process.env.IDS ?? "").split(",").filter(Boolean).map(BigInt); // groups joined earlier
   for (let i = 0; i < N; i++) {
     // ranges of different widths: separate groups; the exit is the next level(s) below
     const [tl, tu] = rangeAround(pool, Number(t), 4 + i);
@@ -51,8 +53,8 @@ async function main() {
     const sp = sqrtFromX96(sqrtX96);
     const L = liquidityFor(sp, tl, tu, 0.05 * 10 ** pool.base.decimals, pool.baseIs0);
     const [a0, a1] = amountsFor(sp, tl, tu, L);
-    await send("join", { ...sc, functionName: "join", args: [{ key: pool.key, tickLower: tl, tickUpper: tu, lowerLevel, upperLevel, liquidity: BigInt(Math.floor(L * 0.999)), amount0Max: BigInt(Math.ceil(a0 * 1.05)) + 1n, amount1Max: BigInt(Math.ceil(a1 * 1.05)) + 1n }] });
-    ids.push(BigInt(await client.readContract({ ...sc, functionName: "nextBucketId" })) - 1n);
+    const rc = await send("join", { ...sc, functionName: "join", args: [{ key: pool.key, tickLower: tl, tickUpper: tu, lowerLevel, upperLevel, liquidity: BigInt(Math.floor(L * 0.999)), amount0Max: BigInt(Math.ceil(a0 * 1.05)) + 1n, amount1Max: BigInt(Math.ceil(a1 * 1.05)) + 1n }] });
+    ids.push(parseEventLogs({ abi: sharedPositionsAbi, logs: rc.logs, eventName: "Joined" })[0].args.bucketId);
   }
   console.log("groups", ids.join(), "price", await price());
   const sell = pool.baseIs0;

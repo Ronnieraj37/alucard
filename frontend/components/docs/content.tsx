@@ -90,7 +90,7 @@ export const SECTIONS: DocSection[] = [
           <p>
             Five contracts. <code>RuleHook</code> is the Uniswap v4 hook (afterInitialize, beforeSwap, afterSwap): it fills limit orders inside swaps and tells <code>SharedPositions</code> what each swap crossed, which withdraws shared positions there and then. <code>ConditionalOrders</code> holds positions that have a strategy, inside the PoolManager (owner = the contract, salt =
             order id). <code>Rules</code> holds the pool table (any pool of listed tokens) and does conditions, the Chainlink check, validation and price math. <code>PriceFeeds</code> is the Chainlink token list. Each stays
-            under the 24 KB size limit. Source: <code>src/</code>, tests: <code>test/</code> (225 Foundry tests).
+            under the 24 KB size limit. Source: <code>src/</code>, tests: <code>test/</code> (244 Foundry tests).
           </p>
         </Dev>
       </Section>
@@ -176,7 +176,7 @@ export const SECTIONS: DocSection[] = [
           sale reverses. Only a full cross locks it in.
         </Callout>
         <Callout kind="tip" title="Very small orders">
-          Orders below 0.1% of the pool’s active liquidity are not filled inside swaps: swappers are not paid for filling, so their extra gas is kept small (at
+          Orders below 0.1% of the pool’s active liquidity are not filled inside swaps: swappers only get the gas back, so it is kept small (at
           most 3 fills per swap). Once crossed, anyone can fill them and is paid 0.1% of the order’s proceeds, in the token the order received.
         </Callout>
         <Dev>
@@ -200,7 +200,7 @@ export const SECTIONS: DocSection[] = [
         <p>
           A strategy with several steps needs a keeper. A plain exit does not: LPs who choose the same pool, range and exit prices share one Uniswap
           position, and the hook withdraws all of it in one step inside the swap that crosses the exit price. The cost for that swap is the same for one
-          LP or for hundreds, so nobody is paid to do it and no keeper fee is taken.
+          LP or for hundreds. No keeper fee is taken: the swapper gets the gas back from what the group withdrew, at most 0.1% of it.
         </p>
         <Steps
           items={[
@@ -515,7 +515,7 @@ paid  : to msg.sender, in the pool's two tokens; everything else to the owner`}<
             <code>scripts/arb.ts --keep</code>. It runs each ready step in its own transaction (the fee goes to the caller, so batching through a shared
             multicall would send it there), and pokes trailing stops and holds. Apps should add room to gas estimates: <code>lib/gas.ts</code> adds 30% or at
             least 1.2M (a limit fill or a shared exit can land between the estimate and the block; only gas used is paid). It also runs the shared positions that
-            swaps leave, unpaid.
+            swaps leave (the gas is refunded).
           </p>
         </Dev>
       </Section>
@@ -701,7 +701,7 @@ paid  : to msg.sender, in the pool's two tokens; everything else to the owner`}<
               </td>
               <td>
                 Shared positions with an exit below and / or above: join, leave, claim; onSwap (only the hook) withdraws crossed groups inside the swap, run
-                (anyone, unpaid) the rest.
+                (anyone) the rest. Either way the gas is refunded from the group, at most 0.1% of it.
               </td>
             </tr>
             <tr>
@@ -1062,7 +1062,7 @@ struct Share { uint128 liquidity; uint128 debt0; uint128 debt1; }`}</Code>
               <td>
                 <code>MAX_FILLS_PER_SWAP = 3</code>
               </td>
-              <td>At most ~210k gas of fills per swap (swappers are not paid for them); the rest wait in a per-pool backlog that the next swaps finish first.</td>
+              <td>At most ~210k gas of fills per swap (refunded to the swapper from the orders filled, at most 0.1%); the rest wait in a per-pool backlog that the next swaps finish first.</td>
             </tr>
             <tr>
               <td>
@@ -1168,6 +1168,7 @@ fee earned = L_position × overlap_fraction × Δ × fee / (1 − fee)
                 ["placeLimit(key, tickLower, sellToken0, amount) payable → epochId", "Join or open the bucket at that price."],
                 ["cancelLimit(epochId, to) / claimLimit(epochId, to)", "Before / after the fill."],
                 ["fillBucket(key, tickLower, sellToken0) → reward", "Fill a crossed bucket no swap filled."],
+                ["refunds(payer, token) / claimRefund(token, to)", "Gas refunds for limit orders filled inside your swaps."],
                 ["poolKeyAt(index) / poolIndexOf(poolId)", "The pools of this hook, numbered for their limit orders."],
               ] as [string, string][]
             ).map(([f, d]) => (
@@ -1188,7 +1189,9 @@ fee earned = L_position × overlap_fraction × Δ × fee / (1 − fee)
                 ["join(JoinParams) payable", "Put liquidity into the group of that pool, range and exit levels (opened if new). Today's tick must be between the levels."],
                 ["leave(id, to)", "Take everything out before the exit."],
                 ["claim(id, to)", "After the exit: your part of the tokens and fees."],
-                ["run(id)", "Exit a crossed group that swaps left. Unpaid."],
+                ["run(id)", "Exit a crossed group that swaps left. Its gas is refunded."],
+                ["refunds(payer, token) / claimRefund(token, to)", "Gas refunds for swaps and runs you paid for, kept for you until you collect them."],
+                ["refundFor(token0, token1, amount0, amount1, gasUsed)", "The refund: gas at the block's base fee (Chainlink prices), at most 0.1% of the amounts; none without fresh prices."],
                 ["refresh(id)", "List or unlist a group for swaps by its value today ($100)."],
                 ["bucketInfo(id) / bucketsOf(owner) / shares(id, owner) / claimable(id, owner) / canRun(id)", "What a group holds and who owns it."],
               ] as [string, string][]
@@ -1217,7 +1220,7 @@ fee earned = L_position × overlap_fraction × Δ × fee / (1 − fee)
     render: () => (
       <Section dev id="local-dev" title="Run it locally">
         <Code lang="bash">{`# contracts
-forge test                                   # 225 tests (EditorParity needs the app installed below)
+forge test                                   # 244 tests (EditorParity needs the app installed below)
 
 # app + backtest API
 cd frontend && npm install && npm run setup:api

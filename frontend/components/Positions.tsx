@@ -1,15 +1,15 @@
 "use client";
 
-import { ChevronRight, Plus, Wallet } from "lucide-react";
+import { ChevronRight, Fuel, Plus, Wallet } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { type Abi } from "viem";
 import { useAccount } from "wagmi";
 import { Empty, PoolIcons, TxLine } from "@/components/ui";
-import { conditionalOrdersAbi, sharedPositionsAbi } from "@/lib/generated/abis";
+import { conditionalOrdersAbi, ruleHookAbi, sharedPositionsAbi } from "@/lib/generated/abis";
 import { type PlainPosition, type RulePosition, useMyPositions, usePlainPositions } from "@/lib/positions";
 import { CORE, fmt, maxUsable, minUsable, priceRange } from "@/lib/pools";
-import { type SharedPosition, useSharedPositions } from "@/lib/shared";
+import { type SharedPosition, useRefunds, useSharedPositions } from "@/lib/shared";
 import { useTx } from "@/lib/tx";
 
 export default function Positions() {
@@ -21,7 +21,21 @@ export default function Positions() {
   const q = useMyPositions(owner);
   const pq = usePlainPositions(owner);
   const sq = useSharedPositions(owner);
+  const rq = useRefunds(owner);
   const tx = useTx();
+
+  const collectRefunds = () =>
+    tx.run(async () => {
+      for (const r of rq.data ?? [])
+        for (const from of r.from)
+          await tx.send(`Collect ${r.token.symbol} gas refund`, {
+            address: CORE[from],
+            abi: (from === "ruleHook" ? ruleHookAbi : sharedPositionsAbi) as Abi,
+            functionName: "claimRefund",
+            args: [r.token.address, connected],
+          });
+      rq.refetch();
+    }, "Gas refunds collected");
 
   const shared = (label: string, functionName: "leave" | "claim" | "run", id: bigint) =>
     tx.run(async () => {
@@ -60,6 +74,18 @@ export default function Positions() {
           </button>
         </div>
       ))}
+
+      {!!rq.data?.length && (
+        <div className="card flex flex-wrap items-center gap-3 p-3 text-[13px]">
+          <Fuel className="h-4 w-4 text-[var(--amber)]" />
+          <span className="min-w-0 flex-1">
+            Gas back for exits and limit orders your swaps ran: {rq.data.map((r) => `${r.amount < 1e-4 ? r.amount.toLocaleString("en-US", { maximumSignificantDigits: 3, maximumFractionDigits: 18 }) : fmt(r.amount)} ${r.token.symbol}`).join(" + ")}
+          </span>
+          <button className="btn btn-dark" disabled={tx.state.busy || !connected || !!viewAs} onClick={collectRefunds}>
+            Collect refunds
+          </button>
+        </div>
+      )}
 
       {!owner && (
         <Empty text="Connect your wallet to see your positions.">

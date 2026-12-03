@@ -5,7 +5,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { usePublicClient } from "wagmi";
 import { ruleHookAbi, rulesAbi, sharedPositionsAbi } from "./generated/abis";
-import { CORE, type Pool, POOLS, amountsFor, maxUsable, minUsable, priceAtTick, sqrtFromX96, tickAtPrice } from "./pools";
+import { CORE, type Pool, POOLS, type Token, amountsFor, maxUsable, minUsable, priceAtTick, sqrtFromX96, tickAtPrice } from "./pools";
 
 export const NO_LOWER = -8388608; // int24 min: that side is off
 export const NO_UPPER = 8388607;
@@ -95,6 +95,31 @@ export function useSharedPositions(owner?: `0x${string}`) {
         }),
       );
       return list.filter((x): x is SharedPosition => !!x).reverse();
+    },
+  });
+}
+
+export type Refund = { token: Token; amount: number; from: ("sharedPositions" | "ruleHook")[] };
+
+/** Gas refunds waiting for a wallet: it paid for swaps (or runs) that withdrew shared positions or filled limit orders. */
+export function useRefunds(owner?: `0x${string}`) {
+  const client = usePublicClient();
+  return useQuery({
+    queryKey: ["refunds", owner],
+    enabled: !!owner && !!client && !!CORE.sharedPositions,
+    refetchInterval: 30_000,
+    queryFn: async (): Promise<Refund[]> => {
+      const tokens = [...new Map(POOLS.filter((p) => p.hooked).flatMap((p) => [p.token0, p.token1]).map((t) => [t.address.toLowerCase(), t])).values()];
+      const all = await Promise.all(
+        tokens.map(async (token): Promise<Refund> => {
+          const [a, b] = await Promise.all([
+            client!.readContract({ address: CORE.sharedPositions, abi: sharedPositionsAbi, functionName: "refunds", args: [owner!, token.address] }),
+            client!.readContract({ address: CORE.ruleHook, abi: ruleHookAbi, functionName: "refunds", args: [owner!, token.address] }),
+          ]);
+          return { token, amount: Number(a + b) / 10 ** token.decimals, from: [...(a ? (["sharedPositions"] as const) : []), ...(b ? (["ruleHook"] as const) : [])] };
+        }),
+      );
+      return all.filter((r) => r.amount > 0);
     },
   });
 }

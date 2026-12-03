@@ -29,7 +29,8 @@ import {ISharedPositions} from "./interfaces/ISharedPositions.sol";
 /// fully crosses is filled in that swap (like Uniswap crosses every initialized tick); the cost is per bucket, not
 /// per user.
 ///
-/// Swappers are not paid for these fills, so their cost is kept small: a bucket is filled inside swaps only if it
+/// Swappers only get the gas of these fills back (`refundFor`, collected with `claimRefund`), never more, so their cost
+/// is kept small: a bucket is filled inside swaps only if it
 /// holds at least MIN_FILL_BPS (0.1%) of the pool's active liquidity, and one swap fills at most MAX_FILLS_PER_SWAP
 /// buckets (~70k gas each). Crossed buckets over that cap are kept in a backlog that the next swaps finish first.
 /// Anyone can fill a crossed bucket with `fillBucket` (small ones, or ones waiting in the backlog) and is paid
@@ -78,6 +79,9 @@ contract RuleHook is BaseHook, IUnlockCallback {
 
     /// @notice What `fillBucket` pays its caller, in bps of the bucket's proceeds (10 = 0.1%).
     uint256 public constant FILL_REWARD_BPS = 10;
+
+    /// @dev Gas for working out a refund; if that fails there is none.
+    uint256 internal constant REFUND_PRICE_GAS = 200_000;
 
     // ---------------------------------------------------------------- this hook's pools (index 0 = none)
     // Registered at initialization; an epoch names its pool by this 24-bit index.
@@ -143,7 +147,8 @@ contract RuleHook is BaseHook, IUnlockCallback {
         Place,
         Cancel,
         Claim,
-        Fill
+        Fill,
+        Refund
     }
 
     event PoolRegistered(uint24 indexed index, PoolId indexed poolId);
@@ -159,6 +164,11 @@ contract RuleHook is BaseHook, IUnlockCallback {
     event BucketFilled(uint256 indexed epochId, uint256 amount0, uint256 amount1);
     event LimitClaimed(uint256 indexed epochId, address indexed owner, uint256 amount0, uint256 amount1);
     event FillRewarded(uint256 indexed epochId, address indexed filler, uint256 amount);
+    event GasRefunded(uint256 indexed epochId, address indexed payer, Currency currency, uint256 amount);
+    event RefundClaimed(address indexed payer, Currency currency, uint256 amount);
+
+    /// @notice Gas refunds kept for whoever paid for fills inside swaps (`claimRefund`).
+    mapping(address payer => mapping(Currency => uint256)) public refunds;
 
     /// @notice The only contract told about swaps. Fixed at deployment (its address is known before it is deployed).
     ISharedPositions public immutable sharedPositions;
@@ -378,6 +388,15 @@ contract RuleHook is BaseHook, IUnlockCallback {
         reward = abi.decode(poolManager.unlock(abi.encode(Op.Fill, abi.encode(epochId, msg.sender))), (uint256));
     }
 
+    /// @notice Collect the caller's gas refunds in one token, to `to`.
+    function claimRefund(Currency currency, address to) external returns (uint256 amount) {
+        amount = refunds[msg.sender][currency];
+        if (amount == 0) revert NothingToClaim();
+        delete refunds[msg.sender][currency];
+        emit RefundClaimed(msg.sender, currency, amount);
+        poolManager.unlock(abi.encode(Op.Refund, abi.encode(currency, to, amount)));
+    }
+
     function isFilled(uint256 epochId) external view returns (bool) {
         return epochs[epochId].filled;
     }
@@ -430,10 +449,13 @@ contract RuleHook is BaseHook, IUnlockCallback {
             PoolKey memory key = _pools[epochs[epochId].poolIndex];
             _payFromClaims(key.currency0, owner, amount0);
             _payFromClaims(key.currency1, owner, amount1);
+        } else if (op == Op.Refund) {
+            (Currency currency, address to, uint256 amount) = abi.decode(args, (Currency, address, uint256));
+            _payFromClaims(currency, to, amount);
         } else {
             (uint256 epochId, address filler) = abi.decode(args, (uint256, address));
             PoolKey memory key = _pools[epochs[epochId].poolIndex];
-            _fill(key, key.toId(), epochId);
+            _fill(key, key.toId(), epochId, false);
             return abi.encode(_payFillReward(key, epochId, filler));
         }
         return "";
@@ -556,7 +578,7 @@ contract RuleHook is BaseHook, IUnlockCallback {
                     (b.upLo, b.upHi) = (cursor, last);
                     return 0;
                 }
-                _fill(key, id, openEpoch[id][next][true]);
+                _fill(key, id, openEpoch[id][next][true], true);
                 --budget;
             }
             cursor = next;
@@ -582,7 +604,7 @@ contract RuleHook is BaseHook, IUnlockCallback {
                     (b.downLo, b.downHi) = (floor, cursor);
                     return 0;
                 }
-                _fill(key, id, openEpoch[id][next][false]);
+                _fill(key, id, openEpoch[id][next][false], true);
                 --budget;
             }
             cursor = next - 1;
@@ -592,8 +614,10 @@ contract RuleHook is BaseHook, IUnlockCallback {
     }
 
     /// @dev Remove the whole bucket and keep the proceeds as claims. Works inside a swap (the PoolManager is already
-    /// unlocked) and from fillBucket. Must not revert: the swap would revert with it.
-    function _fill(PoolKey memory key, PoolId id, uint256 epochId) internal {
+    /// unlocked), where the gas is refunded from the proceeds, and from fillBucket. Must not revert: the swap would revert
+    /// with it.
+    function _fill(PoolKey memory key, PoolId id, uint256 epochId, bool inSwap) internal {
+        uint256 gasBefore = gasleft();
         Epoch storage e = epochs[epochId];
         (BalanceDelta d,) = poolManager.modifyLiquidity(
             key,
@@ -607,14 +631,8 @@ contract RuleHook is BaseHook, IUnlockCallback {
         );
         uint256 a0 = _pos(d.amount0());
         uint256 a1 = _pos(d.amount1());
-        if (a0 > 0) {
-            poolManager.mint(address(this), key.currency0.toId(), a0);
-            e.proceeds0 = uint128(a0);
-        }
-        if (a1 > 0) {
-            poolManager.mint(address(this), key.currency1.toId(), a1);
-            e.proceeds1 = uint128(a1);
-        }
+        if (a0 > 0) poolManager.mint(address(this), key.currency0.toId(), a0);
+        if (a1 > 0) poolManager.mint(address(this), key.currency1.toId(), a1);
         e.filled = true;
 
         if (e.inBitmap) {
@@ -622,7 +640,32 @@ contract RuleHook is BaseHook, IUnlockCallback {
             e.inBitmap = false;
         }
         delete openEpoch[id][e.tickLower][e.sellToken0];
+        if (inSwap) (a0, a1) = _refundGas(key, epochId, a0, a1, gasBefore);
+        if (a0 > 0) e.proceeds0 = uint128(a0);
+        if (a1 > 0) e.proceeds1 = uint128(a1);
         emit BucketFilled(epochId, a0, a1);
+    }
+
+    /// @dev Set the gas used since `gasBefore` aside for whoever pays it: tx.origin, the only one a hook can know (it sees
+    /// a router). It is a payee and nothing else. Returns what is left for the orders. See SharedPositions.refundFor.
+    function _refundGas(PoolKey memory key, uint256 epochId, uint256 a0, uint256 a1, uint256 gasBefore)
+        internal
+        returns (uint256, uint256)
+    {
+        try sharedPositions.refundFor{gas: REFUND_PRICE_GAS}(
+            key.currency0, key.currency1, a0, a1, gasBefore - gasleft()
+        ) returns (
+            uint256 r0, uint256 r1
+        ) {
+            uint256 r = r0 + r1; // one of them is zero
+            if (r != 0) {
+                Currency currency = r0 != 0 ? key.currency0 : key.currency1;
+                refunds[tx.origin][currency] += r;
+                emit GasRefunded(epochId, tx.origin, currency, r);
+                return (a0 - r0, a1 - r1);
+            }
+        } catch {}
+        return (a0, a1);
     }
 
     // ---------------------------------------------------------------- helpers

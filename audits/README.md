@@ -34,13 +34,20 @@ No finding let anyone take another LP's liquidity.
 | A token that calls out could have a limit order booked into a filled bucket | checked again after payment | `test_audit_aBucketFilledDuringThePaymentIsRefused` |
 | Limit-order fee shares could add up to 1 wei too much (in the earlier hook too) | debts round up | none of its own (see mutations) |
 
-A paid reward for `run` was also removed: it paid people to keep exits out of swaps.
+A paid reward for `run` was also removed: it paid people to keep exits out of swaps. Later a **gas refund** was added (not a
+reward): the gas at the block's base fee, capped at 0.1% of what the group withdrew, with no refund when Chainlink has no
+fresh price. `test/GasRefund.t.sol` checks that it does not depend on the sender's gas price or gas limit, that LPs pay
+exactly it, that a broken or gas-burning feed stops nothing, and that it is collected once.
 
 ## Accepted
 
 - At most 3 runs per swap, shared with limit fills. $100 or more per group ahead of yours (which its owner can take back)
   delays your exit to later swaps or a `run`.
-- Groups under $100 need `run`, which is unpaid.
+- Gas refunds (added last, reviewed by us, not by the agents above): the payee is `tx.origin`, a bundler for smart
+  accounts; only a payee, never an authority. The measured gas leaves out storage refunds the chain gives back and the
+  refund's own storage write. At least one unit is paid, so where gas is nearly free it can be a little more than the gas,
+  always within 0.1% of what was withdrawn.
+- Groups under $100 need `run`.
 - About 10k gas more for a swap through a pool with groups waiting.
 - A swap that crosses an exit fails when it has too little gas.
 - A failure of `SharedPositions` without error data counts as out of gas, so it would stop swaps that reach it. Its own
@@ -49,11 +56,12 @@ A paid reward for `run` was also removed: it paid people to keep exits out of sw
 
 ## How it was tested
 
-- 225 Foundry tests, fuzzing included: a bucket pays each LP what their own position would have; everyone can always
+- 244 Foundry tests, fuzzing included: a bucket pays each LP what their own position would have; everyone can always
   leave; a list model for the queue order.
 - Mutation testing: 49 changes to the code in the last run (those that had survived before and those not yet tried), 46
   caught. Of the 3 survivors, one is caught by a test added since (`AlreadyFilled`), one is a redundant gas floor
   (`MIN_RUN_GAS`; the sweeps find no skip without it), and one is the 1 wei rounding above, which has no test.
+- Refunds: 22 changes to the refund code, all caught (4 survived at first; tests were added for them).
 - Gas sweeps: every gas limit from 150k to 900k in steps of 499 in Foundry, and 150k to 2.5M in steps of 10k simulated on
-  both live testnets.
+  both live testnets (repeated with refunds: the swap fails, or all three groups run).
 - A mainnet fork (real PoolManager, USDC and Chainlink, 30 LPs): all exits paid, 15 units of dust at most left over.

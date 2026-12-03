@@ -53,7 +53,7 @@ export async function keep(rpc = RPC, key = KEY, dry = DRY, log = console.log) {
       if (ok) pokes.push({ id, upper: isUpper });
     }
   }
-  // Shared positions are run by swaps; the few that swaps leave (worth under $100, or behind others) are run here, unpaid.
+  // Shared positions are run by swaps; the few that swaps leave (worth under $100, or behind others) are run here (the gas is refunded from the group: claimRefund).
   const s = { address: SHARED!, abi: sharedPositionsAbi } as const;
   const buckets: bigint[] = [];
   if (SHARED) {
