@@ -7,7 +7,7 @@
 **Your Uniswap v4 position, with your own rules.**<br/>
 Write a strategy once, replay it on real mainnet history, and let any keeper run it on-chain.
 
-**[Live app](https://www.alucard.finance)** · [Docs](https://www.alucard.finance/docs) · [Pitch deck](https://www.alucard.finance/slides) · [Product tour](#product-tour) · [Deployments](deployments/README.md)
+**[Live app](https://www.alucard.finance)** · **[Demo video](https://youtu.be/QSdWu91-v_4)** · [Docs](https://www.alucard.finance/docs) · [Pitch deck](https://www.alucard.finance/slides) · [Product tour](#product-tour) · [Deployments](deployments/README.md)
 
 ![Uniswap v4 hook](https://img.shields.io/badge/Uniswap-v4%20hook-f7a8cf?style=flat-square)
 ![Live on Sepolia and Unichain Sepolia](https://img.shields.io/badge/live-Sepolia%20%C2%B7%20Unichain%20Sepolia-9277f5?style=flat-square)
@@ -205,7 +205,7 @@ flowchart LR
 | `Rules` | 18.9 KB | The pool table (any v4 pool of two listed tokens, hookless or ours) and the logic: is a condition true (`met`, including an order's own condition contract), is the price believable (`checkPrice`), is a strategy valid (`checkSide`, `checkLegs`), Chainlink-anchored swap limits, ranges. |
 | `RuleHook` | 19.2 KB | The v4 hook: limit orders filled inside the swap that crosses them (at most 3 per swap; a 0.1% reward for filling the rest). |
 | `SharedPositions` | 22.1 KB | Shared exits: LPs with the same pool, range and exit prices share one position; the hook withdraws it inside the swap that crosses an exit price (at most 3 runs per swap, limit fills included). |
-| `PriceFeeds` | 8.3 KB | The token list: a Chainlink feed per token, how far a pool may be from Chainlink (200 ticks, ~2%; 50 ticks for two stablecoins), an optional L2 sequencer check. Every change waits 2 days. |
+| `PriceFeeds` | 8.3 KB | The token list: a Chainlink feed per token, how far a pool may be from Chainlink (200 ticks, ~2%; 50 ticks for two stablecoins), an optional L2 sequencer check. Changes wait 2 days after they are announced ([with a known limit](#safety-model-what-you-are-trusting)). |
 
 **A move, step by step** (a falling side set to "move into USDT/USDC, come back when WETH is back in my range"):
 
@@ -246,12 +246,15 @@ swap that crosses an exit price. In the app there is one strategy builder: a pla
 | Safety | nothing runs outside the Chainlink band; `leave` never needs a price or anyone's permission; proceeds wait as ERC-6909 claims until each LP collects |
 
 Its limits, all known and accepted: at most 3 runs per swap (the next swaps continue), so $100 or more in each group
-ahead of yours, which its owner gets back, delays your exit; a swap that crosses an exit and has too little gas fails
+ahead of yours, which its owner gets back, delays your exit. Limit orders fill first and share those 3 runs, and they
+only need 0.1% of the pool's active liquidity each, so in a thin pool small ones can delay it too ($3.24 of them took 3
+more swaps in a review test that is not in this repo); anyone can call `run` meanwhile. A swap that crosses an exit and has too little gas fails
 instead of skipping it, so it needs a higher gas limit (on the live testnets about 0.8M for three groups on Unichain
 Sepolia, 1.36M on Sepolia); LPs receive the tokens the range holds then, not one token; with no fresh Chainlink price
 nothing exits until it is back. An error in `SharedPositions` never stops a swap, but a failure without error data
-counts as out of gas and does. A refund covers most of the gas, not all of it (in our test 106,057 of 143,502; on an L2
-not the L1 data fee), and goes to `tx.origin`, which is the bundler for smart accounts. It is at least one unit of the
+counts as out of gas and does. A refund is an estimate, at most 0.1% of what was withdrawn: for a small group that
+is only part of the gas (nor does it cover an L2's L1 data fee), and as it is counted before the chain's own storage
+refunds it can also be about 15-20% above the gas paid at the base fee. It goes to `tx.origin`, which is the bundler for smart accounts. It is at least one unit of the
 token, so where gas is nearly free that unit can be worth more than the gas (1 satoshi of WBTC), within the 0.1%.
 
 ## Safety model: what you are trusting
@@ -260,7 +263,7 @@ token, so where gas is nearly free that unit can be worth more than the gas (1 s
 |---|---|---|
 | **Chainlink** | Decide what a price is: a pool's price counts only within 200 ticks (~2%; 50 for two stablecoins) of the pair's Chainlink price. A stale or missing feed (or an L2 sequencer outage, when its feed is set) makes every step wait. | Fire a pool-price step on its own: the pool's price must be past your level. Lock your money: `cancel` never checks prices. |
 | **Keepers** (anyone) | Run a step once its condition is true, and pick the moment. A step that adds liquidity (a deposit into another pool, a re-centre) uses the pool's price at that moment, anywhere inside the band. | Take more than your keeper fee (0.1% default, at most 1% of what the step moves) as a fee, or sell your tokens further than your slippage below Chainlink. |
-| **The admin** (the token list and bands) | List a token; point a token at a different feed, remove a feed, or change a band (to any width), **2 days after announcing it**. Whoever controls the feeds controls what every strategy sees, so this is the biggest trust assumption. The admin is one key today. | Move or take anyone's money, upgrade anything, or pause anything on the spot: there is no upgrade, no pause and no fee switch. |
+| **The admin** (the token list and bands) | List a token; point a token at a different feed, remove a feed, or change a band (to any width), **2 days after announcing it**. Whoever controls the feeds controls what every strategy sees, so this is the biggest trust assumption. The admin is one key today. **Known limit of the delay:** once an announced removal is applied, the token can be listed again at once with any feed, and a feed or band announcement never expires. Before mainnet: delay relisting, expire announcements, use a multisig. | Move or take anyone's money, upgrade anything, or pause anything on the spot: there is no upgrade, no pause and no fee switch. |
 | **The testnet** | On the testnets nobody arbitrages, so `arb.ts` keeps the pools on Chainlink. The USDT and DAI "feeds" are mocks the deployer can change at once, outside the 2-day delay. No L2 sequencer feed is set on Unichain Sepolia (the check exists in code). | |
 
 Guarantees, each with a test:
@@ -312,6 +315,10 @@ From each project's public docs (November 2026); a dash means we found no such f
 | Replay before committing | a static range | — | — | strategist backtests | — | **the whole strategy, matched to the contract** |
 | Works on positions you already hold | **yes** | **yes** | **yes** | deposit into the vault | n/a | **no: create the position through Alucard** |
 | Audited, live on mainnet | yes | yes | yes | yes | yes | **no: testnets, AI review only** |
+
+Exits inside swaps are not unique to Alucard: Revert's RevertHook (`v4lend`) exits single positions there, and in the
+same cohort Ripcord withdraws groups of vault depositors at their own stop-loss. Alucard's are price levels on a range you
+choose, next to limit orders and the strategies above.
 
 ## Deployed
 
