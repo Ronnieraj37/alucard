@@ -857,6 +857,21 @@ const leave = (bufferPct = 0): Trigger => ({ kind: "leave", bufferPct });
 
 export const TEMPLATES: Template[] = [
   {
+    id: "exitRange",
+    name: "Exit when out of range",
+    hint: "Withdraw everything when the price leaves the range, either way. Runs inside swaps, no keeper fee",
+    build: (_p, _price, [a, b]) =>
+      a === b || b - a > 1_700_000 // a full range is never left
+        ? null
+        : { down: { trigger: leave(), actions: exitTo(null), repeat: false }, up: { trigger: leave(), actions: exitTo(null), repeat: false } },
+  },
+  {
+    id: "takeProfit",
+    name: "Take profit",
+    hint: "Withdraw when the price rises out of range. Runs inside swaps",
+    build: () => ({ down: emptyLane(), up: { trigger: leave(), actions: exitTo(null), repeat: false } }),
+  },
+  {
     id: "otherPool",
     name: "Move to another pool while out of range",
     hint: "Below the range: move the money into another pool; come back once the price is 1% back inside the range",
@@ -883,12 +898,6 @@ export const TEMPLATES: Template[] = [
         back: { down: moveLane({ kind: "trail", trailPct: 10 }), up: moveLane({ kind: "trail", trailPct: 10 }) },
       },
     }),
-  },
-  {
-    id: "takeProfit",
-    name: "Take profit",
-    hint: "Withdraw when the price rises out of range",
-    build: () => ({ down: emptyLane(), up: { trigger: leave(), actions: exitTo(null), repeat: false } }),
   },
   {
     id: "stopLoss",

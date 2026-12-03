@@ -205,12 +205,15 @@ export const SECTIONS: DocSection[] = [
         <Steps
           items={[
             <>
-              On <Link href="/pool/new">New position</Link>, in a pool with the hook, choose <Kbd>Use a shared exit</Kbd>.
+              On <Link href="/pool/new">New position</Link>, in a pool with the hook, choose <Kbd>Build a strategy</Kbd> and the first template, <b>Exit when out of range</b>.
             </>,
-            <>Set an exit price below, above, or both. Today’s price must be between them. They start at the edges of your range.</>,
+            <>
+              Or set your own exit price on either side, withdrawing 100%. Today’s price must be between them. The line under the strategy says <b>Runs inside swaps</b>; if
+              a step needs a keeper it says <b>Runs through keepers</b> and why. You can also choose keepers yourself.
+            </>,
             <>
               Once a swap crosses one, <Link href="/pool">Pool</Link> shows the position as exited: <Kbd>Collect</Kbd> your part of the tokens and the fees. Before
-              that you can <Kbd>Leave</Kbd> at any time.
+              that you can <Kbd>Withdraw everything</Kbd> at any time.
             </>,
           ]}
         />

@@ -203,8 +203,8 @@ flowchart LR
 |---|---|---|
 | `ConditionalOrders` | 22.0 KB | Holds positions that have a strategy (owner = this contract, salt = order id) and the tokens of a move. Runs a step when `Rules` says its condition is true and the price is near Chainlink; pays the caller the owner's keeper fee. |
 | `Rules` | 18.9 KB | The pool table (any v4 pool of two listed tokens, hookless or ours) and the logic: is a condition true (`met`, including an order's own condition contract), is the price believable (`checkPrice`), is a strategy valid (`checkSide`, `checkLegs`), Chainlink-anchored swap limits, ranges. |
-| `RuleHook` | 17.4 KB | The v4 hook: limit orders filled inside the swap that crosses them (at most 3 per swap; a 0.1% reward for filling the rest). |
-| `SharedPositions` | 20.3 KB | Shared exits: LPs with the same pool, range and exit prices share one position; the hook withdraws it inside the swap that crosses an exit price (at most 3 runs per swap, limit fills included). |
+| `RuleHook` | 19.2 KB | The v4 hook: limit orders filled inside the swap that crosses them (at most 3 per swap; a 0.1% reward for filling the rest). |
+| `SharedPositions` | 22.1 KB | Shared exits: LPs with the same pool, range and exit prices share one position; the hook withdraws it inside the swap that crosses an exit price (at most 3 runs per swap, limit fills included). |
 | `PriceFeeds` | 8.3 KB | The token list: a Chainlink feed per token, how far a pool may be from Chainlink (200 ticks, ~2%; 50 ticks for two stablecoins), an optional L2 sequencer check. Every change waits 2 days. |
 
 **A move, step by step** (a falling side set to "move into USDT/USDC, come back when WETH is back in my range"):
@@ -232,7 +232,8 @@ them. On a testnet nobody arbitrages the pools, so `frontend/scripts/arb.ts` kee
 
 Added on 3 December 2026, after the first submission. Most exits do not need a keeper's judgement, only a price. So LPs
 who choose the same pool, range and exit prices share **one** Uniswap position, and `afterSwap` withdraws all of it in the
-swap that crosses an exit price:
+swap that crosses an exit price. In the app there is one strategy builder: a plain full exit is sent here on its own
+("Runs inside swaps"), anything else goes to the vault ("Runs through keepers", with the reason):
 
 | | |
 |---|---|
@@ -292,7 +293,7 @@ be created through Alucard; existing positions can't be adopted yet.
 | Backtest engine vs contract: when each step fires | 2,000 random orders, same swaps |
 | Backtest engine vs contract: what the owner ends with (strategies without swap-to-one-token steps, moves into other pools or fee conditions) | all 2,000 within 0.1%; 1,987 within 0.01% |
 | Backtest engine tests (`frontend/api/test_chain_history.py`) | 12 passing |
-| Every template on every pool, dry-run against the live deployments (`frontend/scripts/check-rules.ts`) | 168 / 168 on both chains |
+| Every template on every pool, dry-run against the live deployments (`frontend/scripts/check-rules.ts`) | 175 / 175 on both chains |
 | End to end on a local fork (`script/sepolia/rehearse-fork.sh`) | all checks pass |
 | Shared exits on the live testnets, every gas limit from 150k to 2.5M in steps of 10k (`frontend/scripts/smoke.ts`) | the swap fails or runs all three groups, never skips one |
 | Mutations of the shared-exit code (`audits/README.md`) | last run: 46 of 49 caught; one more since |

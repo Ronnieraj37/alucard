@@ -37,12 +37,6 @@ export default function Positions() {
       rq.refetch();
     }, "Gas refunds collected");
 
-  const shared = (label: string, functionName: "leave" | "claim" | "run", id: bigint) =>
-    tx.run(async () => {
-      await tx.send(label, { address: CORE.sharedPositions, abi: sharedPositionsAbi as Abi, functionName, args: functionName === "run" ? [id] : [id, connected] });
-      sq.refetch();
-    });
-
   const withdrawHeld = (currency: `0x${string}`) =>
     tx.run(async () => {
       await tx.send("Withdraw held payout", { address: CORE.conditionalOrders, abi: conditionalOrdersAbi as Abi, functionName: "withdraw", args: [currency, connected] });
@@ -110,27 +104,16 @@ export default function Positions() {
         </Empty>
       )}
 
-      {!!sq.data?.length && (
-        <section>
-          <div className="mb-2 text-[12.5px] font-medium text-[var(--muted)]">Shared exits</div>
-          <div className="list">
-            {sq.data.map((p) => (
-              <SharedRow key={String(p.id)} p={p} busy={tx.state.busy || !connected || !!viewAs} act={shared} />
-            ))}
-          </div>
-        </section>
-      )}
-
       {[
-        ["With a strategy", q.data?.rules ?? []],
+        ["With a strategy", [...(sq.data ?? []), ...(q.data?.rules ?? [])]],
         ["Without a strategy", pq.data ?? []],
       ].map(([title, list]) =>
-        (list as (RulePosition | PlainPosition)[]).length ? (
+        (list as Row[]).length ? (
           <section key={title as string}>
             <div className="mb-2 text-[12.5px] font-medium text-[var(--muted)]">{title as string}</div>
             <div className="list">
-              {(list as (RulePosition | PlainPosition)[]).map((p) => (
-                <PositionRow key={`${p.kind}-${p.id}`} p={p} />
+              {(list as Row[]).map((p) => (
+                <PositionRow key={`${p.kind}-${p.id}`} p={p} as={viewAs} />
               ))}
             </div>
           </section>
@@ -145,59 +128,18 @@ export default function Positions() {
 /** The deployer's wallet on Sepolia: it holds the live example positions (read-only view for visitors). */
 const EXAMPLE_OWNER = "0x02847D22C33f5F060Bd27e69F1a413AD44cab213";
 
-/** A share of a position that the hook withdraws inside a swap. */
-function SharedRow({ p, busy, act }: { p: SharedPosition; busy: boolean; act: (label: string, fn: "leave" | "claim" | "run", id: bigint) => void }) {
-  const [lo, hi] = priceRange(p.pool, p.tickLower, p.tickUpper);
-  const full = p.tickLower === minUsable(p.pool.key.tickSpacing) && p.tickUpper === maxUsable(p.pool.key.tickSpacing);
-  const exits = [p.low !== null && `below ${fmt(p.low)}`, p.high !== null && `above ${fmt(p.high)}`].filter(Boolean).join(" or ");
-  const status = p.ran ? { t: "Exited", c: "accent" } : p.crossed ? { t: "Waiting to exit", c: "amber" } : { t: "Active", c: "sage" };
-  return (
-    <div className="row flex-wrap">
-      <PoolIcons pool={p.pool} />
-      <div className="min-w-0 flex-1">
-        <div className="text-[14px] font-medium text-[var(--ink)]">
-          {p.pool.base.symbol} / {p.pool.quote.symbol} <span className="font-normal text-[var(--muted)]">{p.pool.key.fee / 10_000}%</span>
-        </div>
-        <div className="text-[12.5px] text-[var(--muted)]">
-          {p.ran ? "To collect: " : ""}
-          {fmt(p.amount0)} {p.pool.token0.symbol} + {fmt(p.amount1)} {p.pool.token1.symbol}
-        </div>
-        {!p.ran && (
-          <div className="text-[12.5px] text-[var(--muted)]">
-            {full ? "Full range" : `${fmt(lo)} – ${fmt(hi)} ${p.pool.quote.symbol}`} · exits {exits} · {(p.share * 100).toFixed(p.share < 0.1 ? 1 : 0)}% of this group
-            {!p.listed && " · under $100: run by the keeper or anyone"}
-          </div>
-        )}
-      </div>
-      <span className={`pill ${status.c}`}>{status.t}</span>
-      {p.ran ? (
-        <button className="btn btn-dark !py-1.5" disabled={busy} onClick={() => act("Collect", "claim", p.id)}>
-          Collect
-        </button>
-      ) : (
-        <>
-          {p.runnable && (
-            <button className="btn btn-dark !py-1.5" disabled={busy} onClick={() => act("Exit the group", "run", p.id)}>
-              Exit now
-            </button>
-          )}
-          <button className="btn btn-light !py-1.5" disabled={busy} onClick={() => act("Leave", "leave", p.id)}>
-            Leave
-          </button>
-        </>
-      )}
-    </div>
-  );
-}
+type Row = RulePosition | PlainPosition | SharedPosition;
 
-function PositionRow({ p }: { p: RulePosition | PlainPosition }) {
+function PositionRow({ p, as }: { p: Row; as: string | null }) {
   const full = p.tickLower === minUsable(p.pool.key.tickSpacing) && p.tickUpper === maxUsable(p.pool.key.tickSpacing);
   const [lo, hi] = priceRange(p.pool, p.tickLower, p.tickUpper);
   const inRange = p.tick >= p.tickLower && p.tick < p.tickUpper;
-  const ready = p.kind === "rules" && (p.ready.down || p.ready.up);
+  const ready = (p.kind === "rules" && (p.ready.down || p.ready.up)) || (p.kind === "shared" && p.crossed);
   // one status, the one that matters most
   const status =
-    p.kind === "rules" && ready
+    p.kind === "shared" && p.ran
+      ? { t: "Exited: collect", c: "accent" }
+      : ready
       ? { t: "Ready to run", c: "accent" }
       : p.kind === "rules" && p.status === "waiting"
         ? { t: "Moved", c: "blue" }
@@ -216,8 +158,9 @@ function PositionRow({ p }: { p: RulePosition | PlainPosition }) {
         <div className="truncate text-[12.5px] text-[var(--muted)]">{full ? "Full range" : `${fmt(lo)} – ${fmt(hi)} ${p.pool.quote.symbol}`}</div>
       </div>
       <span className={`pill ${status.c}`}>{status.t}</span>
-      {p.kind === "rules" && <ChevronRight className="h-4 w-4 text-[var(--muted2)]" />}
+      {p.kind !== "plain" && <ChevronRight className="h-4 w-4 text-[var(--muted2)]" />}
     </div>
   );
+  if (p.kind === "shared") return <Link href={`/pool/s${p.id}${as ? `?as=${as}` : ""}`}>{body}</Link>;
   return p.kind === "rules" ? <Link href={`/pool/${p.id}`}>{body}</Link> : body;
 }

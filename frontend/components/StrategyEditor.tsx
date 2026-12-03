@@ -47,6 +47,7 @@ import { useBytecode, useReadContract, useStorageAt } from "wagmi";
 import { CHAIN_ID, CHAINS, explorerAddress } from "@/lib/chain";
 import Assistant from "@/components/Assistant";
 import Backtest, { type BacktestRange } from "@/components/Backtest";
+import RunsBy from "@/components/RunsBy";
 import { Field, PoolIcons, Suffix } from "@/components/ui";
 import { rulesAbi } from "@/lib/generated/abis";
 import { CORE, type Pool, fmt, poolByIndex, priceAtTick } from "@/lib/pools";
@@ -84,6 +85,7 @@ import {
   watchedBy,
   withAction,
 } from "@/lib/rules";
+import { routeOf } from "@/lib/route";
 
 // ---------------------------------------------------------------- what a card is
 
@@ -275,6 +277,8 @@ export type StrategyEditorProps = {
   range?: BacktestRange;
   /** The position's range in ticks: checks the ways back and places default price levels outside it. */
   ticks?: [number, number];
+  /** The pool's tick now. */
+  tick?: number;
   /** Editing an open position: where a move goes is fixed, and only the sides of where the money is now change. */
   existing?: { liveIsHome: boolean };
   onSave: (rules: Rules, advanced: Advanced) => void;
@@ -404,6 +408,7 @@ export default function StrategyEditor(p: StrategyEditorProps) {
                 {(["down", "up"] as LaneId[]).map((lane) => (
                   <Sentence key={lane} pool={pool} lane={lane} rules={rules} rangeLabel={p.rangeLabel} />
                 ))}
+                {!p.existing && p.ticks && <RunsBy route={routeOf(pool, rules, p.ticks, p.tick)} quote={pool.quote.symbol} />}
               </div>
             )}
           </Pop>
@@ -584,6 +589,8 @@ type ColumnProps = {
   rules: Rules;
   v: Validation;
   ticks?: [number, number];
+  /** The pool's tick now. */
+  tick?: number;
   rangeLabel: string;
   open: string | null;
   setOpen: (k: string | null) => void;
@@ -1126,6 +1133,8 @@ function BackFields({
   locked: boolean;
   setPlan: (fn: (pl: PlanB) => PlanB) => void;
   ticks?: [number, number];
+  /** The pool's tick now. */
+  tick?: number;
 }) {
   const B = plan.back[lane];
   const set = (t: Trigger | null) => setPlan((pl) => ({ ...pl, back: { ...pl.back, [lane]: { ...pl.back[lane], trigger: t, actions: [{ kind: "move" }], repeat: true } } }));

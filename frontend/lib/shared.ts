@@ -11,6 +11,7 @@ export const NO_LOWER = -8388608; // int24 min: that side is off
 export const NO_UPPER = 8388607;
 
 export type SharedPosition = {
+  kind: "shared";
   id: bigint;
   pool: Pool;
   tickLower: number;
@@ -77,6 +78,7 @@ export function useSharedPositions(owner?: `0x${string}`) {
           const levels = [price(pool, b.lowerLevel), price(pool, b.upperLevel)];
           const [low, high] = pool.baseIs0 ? levels : [levels[1], levels[0]];
           return {
+            kind: "shared",
             id,
             pool,
             tickLower: b.tickLower,

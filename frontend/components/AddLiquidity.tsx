@@ -1,10 +1,11 @@
 "use client";
 
-import { ChevronDown, Droplets, Pencil, Sparkles, Users } from "lucide-react";
+import { ChevronDown, Droplets, Pencil, Sparkles } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { type Abi, encodeAbiParameters, encodePacked } from "viem";
 import { useAccount, usePublicClient, useReadContract } from "wagmi";
+import RunsBy from "@/components/RunsBy";
 import StrategyEditor from "@/components/StrategyEditor";
 import { Menu, PoolIcons, TokenBox, TxLine } from "@/components/ui";
 import { ACTIONS, permit2Abi, positionManagerAbi } from "@/lib/abis-extra";
@@ -26,7 +27,7 @@ import {
   tickAtPrice,
 } from "@/lib/pools";
 import { type Advanced, type LaneId, type Rules, DEFAULT_ADVANCED, allErrors, backLaneOf, createParams, describeLane, describeTrigger, emptyRules, has, isValid, laneTitle, validate } from "@/lib/rules";
-import { NO_LOWER, NO_UPPER, levelsFor } from "@/lib/shared";
+import { routeOf } from "@/lib/route";
 import { useTokenBalance, useTx } from "@/lib/tx";
 
 type Preset = "2" | "5" | "15" | "full";
@@ -112,24 +113,11 @@ export default function AddLiquidity() {
     setRules(emptyRules());
   }, [poolIndex]);
 
-  // ---------------- shared exit (optional, instead of a strategy): the hook withdraws the whole group inside a swap
-  const [shareOn, setShareOn] = useState(false);
-  const [exits, setExits] = useState<{ low: number | null; high: number | null }>({ low: null, high: null });
-  const edges = () => (full || !ticks ? { low: price * 0.9, high: price * 1.1 } : { low: lo, high: hi });
-  useEffect(() => {
-    if (shareOn) setExits(edges());
-  }, [tl, tu, shareOn, poolIndex, price > 0]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => {
-    if (!pool.hooked) setShareOn(false);
-  }, [pool.hooked]);
-  const [lowerLevel, upperLevel] = levelsFor(pool, exits.low, exits.high);
-  const shareProblem = !shareOn
-    ? null
-    : lowerLevel === NO_LOWER && upperLevel === NO_UPPER
-      ? "Set at least one exit price."
-      : tick !== undefined && (tick < lowerLevel || tick >= upperLevel)
-        ? "Today's price must be between the exit prices."
-        : null;
+  // ---------------- who runs it: the hook inside a swap when it can, keepers otherwise (or when asked)
+  const [preferKeepers, setPreferKeepers] = useState(false);
+  const usd = calc && /^(USD|DAI)/.test(pool.quote.symbol) && price > 0 ? human(baseRaw, pool.base.decimals) * price + human(quoteRaw, pool.quote.decimals) : undefined;
+  const auto = routeOf(pool, rules, [tl, tu], tick, usd);
+  const route = auto.by === "hook" && preferKeepers ? ({ by: "keepers", why: "you chose keepers: they send the tokens to your wallet and take the keeper fee" } as const) : auto;
 
   // ---------------- submit
   const tx = useTx();
@@ -143,7 +131,17 @@ export default function AddLiquidity() {
       const max1 = BigInt(Math.ceil(calc.a1 * 1.02)) + 1n;
       const liquidity = BigInt(Math.floor(calc.L * 0.9999));
       const value = pool.token0.native ? max0 : 0n;
-      if (rulesOn && hasRules) {
+      if (rulesOn && hasRules && route.by === "hook") {
+        await tx.ensureAllowance(pool.token0, CORE.sharedPositions, max0);
+        await tx.ensureAllowance(pool.token1, CORE.sharedPositions, max1);
+        await tx.send("Add liquidity with a strategy", {
+          address: CORE.sharedPositions,
+          abi: sharedPositionsAbi as Abi,
+          functionName: "join",
+          args: [{ key: pool.key, tickLower: tl, tickUpper: tu, lowerLevel: route.lowerLevel, upperLevel: route.upperLevel, liquidity, amount0Max: max0, amount1Max: max1 }],
+          value,
+        });
+      } else if (rulesOn && hasRules) {
         await tx.ensureAllowance(pool.token0, CORE.conditionalOrders, max0);
         await tx.ensureAllowance(pool.token1, CORE.conditionalOrders, max1);
         await tx.send("Add liquidity with a strategy", {
@@ -151,16 +149,6 @@ export default function AddLiquidity() {
           abi: conditionalOrdersAbi as Abi,
           functionName: "createOrder",
           args: [createParams(pool, [tl, tu], { liquidity, amount0Max: max0, amount1Max: max1 }, advanced, rules)],
-          value,
-        });
-      } else if (shareOn) {
-        await tx.ensureAllowance(pool.token0, CORE.sharedPositions, max0);
-        await tx.ensureAllowance(pool.token1, CORE.sharedPositions, max1);
-        await tx.send("Join the shared position", {
-          address: CORE.sharedPositions,
-          abi: sharedPositionsAbi as Abi,
-          functionName: "join",
-          args: [{ key: pool.key, tickLower: tl, tickUpper: tu, lowerLevel, upperLevel, liquidity, amount0Max: max0, amount1Max: max1 }],
           value,
         });
       } else {
@@ -213,9 +201,7 @@ export default function AddLiquidity() {
           ? "Set a strategy, or turn it off"
           : rulesOn
             ? "Add liquidity with this strategy"
-            : shareOn
-              ? "Add liquidity with a shared exit"
-              : "Add liquidity";
+            : "Add liquidity";
   const broke = isConnected && balBase !== undefined && balQuote !== undefined && balBase === 0n && balQuote === 0n;
   const drip = () => tx.run(() => tx.send("Get test tokens", { address: CORE.faucet, abi: faucetAbi as Abi, functionName: "drip", args: [] }), "Test tokens sent to your wallet");
 
@@ -297,7 +283,12 @@ export default function AddLiquidity() {
                       </div>
                     ) : null;
                   })}
-                  {ruleProblem && <div className="text-[12px] text-[var(--amber)]">⚠ {ruleProblem}</div>}
+                  {ruleProblem ? <div className="text-[12px] text-[var(--amber)]">⚠ {ruleProblem}</div> : <RunsBy route={route} quote={pool.quote.symbol} className="mt-1" />}
+                  {!ruleProblem && auto.by === "hook" && (
+                    <button className="self-start text-[12px] text-[var(--muted)] underline decoration-[var(--line)] underline-offset-4 hover:text-[var(--ink)]" onClick={() => setPreferKeepers((v) => !v)}>
+                      {preferKeepers ? "Run inside swaps instead" : "Use keepers instead"}
+                    </button>
+                  )}
                 </div>
               )}
             </div>
@@ -306,7 +297,6 @@ export default function AddLiquidity() {
             <button
               className={`btn ${rulesOn && hasRules ? "btn-light" : "btn-dark"} !py-2`}
               onClick={() => {
-                setShareOn(false);
                 setRulesOn(true);
                 setEditor(true);
               }}
@@ -320,54 +310,6 @@ export default function AddLiquidity() {
             )}
           </div>
         </div>
-
-        {/* or: a simple exit, shared with everyone who chose the same one, done by the hook inside a swap */}
-        {pool.hooked && !rulesOn && (
-          <div className={`strat ${shareOn ? "on" : ""}`}>
-            <div className="flex items-start gap-3">
-              <span className="strat-ic">
-                <Users className="h-4 w-4" />
-              </span>
-              <div className="min-w-0 flex-1">
-                <div className="text-[15px] font-semibold">Shared exit</div>
-                <div className="text-[13px] text-[var(--muted)]">
-                  Withdraw everything when the price passes a level. The swap that crosses it does it, with no keeper and no fee to pay. LPs with the same range and exit prices share one position.
-                </div>
-              </div>
-            </div>
-            {shareOn && (
-              <div className="mt-3 grid grid-cols-2 gap-2">
-                {(["low", "high"] as const).map((k) => (
-                  <div key={k}>
-                    {exits[k] === null ? (
-                      <div className="flex h-full min-h-[84px] items-center justify-center rounded-[12px] bg-[var(--paper)] text-[13px] text-[var(--muted)] shadow-[inset_0_0_0_1px_var(--line2)]">Off</div>
-                    ) : (
-                      <PriceBox
-                        label={k === "low" ? "Exit below" : "Exit above"}
-                        value={exits[k]!}
-                        quote={pool.quote.symbol}
-                        base={pool.base.symbol}
-                        onCommit={(t) => {
-                          const v = parseFloat(t);
-                          if (v > 0) setExits((e) => ({ ...e, [k]: v }));
-                        }}
-                      />
-                    )}
-                    <button className="mt-1 text-[12px] text-[var(--muted)] hover:text-[var(--ink)]" onClick={() => setExits((e) => ({ ...e, [k]: e[k] === null ? edges()[k] : null }))}>
-                      {exits[k] === null ? "Turn on" : "Turn off"}
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-            {shareProblem && <div className="mt-2 text-[12px] text-[var(--amber)]">⚠ {shareProblem}</div>}
-            <div className="mt-3">
-              <button className="btn btn-light !py-2" onClick={() => setShareOn(!shareOn)}>
-                {shareOn ? "Remove it" : "Use a shared exit"}
-              </button>
-            </div>
-          </div>
-        )}
 
         {/* amounts */}
         <div className="flex flex-col gap-1.5">
@@ -393,7 +335,7 @@ export default function AddLiquidity() {
 
         <button
           className="btn btn-dark w-full !rounded-[14px] !py-3.5 !text-[15px]"
-          disabled={!isConnected || !calc || !!short || tx.state.busy || (rulesOn && (!hasRules || !!ruleProblem)) || (shareOn && !rulesOn && !!shareProblem)}
+          disabled={!isConnected || !calc || !!short || tx.state.busy || (rulesOn && (!hasRules || !!ruleProblem))}
           onClick={submit}
         >
           {tx.state.busy ? tx.state.message : buttonText}
@@ -432,6 +374,7 @@ export default function AddLiquidity() {
           initialRules={rules}
           initialAdvanced={advanced}
           ticks={[tl, tu]}
+          tick={tick}
           saveLabel="Use this strategy"
           range={full ? { full: true } : { loPct: (lo / price - 1) * 100, hiPct: (hi / price - 1) * 100 }}
           onClose={() => {

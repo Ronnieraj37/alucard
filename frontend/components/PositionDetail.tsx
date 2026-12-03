@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { type Abi } from "viem";
 import { useAccount } from "wagmi";
+import RunsBy from "@/components/RunsBy";
 import StrategyEditor from "@/components/StrategyEditor";
 import { Empty, PoolIcons, TxLine } from "@/components/ui";
 import { conditionalOrdersAbi } from "@/lib/generated/abis";
@@ -141,6 +142,7 @@ export default function PositionDetail({ id }: { id: bigint }) {
           })}
           {p.rules.plan && <PlanLines p={p} />}
         </div>
+        <RunsBy route={{ by: "keepers", why: "they take the keeper fee when they run it" }} className="mt-3 border-t border-[var(--line2)] pt-3" />
       </div>
 
       {owner ? (
@@ -218,7 +220,7 @@ function MemoLine({ m, pool, lane }: { m: SideMemo; pool: Pool; lane: LaneId }) 
   );
 }
 
-function Wrap({ children }: { children: React.ReactNode }) {
+export function Wrap({ children }: { children: React.ReactNode }) {
   return <div className="mx-auto flex max-w-[760px] flex-col gap-4 px-4 py-8">{children}</div>;
 }
 
