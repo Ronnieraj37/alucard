@@ -10,11 +10,12 @@ import { createPublicClient, createWalletClient, http, parseEventLogs, type Hex 
 import { nonceManager, privateKeyToAccount } from "viem/accounts";
 import { withHeadroom } from "../lib/gas";
 import { CHAIN, rpcUrl } from "../lib/chain";
-import { conditionalOrdersAbi, rulesAbi } from "../lib/generated/abis";
+import { conditionalOrdersAbi, rulesAbi, sharedPositionsAbi } from "../lib/generated/abis";
 import { DEPLOYMENT as deployment } from "../lib/chain";
 import { CHECK, decodeSide } from "../lib/side";
 
 const ORDERS = (deployment.core as { conditionalOrders: string }).conditionalOrders as `0x${string}`;
+const SHARED = (deployment.core as { sharedPositions?: string }).sharedPositions as `0x${string}` | undefined;
 const RULES = (deployment.core as { rules: string }).rules as `0x${string}`;
 const RPC = process.env.RPC_URL ?? rpcUrl();
 const KEY = process.env.KEEPER_PRIVATE_KEY ?? process.env.PRIVATE_KEY;
@@ -52,8 +53,15 @@ export async function keep(rpc = RPC, key = KEY, dry = DRY, log = console.log) {
       if (ok) pokes.push({ id, upper: isUpper });
     }
   }
-  log(`${Number(next) - 1} orders checked, ${ready.length} ready, ${pokes.length} to poke`);
-  if ((!ready.length && !pokes.length) || dry) return { ready, pokes, sent: 0 };
+  // Shared positions are run by swaps; the few that swaps leave (worth under $100, or behind others) are run here, unpaid.
+  const s = { address: SHARED!, abi: sharedPositionsAbi } as const;
+  const buckets: bigint[] = [];
+  if (SHARED) {
+    const nextBucket = BigInt(await client.readContract({ ...s, functionName: "nextBucketId" }));
+    for (let id = 1n; id < nextBucket; id++) if (await client.readContract({ ...s, functionName: "canRun", args: [id] })) buckets.push(id);
+  }
+  log(`${Number(next) - 1} orders checked, ${ready.length} ready, ${pokes.length} to poke, ${buckets.length} shared positions to run`);
+  if ((!ready.length && !pokes.length && !buckets.length) || dry) return { ready, pokes, sent: 0 };
   if (!key) {
     log("No KEEPER_PRIVATE_KEY set: nothing sent.");
     return { ready, pokes, sent: 0 };
@@ -79,6 +87,16 @@ export async function keep(rpc = RPC, key = KEY, dry = DRY, log = console.log) {
   };
   let sent = 0;
   for (const p of pokes) await send(`poke #${p.id} ${p.upper ? "upper" : "lower"}`, "poke", p.id, p.upper);
+  for (const id of buckets) {
+    try {
+      const { request } = await client.simulateContract({ ...s, account, functionName: "run", args: [id] });
+      const hash = await wallet.writeContract(request);
+      const receipt = await client.waitForTransactionReceipt({ hash });
+      log(`run shared position #${id}: ${receipt.status} ${hash}`);
+    } catch (e) {
+      log(`run shared position #${id}: waits (${(e as Error).message.split("\n")[0]})`); // a swap may have run it first
+    }
+  }
   for (const x of ready) {
     const receipt = await send(`run #${x.id} ${x.upper ? "upper" : "lower"}`, "execute", x.id, x.upper);
     if (!receipt) continue;

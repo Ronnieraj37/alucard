@@ -19,6 +19,7 @@ import {BaseTest} from "./BaseTest.sol";
 
 import {RuleHook} from "../../src/RuleHook.sol";
 import {ConditionalOrders} from "../../src/ConditionalOrders.sol";
+import {SharedPositions} from "../../src/SharedPositions.sol";
 import {Rules} from "../../src/Rules.sol";
 import {PriceFeeds} from "../../src/PriceFeeds.sol";
 import {OrderState} from "../../src/libraries/OrderState.sol";
@@ -43,6 +44,7 @@ abstract contract RuleSetup is BaseTest {
     RuleHook hook;
     Rules rules;
     ConditionalOrders orders;
+    SharedPositions shared;
     PriceFeeds feeds;
     MockAggregator feedEth;
     MockAggregator feed0;
@@ -53,6 +55,9 @@ abstract contract RuleSetup is BaseTest {
     address alice = makeAddr("alice");
     address bob = makeAddr("bob");
     address keeper = makeAddr("keeper");
+
+    /// @dev Decimals of the tokens' feeds: their answer is 1e8, so 8 means $1 and 5 means $1,000.
+    uint8 internal tokenFeedDecimals = 8;
 
     function setUp() public virtual {
         vm.warp(1_790_000_000); // Sep 2026; order times are stored relative to 2026-01-01
@@ -65,17 +70,21 @@ abstract contract RuleSetup is BaseTest {
 
         feeds = new PriceFeeds(address(this));
         feedEth = new MockAggregator(8, 2000e8);
-        feed0 = new MockAggregator(8, 1e8);
-        feed1 = new MockAggregator(8, 1e8);
+        feed0 = new MockAggregator(tokenFeedDecimals, 1e8);
+        feed1 = new MockAggregator(tokenFeedDecimals, 1e8);
         feeds.setFeed(address(0), address(feedEth), MAX_AGE);
         feeds.setFeed(Currency.unwrap(currency0), address(feed0), MAX_AGE);
         feeds.setFeed(Currency.unwrap(currency1), address(feed1), MAX_AGE);
 
         address flags = address(HOOK_FLAGS ^ (0x4444 << 144));
-        deployCodeTo("RuleHook.sol:RuleHook", abi.encode(poolManager), flags);
+        // SharedPositions comes after the hook, Rules and ConditionalOrders; the hook is told its address first
+        address sharedAt = address(uint160(0x5a) << 152);
+        deployCodeTo("RuleHook.sol:RuleHook", abi.encode(poolManager, sharedAt), flags);
         hook = RuleHook(flags);
         rules = new Rules(poolManager, address(hook), feeds);
         orders = new ConditionalOrders(poolManager, rules);
+        deployCodeTo("SharedPositions.sol:SharedPositions", abi.encode(poolManager, hook, rules), sharedAt);
+        shared = SharedPositions(sharedAt);
 
         poolKey = _newPool(currency0, currency1, Constants.SQRT_PRICE_1_1);
         poolId = poolKey.toId();
@@ -123,6 +132,7 @@ abstract contract RuleSetup is BaseTest {
         vm.startPrank(who);
         t.approve(address(hook), type(uint256).max);
         t.approve(address(orders), type(uint256).max);
+        t.approve(address(shared), type(uint256).max);
         vm.stopPrank();
     }
 

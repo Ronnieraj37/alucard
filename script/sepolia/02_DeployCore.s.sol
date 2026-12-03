@@ -10,6 +10,8 @@ import {AddressConstants} from "hookmate/constants/AddressConstants.sol";
 import {RuleHook} from "../../src/RuleHook.sol";
 import {ConditionalOrders} from "../../src/ConditionalOrders.sol";
 import {PriceFeeds} from "../../src/PriceFeeds.sol";
+import {SharedPositions} from "../../src/SharedPositions.sol";
+import {ISharedPositions} from "../../src/interfaces/ISharedPositions.sol";
 import {Rules} from "../../src/Rules.sol";
 import {DepegCondition} from "../../src/examples/DepegCondition.sol";
 import {MockAggregator} from "../../src/testnet/MockAggregator.sol";
@@ -61,17 +63,22 @@ contract DeployCore is Script {
         feeds.lockBands();
         vm.stopBroadcast();
 
-        bytes memory args = abi.encode(poolManager);
+        // the hook is told SharedPositions' address before it exists: the 4th contract from here (hook, Rules,
+        // ConditionalOrders, SharedPositions), each one transaction of the deployer
+        address sharedAt = vm.computeCreateAddress(msg.sender, vm.getNonce(msg.sender) + 3);
+        bytes memory args = abi.encode(poolManager, sharedAt);
         (address hookAddress, bytes32 salt) = HookMiner.find(CREATE2_FACTORY, flags, type(RuleHook).creationCode, args);
 
         vm.startBroadcast();
-        RuleHook hook = new RuleHook{salt: salt}(poolManager);
+        RuleHook hook = new RuleHook{salt: salt}(poolManager, ISharedPositions(sharedAt));
         Rules rules = new Rules(poolManager, address(hook), feeds);
         ConditionalOrders orders = new ConditionalOrders(poolManager, rules);
+        SharedPositions shared = new SharedPositions(poolManager, hook, rules);
         // an example condition contract anyone can paste into an order, or copy: USDC's Chainlink price below $0.99
         DepegCondition usdcDepeg = new DepegCondition(f.usdc, 0.99e8, f.dailyAge);
         vm.stopBroadcast();
         require(address(hook) == hookAddress, "hook address mismatch");
+        require(address(shared) == sharedAt, "SharedPositions address mismatch");
 
         string memory json = vm.serializeAddress("core", "poolManager", address(poolManager));
         json = vm.serializeAddress("core", "positionManager", AddressConstants.getPositionManagerAddress(block.chainid));
@@ -79,6 +86,7 @@ contract DeployCore is Script {
         json = vm.serializeAddress("core", "permit2", AddressConstants.getPermit2Address());
         json = vm.serializeAddress("core", "ruleHook", address(hook));
         json = vm.serializeAddress("core", "conditionalOrders", address(orders));
+        json = vm.serializeAddress("core", "sharedPositions", address(shared));
         json = vm.serializeAddress("core", "rules", address(rules));
         json = vm.serializeAddress("core", "priceFeeds", address(feeds));
         json = vm.serializeAddress("core", "usdcDepegCard", address(usdcDepeg));

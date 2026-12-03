@@ -11,9 +11,10 @@ import { createPublicClient, createWalletClient, http, maxUint256, type Hex } fr
 import { privateKeyToAccount } from "viem/accounts";
 import { withHeadroom } from "../lib/gas";
 import { CHAIN } from "../lib/chain";
-import { conditionalOrdersAbi, mockAggregatorAbi, priceFeedsAbi, routerAbi, rulesAbi, testTokenAbi } from "../lib/generated/abis";
+import { conditionalOrdersAbi, mockAggregatorAbi, priceFeedsAbi, routerAbi, rulesAbi, sharedPositionsAbi, testTokenAbi } from "../lib/generated/abis";
 import { CORE, POOLS, type Pool, amountsFor, liquidityFor, priceAtTick, rangeAround, sqrtFromX96 } from "../lib/pools";
 import { type ChainPlan, type Lane, type Rules, createParams, describeLane, isValid, validate } from "../lib/rules";
+import { NO_UPPER, levelsFor } from "../lib/shared";
 import { LEG, decodeSide } from "../lib/side";
 import { keep } from "./keeper";
 import { arbitrage } from "./arb";
@@ -233,6 +234,43 @@ async function main() {
   await keeper();
   check(!(await open(onBare.id)), `the order in ${bare.label} ran`);
   check(!(await open(timed.id)), "the timed order ran");
+
+  // ------------------------------------------------------------ 6. shared exits: a swap withdraws the position
+  console.log("\n6. shared exits: one worth over $100 exits inside a swap, one worth under $100 through the keeper, one is left");
+  const sc = { address: CORE.sharedPositions, abi: sharedPositionsAbi } as const;
+  for (const t of [pool.token0, pool.token1]) await send({ address: t.address, abi: testTokenAbi, functionName: "approve", args: [CORE.sharedPositions, maxUint256] });
+  const join = async (baseAmount: number, pct: number) => {
+    const [sqrtX96, t] = await client.readContract({ ...r, functionName: "poolState", args: [pool.index] });
+    const [tl, tu] = rangeAround(pool, Number(t), 5);
+    const px = priceAtTick(pool, Number(t));
+    const [lowerLevel, upperLevel] = levelsFor(pool, px * (1 - pct / 100), null);
+    check(pool.baseIs0 ? upperLevel === NO_UPPER : upperLevel !== NO_UPPER, "the exit below is on the right side of the pool");
+    const sp = sqrtFromX96(sqrtX96);
+    const L = liquidityFor(sp, tl, tu, baseAmount * 10 ** pool.base.decimals, pool.baseIs0);
+    const [a0, a1] = amountsFor(sp, tl, tu, L);
+    await send({ ...sc, functionName: "join", args: [{ key: pool.key, tickLower: tl, tickUpper: tu, lowerLevel, upperLevel, liquidity: BigInt(Math.floor(L * 0.999)), amount0Max: BigInt(Math.ceil(a0 * 1.05)) + 1n, amount1Max: BigInt(Math.ceil(a1 * 1.05)) + 1n }] });
+    return BigInt(await client.readContract({ ...sc, functionName: "nextBucketId" })) - 1n;
+  };
+  const bucket = (id: bigint) => client.readContract({ ...sc, functionName: "bucketInfo", args: [id] });
+  await market(0);
+  const big = await join(1, 3);
+  const small = await join(0.005, 2);
+  const quit = await join(1, 8);
+  check((await bucket(big)).listed && !(await bucket(small)).listed, "the big one is for swaps, the small one is not");
+  await market(-5); // the arbitrage bot's swaps cross both
+  check((await bucket(big)).ran, "the swaps that followed the market withdrew the big one");
+  check(!(await bucket(small)).ran, "they left the small one");
+  await keeper();
+  check((await bucket(small)).ran, "the keeper ran the small one");
+  const balance = () => client.readContract({ address: pool.quote.address, abi: testTokenAbi, functionName: "balanceOf", args: [account.address] });
+  for (const id of [big, small]) {
+    const claim = await client.readContract({ ...sc, functionName: "claimable", args: [id, account.address] });
+    const before = await balance();
+    await send({ ...sc, functionName: "claim", args: [id, account.address] });
+    check((await balance()) - before === (pool.baseIs0 ? claim[1] : claim[0]) && claim[0] + claim[1] > 0n, `#${id}: collected exactly what the contract said`);
+  }
+  await send({ ...sc, functionName: "leave", args: [quit, account.address] });
+  check((await client.readContract({ ...sc, functionName: "shares", args: [quit, account.address] }))[0] === 0n, "left the third one before its exit");
 
   console.log(failures ? `\n${failures} check(s) failed` : "\nall checks passed");
   process.exit(failures ? 1 : 0);

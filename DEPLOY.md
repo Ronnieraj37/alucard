@@ -61,19 +61,11 @@ in tight ranges, so real ETH moves trigger them while the bot runs.
 
 ## 4. Verify the contracts on Etherscan (optional)
 
+`ETHERSCAN_API_KEY` in `.env`; it reads the addresses and arguments from the last broadcast.
+
 ```bash
-set -a; source .env; set +a
-PM=0xE03A1074c86CFeDd5C142C4F04F1a1536e203543
-FEEDS=0x20dE4fb4f59DDD3c52560dEb74eA73f86e76DF6d; HOOK=0xA7dF334eFF77A458697e9fF72B8507d141bF90C0
-RULES=0xC27fF2783C186aE380928b199D741222296dBA84; ORDERS=0xC239325252865b1BEEECBC08052D47bC3a3Bad83
-forge verify-contract --chain sepolia --watch $FEEDS src/PriceFeeds.sol:PriceFeeds \
-  --constructor-args $(cast abi-encode "constructor(address)" $(cast wallet address --private-key $PRIVATE_KEY))
-forge verify-contract --chain sepolia --watch $HOOK src/RuleHook.sol:RuleHook \
-  --constructor-args $(cast abi-encode "constructor(address)" $PM)
-forge verify-contract --chain sepolia --watch $RULES src/Rules.sol:Rules \
-  --constructor-args $(cast abi-encode "constructor(address,address,address)" $PM $HOOK $FEEDS)
-forge verify-contract --chain sepolia --watch $ORDERS src/ConditionalOrders.sol:ConditionalOrders \
-  --constructor-args $(cast abi-encode "constructor(address,address)" $PM $RULES)
+script/sepolia/verify.sh 11155111
+script/sepolia/verify.sh 1301
 ```
 
 ## Local development
@@ -106,12 +98,12 @@ npm run dev           # terminal 2: app on localhost:3000 (forwards /api/backtes
 
 ## 5. Deploying the contracts
 
-A full deploy is a new token list, a new hook (pools belong to a hook, so new pools), `Rules` and `ConditionalOrders`. The
+A full deploy is a new token list, a new hook (pools belong to a hook, so new pools), `Rules`, `ConditionalOrders` and `SharedPositions`. The
 test tokens and the faucet stay. Every contract is under the 24,576-byte limit, so the same scripts work on Unichain.
 
 | Script | Deploys |
 |---|---|
-| `script/sepolia/02_DeployCore.s.sol` | `PriceFeeds` (lists ETH and the six test tokens on Chainlink's Sepolia feeds; USDT gets a fixed $1 mock, reused if one exists; band 200 ticks), `RuleHook` at a mined address, `Rules`, `ConditionalOrders`. Writes `deployments/sepolia-core.json` |
+| `script/sepolia/02_DeployCore.s.sol` | `PriceFeeds` (lists ETH and the six test tokens on Chainlink's Sepolia feeds; USDT gets a fixed $1 mock, reused if one exists; band 200 ticks), `RuleHook` at a mined address, `Rules`, `ConditionalOrders`, `SharedPositions` (the hook is told its address first). Writes `deployments/sepolia-core.json` |
 | `script/sepolia/03_CreatePools.s.sol` | the pools at today's Chainlink prices with the deployer's liquidity, each registered in `Rules`; an existing hookless pool is reused. Writes `deployments/sepolia-pools.json` |
 
 Chainlink feeds used (Ethereum Sepolia): ETH / USD `0x694AA1769357215DE4FAC081bf1f309aDC325306`, BTC / USD
@@ -164,7 +156,8 @@ removing a listed one is announced with `queueFeed(token, aggregator, maxAge)` (
 `02_DeployCore`, which then calls `lockBands`: from then on every change is announced with `queueBand` / `queueSequencer`
 and applied two days later. `transferOwnership` then `acceptOwnership` hands the list over.
 
-Earlier deployments (their orders can be cancelled there): with the card table, ConditionalOrders `0x225CE2a16dd09335E5116701AF5d1011488D179e` on
+Earlier deployments (their orders can be cancelled there): before shared exits (the version at submission), ConditionalOrders `0xC239325252865b1BEEECBC08052D47bC3a3Bad83` on
+Sepolia and `0x950a1a1BCb4807783255A7f47E1F99ae4928208b` on Unichain Sepolia; with the card table, ConditionalOrders `0x225CE2a16dd09335E5116701AF5d1011488D179e` on
 Sepolia and `0xAC8aD0C04B8eDc28be2f027D7e9aCb65f9c76d21` on Unichain Sepolia; before own condition contracts, ConditionalOrders `0x9909261057eE2165aA9a2317b960Aa51812D04B3` on
 Sepolia and `0x718221B1f8433927b3aAF2BcC3c6Eb092a1a1FD2` on Unichain Sepolia; before the 2026-11-28 guard update, ConditionalOrders
 `0xa653D69C934B431431C11e55a59bbf69e524Db3c` on Sepolia and `0xb190f93B9511B40c12F068b9bdd2d392aBAC3FBD` on Unichain

@@ -169,7 +169,7 @@ function Why({ step }: { step: number }) {
   const v4 = [
     ["One PoolManager holds every pool", "a move into another pool and back is one transaction"],
     ["A salt on every position", "one vault keeps each order’s liquidity apart"],
-    ["A hook inside every swap", "fills limit orders at the exact price, no keeper"],
+    ["A hook inside every swap", "fills limit orders and withdraws shared positions, no keeper"],
   ];
   return (
     <>
@@ -477,7 +477,7 @@ function Proof() {
   const nums: [number, string, string][] = [
     [48181, "", "strategy shapes: the builder and the contract agree on every one"],
     [0.1, "%", "the replay ends within this of the contract’s money"],
-    [161, "", "contract tests, attacks included"],
+    [225, "", "contract tests, attacks included"],
   ];
   return (
     <>
@@ -690,7 +690,7 @@ export const SLIDES: Slide[] = [
     id: "proof",
     title: "Built",
     C: Proof,
-    notes: "It’s live on Ethereum Sepolia and Unichain Sepolia. The builder and the contract agree on every one of 48,181 strategy shapes, the replay matches the contract within 0.1%, and there are 161 contract tests, attacks included.",
+    notes: "It’s live on Ethereum Sepolia and Unichain Sepolia. The builder and the contract agree on every one of 48,181 strategy shapes, the replay matches the contract within 0.1%, and there are 225 contract tests, attacks included.",
   },
   {
     id: "next",

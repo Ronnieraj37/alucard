@@ -6,9 +6,10 @@ import { useEffect, useState } from "react";
 import { type Abi } from "viem";
 import { useAccount } from "wagmi";
 import { Empty, PoolIcons, TxLine } from "@/components/ui";
-import { conditionalOrdersAbi } from "@/lib/generated/abis";
+import { conditionalOrdersAbi, sharedPositionsAbi } from "@/lib/generated/abis";
 import { type PlainPosition, type RulePosition, useMyPositions, usePlainPositions } from "@/lib/positions";
 import { CORE, fmt, maxUsable, minUsable, priceRange } from "@/lib/pools";
+import { type SharedPosition, useSharedPositions } from "@/lib/shared";
 import { useTx } from "@/lib/tx";
 
 export default function Positions() {
@@ -19,7 +20,14 @@ export default function Positions() {
   const owner = (viewAs as `0x${string}` | null) ?? connected;
   const q = useMyPositions(owner);
   const pq = usePlainPositions(owner);
+  const sq = useSharedPositions(owner);
   const tx = useTx();
+
+  const shared = (label: string, functionName: "leave" | "claim" | "run", id: bigint) =>
+    tx.run(async () => {
+      await tx.send(label, { address: CORE.sharedPositions, abi: sharedPositionsAbi as Abi, functionName, args: functionName === "run" ? [id] : [id, connected] });
+      sq.refetch();
+    });
 
   const withdrawHeld = (currency: `0x${string}`) =>
     tx.run(async () => {
@@ -68,12 +76,23 @@ export default function Positions() {
           </button>
         </Empty>
       )}
-      {q.data && !pq.isLoading && all.length === 0 && (
+      {q.data && !pq.isLoading && !sq.isLoading && all.length === 0 && !sq.data?.length && (
         <Empty text="You have no positions yet.">
           <Link href="/pool/new" className="btn btn-dark !rounded-full">
             <Plus className="h-4 w-4" /> New position
           </Link>
         </Empty>
+      )}
+
+      {!!sq.data?.length && (
+        <section>
+          <div className="mb-2 text-[12.5px] font-medium text-[var(--muted)]">Shared exits</div>
+          <div className="list">
+            {sq.data.map((p) => (
+              <SharedRow key={String(p.id)} p={p} busy={tx.state.busy || !connected || !!viewAs} act={shared} />
+            ))}
+          </div>
+        </section>
       )}
 
       {[
@@ -99,6 +118,51 @@ export default function Positions() {
 
 /** The deployer's wallet on Sepolia: it holds the live example positions (read-only view for visitors). */
 const EXAMPLE_OWNER = "0x02847D22C33f5F060Bd27e69F1a413AD44cab213";
+
+/** A share of a position that the hook withdraws inside a swap. */
+function SharedRow({ p, busy, act }: { p: SharedPosition; busy: boolean; act: (label: string, fn: "leave" | "claim" | "run", id: bigint) => void }) {
+  const [lo, hi] = priceRange(p.pool, p.tickLower, p.tickUpper);
+  const full = p.tickLower === minUsable(p.pool.key.tickSpacing) && p.tickUpper === maxUsable(p.pool.key.tickSpacing);
+  const exits = [p.low !== null && `below ${fmt(p.low)}`, p.high !== null && `above ${fmt(p.high)}`].filter(Boolean).join(" or ");
+  const status = p.ran ? { t: "Exited", c: "accent" } : p.crossed ? { t: "Waiting to exit", c: "amber" } : { t: "Active", c: "sage" };
+  return (
+    <div className="row flex-wrap">
+      <PoolIcons pool={p.pool} />
+      <div className="min-w-0 flex-1">
+        <div className="text-[14px] font-medium text-[var(--ink)]">
+          {p.pool.base.symbol} / {p.pool.quote.symbol} <span className="font-normal text-[var(--muted)]">{p.pool.key.fee / 10_000}%</span>
+        </div>
+        <div className="text-[12.5px] text-[var(--muted)]">
+          {p.ran ? "To collect: " : ""}
+          {fmt(p.amount0)} {p.pool.token0.symbol} + {fmt(p.amount1)} {p.pool.token1.symbol}
+        </div>
+        {!p.ran && (
+          <div className="text-[12.5px] text-[var(--muted)]">
+            {full ? "Full range" : `${fmt(lo)} – ${fmt(hi)} ${p.pool.quote.symbol}`} · exits {exits} · {(p.share * 100).toFixed(p.share < 0.1 ? 1 : 0)}% of this group
+            {!p.listed && " · under $100: run by the keeper or anyone"}
+          </div>
+        )}
+      </div>
+      <span className={`pill ${status.c}`}>{status.t}</span>
+      {p.ran ? (
+        <button className="btn btn-dark !py-1.5" disabled={busy} onClick={() => act("Collect", "claim", p.id)}>
+          Collect
+        </button>
+      ) : (
+        <>
+          {p.runnable && (
+            <button className="btn btn-dark !py-1.5" disabled={busy} onClick={() => act("Exit the group", "run", p.id)}>
+              Exit now
+            </button>
+          )}
+          <button className="btn btn-light !py-1.5" disabled={busy} onClick={() => act("Leave", "leave", p.id)}>
+            Leave
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
 
 function PositionRow({ p }: { p: RulePosition | PlainPosition }) {
   const full = p.tickLower === minUsable(p.pool.key.tickSpacing) && p.tickUpper === maxUsable(p.pool.key.tickSpacing);

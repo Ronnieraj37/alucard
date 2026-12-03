@@ -81,8 +81,13 @@ export async function arbitrage(p: Pool): Promise<string> {
       args: [amountIn, 0n, down, p.key, "0x", account.address, (await client.getBlock()).timestamp + 600n], // chain time (a fork may be ahead)
       value: tokIn.native ? amountIn : 0n,
     } as never);
-    const after = await ticks(p);
-    if (!after) break;
+    let after = await ticks(p);
+    // an RPC behind a load balancer may still answer with the state before our swap: swapping on it would overshoot
+    for (let n = 0; n < 10 && after?.sp === t.sp; n++) {
+      await new Promise((r) => setTimeout(r, 1000));
+      after = await ticks(p);
+    }
+    if (!after || after.sp === t.sp) break;
     t = after;
   }
   const off = t.link - t.tick;

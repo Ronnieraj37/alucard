@@ -189,7 +189,7 @@ contract CreatePools is Script {
         params[1] = abi.encode(key.currency0, key.currency1);
         params[2] = abi.encode(key.currency0, me);
         uint256 value = key.currency0.isAddressZero() ? max0 : 0;
-        posm.modifyLiquidities{value: value}(abi.encode(actions, params), block.timestamp + 600);
+        posm.modifyLiquidities{value: value}(abi.encode(actions, params), block.timestamp + 1 days);
     }
 
     function _floor(int24 t, int24 s) internal pure returns (int24) {

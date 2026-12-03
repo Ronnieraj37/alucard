@@ -20,8 +20,7 @@ export function useTx() {
   const send = useCallback(
     async (label: string, req: { address: `0x${string}`; abi: Abi; functionName: string; args?: readonly unknown[]; value?: bigint }) => {
       setState((s) => ({ ...s, busy: true, message: `${label}: confirm in your wallet…`, error: null }));
-      // Our pools' hook writes a price snapshot in the first swap of each minute, and a rule's run can take another
-      // path once the price moves. An estimate made a moment before the block can fall short: add room. Only the gas
+      // A swap can cross a limit order or a shared exit, and a rule's run can take another path, once the price moves. An estimate made a moment before the block can fall short: add room. Only the gas
       // used is paid. A failing estimate is thrown here, with the contract's reason, before the wallet opens.
       const estimate = await client!.estimateContractGas({ ...(req as object), account: address } as never);
       const hash = await writeContractAsync({ ...req, gas: withHeadroom(estimate) } as never);
@@ -108,6 +107,13 @@ const HUMAN_ERRORS: Record<string, string> = {
   PoolNotAllowed: "This pool can't be used with strategies.",
   TokenNotAllowed: "One of this pool's tokens has no Chainlink price on the list, so strategies cannot use it.",
   TooMuchIn: "The price moved while you were confirming. Refresh and try again.",
+  AlreadyCrossed: "The price is already past one of the exit prices. Choose exit prices on both sides of today's price.",
+  BadLevels: "Those exit prices are not allowed. Set at least one, the low one below the high one.",
+  NotCrossed: "The price is not past an exit price right now.",
+  NotRun: "This shared position has not exited yet. You can leave it instead.",
+  AlreadyRun: "This shared position has already exited. You can collect your share.",
+  NothingHere: "You have nothing in this shared position.",
+  NotEnoughGas: "This swap also withdraws shared positions and needs a higher gas limit. Try again.",
   NotOwner: "Only the owner can do this.",
   Expired: "This order has expired. Anyone can now cancel it, which returns the tokens to the owner.",
   UnknownOrder: "This order no longer exists.",

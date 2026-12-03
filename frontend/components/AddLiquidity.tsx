@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronDown, Droplets, Pencil, Sparkles } from "lucide-react";
+import { ChevronDown, Droplets, Pencil, Sparkles, Users } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { type Abi, encodeAbiParameters, encodePacked } from "viem";
@@ -8,7 +8,7 @@ import { useAccount, usePublicClient, useReadContract } from "wagmi";
 import StrategyEditor from "@/components/StrategyEditor";
 import { Menu, PoolIcons, TokenBox, TxLine } from "@/components/ui";
 import { ACTIONS, permit2Abi, positionManagerAbi } from "@/lib/abis-extra";
-import { conditionalOrdersAbi, faucetAbi, rulesAbi } from "@/lib/generated/abis";
+import { conditionalOrdersAbi, faucetAbi, rulesAbi, sharedPositionsAbi } from "@/lib/generated/abis";
 import {
   CORE,
   POOLS,
@@ -26,6 +26,7 @@ import {
   tickAtPrice,
 } from "@/lib/pools";
 import { type Advanced, type LaneId, type Rules, DEFAULT_ADVANCED, allErrors, backLaneOf, createParams, describeLane, describeTrigger, emptyRules, has, isValid, laneTitle, validate } from "@/lib/rules";
+import { NO_LOWER, NO_UPPER, levelsFor } from "@/lib/shared";
 import { useTokenBalance, useTx } from "@/lib/tx";
 
 type Preset = "2" | "5" | "15" | "full";
@@ -111,6 +112,25 @@ export default function AddLiquidity() {
     setRules(emptyRules());
   }, [poolIndex]);
 
+  // ---------------- shared exit (optional, instead of a strategy): the hook withdraws the whole group inside a swap
+  const [shareOn, setShareOn] = useState(false);
+  const [exits, setExits] = useState<{ low: number | null; high: number | null }>({ low: null, high: null });
+  const edges = () => (full || !ticks ? { low: price * 0.9, high: price * 1.1 } : { low: lo, high: hi });
+  useEffect(() => {
+    if (shareOn) setExits(edges());
+  }, [tl, tu, shareOn, poolIndex, price > 0]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!pool.hooked) setShareOn(false);
+  }, [pool.hooked]);
+  const [lowerLevel, upperLevel] = levelsFor(pool, exits.low, exits.high);
+  const shareProblem = !shareOn
+    ? null
+    : lowerLevel === NO_LOWER && upperLevel === NO_UPPER
+      ? "Set at least one exit price."
+      : tick !== undefined && (tick < lowerLevel || tick >= upperLevel)
+        ? "Today's price must be between the exit prices."
+        : null;
+
   // ---------------- submit
   const tx = useTx();
   const rangeLabel = full ? "Full range" : `${fmt(lo)} – ${fmt(hi)} ${pool.quote.symbol}`;
@@ -131,6 +151,16 @@ export default function AddLiquidity() {
           abi: conditionalOrdersAbi as Abi,
           functionName: "createOrder",
           args: [createParams(pool, [tl, tu], { liquidity, amount0Max: max0, amount1Max: max1 }, advanced, rules)],
+          value,
+        });
+      } else if (shareOn) {
+        await tx.ensureAllowance(pool.token0, CORE.sharedPositions, max0);
+        await tx.ensureAllowance(pool.token1, CORE.sharedPositions, max1);
+        await tx.send("Join the shared position", {
+          address: CORE.sharedPositions,
+          abi: sharedPositionsAbi as Abi,
+          functionName: "join",
+          args: [{ key: pool.key, tickLower: tl, tickUpper: tu, lowerLevel, upperLevel, liquidity, amount0Max: max0, amount1Max: max1 }],
           value,
         });
       } else {
@@ -183,7 +213,9 @@ export default function AddLiquidity() {
           ? "Set a strategy, or turn it off"
           : rulesOn
             ? "Add liquidity with this strategy"
-            : "Add liquidity";
+            : shareOn
+              ? "Add liquidity with a shared exit"
+              : "Add liquidity";
   const broke = isConnected && balBase !== undefined && balQuote !== undefined && balBase === 0n && balQuote === 0n;
   const drip = () => tx.run(() => tx.send("Get test tokens", { address: CORE.faucet, abi: faucetAbi as Abi, functionName: "drip", args: [] }), "Test tokens sent to your wallet");
 
@@ -274,6 +306,7 @@ export default function AddLiquidity() {
             <button
               className={`btn ${rulesOn && hasRules ? "btn-light" : "btn-dark"} !py-2`}
               onClick={() => {
+                setShareOn(false);
                 setRulesOn(true);
                 setEditor(true);
               }}
@@ -287,6 +320,54 @@ export default function AddLiquidity() {
             )}
           </div>
         </div>
+
+        {/* or: a simple exit, shared with everyone who chose the same one, done by the hook inside a swap */}
+        {pool.hooked && !rulesOn && (
+          <div className={`strat ${shareOn ? "on" : ""}`}>
+            <div className="flex items-start gap-3">
+              <span className="strat-ic">
+                <Users className="h-4 w-4" />
+              </span>
+              <div className="min-w-0 flex-1">
+                <div className="text-[15px] font-semibold">Shared exit</div>
+                <div className="text-[13px] text-[var(--muted)]">
+                  Withdraw everything when the price passes a level. The swap that crosses it does it, with no keeper and no fee to pay. LPs with the same range and exit prices share one position.
+                </div>
+              </div>
+            </div>
+            {shareOn && (
+              <div className="mt-3 grid grid-cols-2 gap-2">
+                {(["low", "high"] as const).map((k) => (
+                  <div key={k}>
+                    {exits[k] === null ? (
+                      <div className="flex h-full min-h-[84px] items-center justify-center rounded-[12px] bg-[var(--paper)] text-[13px] text-[var(--muted)] shadow-[inset_0_0_0_1px_var(--line2)]">Off</div>
+                    ) : (
+                      <PriceBox
+                        label={k === "low" ? "Exit below" : "Exit above"}
+                        value={exits[k]!}
+                        quote={pool.quote.symbol}
+                        base={pool.base.symbol}
+                        onCommit={(t) => {
+                          const v = parseFloat(t);
+                          if (v > 0) setExits((e) => ({ ...e, [k]: v }));
+                        }}
+                      />
+                    )}
+                    <button className="mt-1 text-[12px] text-[var(--muted)] hover:text-[var(--ink)]" onClick={() => setExits((e) => ({ ...e, [k]: e[k] === null ? edges()[k] : null }))}>
+                      {exits[k] === null ? "Turn on" : "Turn off"}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+            {shareProblem && <div className="mt-2 text-[12px] text-[var(--amber)]">⚠ {shareProblem}</div>}
+            <div className="mt-3">
+              <button className="btn btn-light !py-2" onClick={() => setShareOn(!shareOn)}>
+                {shareOn ? "Remove it" : "Use a shared exit"}
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* amounts */}
         <div className="flex flex-col gap-1.5">
@@ -312,7 +393,7 @@ export default function AddLiquidity() {
 
         <button
           className="btn btn-dark w-full !rounded-[14px] !py-3.5 !text-[15px]"
-          disabled={!isConnected || !calc || !!short || tx.state.busy || (rulesOn && (!hasRules || !!ruleProblem))}
+          disabled={!isConnected || !calc || !!short || tx.state.busy || (rulesOn && (!hasRules || !!ruleProblem)) || (shareOn && !rulesOn && !!shareProblem)}
           onClick={submit}
         >
           {tx.state.busy ? tx.state.message : buttonText}

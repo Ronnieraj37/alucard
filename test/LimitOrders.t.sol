@@ -161,7 +161,7 @@ contract LimitOrdersTest is RuleSetup {
         assertLt(_tick(), 60);
 
         _place(bob, 60, true, 3e18); // joining collects the fees so far and credits them to Alice only
-        (,,,,,,,, uint256 perLiq0, uint256 perLiq1) = hook.epochs(id);
+        (,,,,,,,,, uint256 perLiq0, uint256 perLiq1) = hook.epochs(id);
         assertGt(perLiq0 + perLiq1, 0);
 
         _swap(false, 10e18); // fill
