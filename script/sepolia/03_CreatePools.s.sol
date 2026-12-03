@@ -49,7 +49,7 @@ contract CreatePools is Script {
     string poolsJson;
     uint256 poolCount;
 
-    function run() external {
+    function run() external virtual {
         string memory dir = vm.envOr("OUT_DIR", string("./deployments"));
         string memory core = vm.readFile(Net.file(block.chainid, dir, "core"));
         string memory toks = vm.readFile(Net.file(block.chainid, "./deployments", "tokens"));
@@ -81,7 +81,7 @@ contract CreatePools is Script {
         // name, token A, token B, fee, spacing, hooked, positions: (half width in ticks, 0 = full range; $ per side)
         _pool(Spec("WETH_USDC_3000", WETH, USDC, 3000, 60, true, 0, 5_000_000, 488, 2_000_000)); // full + +-5%
         _pool(Spec("WBTC_USDC_3000", WBTC, USDC, 3000, 60, true, 0, 5_000_000, 1000, 2_000_000)); // full + +-10%
-        _pool(Spec("WETH_WBTC_500", WETH, WBTC, 500, 10, true, 200, 2_000_000, 0, 0)); // +-2%
+        _pool(Spec("WETH_WBTC_500", WETH, WBTC, 500, 10, true, 0, 1_000_000, 200, 2_000_000)); // full + +-2%
         _pool(Spec("USDC_USDT_100", USDC, USDT, 100, 1, true, 20, 5_000_000, 0, 0)); // +-0.2%
         _pool(Spec("LINK_WETH_10000", LINK, WETH, 10000, 200, true, 0, 2_000_000, 0, 0)); // full
         _pool(Spec("DAI_USDC_100", DAI, USDC, 100, 1, true, 50, 3_000_000, 0, 0)); // +-0.5%

@@ -113,6 +113,7 @@ const HUMAN_ERRORS: Record<string, string> = {
   NotRun: "This shared position has not exited yet. You can leave it instead.",
   AlreadyRun: "This shared position has already exited. You can collect your share.",
   NothingHere: "You have nothing in this shared position.",
+  NothingToClaim: "There is nothing to collect.",
   NotEnoughGas: "This swap also withdraws shared positions and needs a higher gas limit. Try again.",
   NotOwner: "Only the owner can do this.",
   Expired: "This order has expired. Anyone can now cancel it, which returns the tokens to the owner.",

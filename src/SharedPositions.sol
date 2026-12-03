@@ -30,11 +30,12 @@ import {Rules} from "./Rules.sol";
 /// profit). Each side may be off. Levels are multiples of the tick spacing; a level on the range's own edge means "when
 /// the price leaves my range". Nothing is sold, so a run never moves the price and one run can never cause another.
 ///
-/// Swappers are not paid, so their cost is bounded: a bucket is run inside swaps only if it is worth MIN_LIST_USD at
+/// Swappers only get their gas back, so their cost is bounded: a bucket is run inside swaps only if it is worth MIN_LIST_USD at
 /// Chainlink prices (liquidity is no measure: far from the price it costs nothing), and a swap runs at most
 /// RuleHook.MAX_FILLS_PER_SWAP buckets (limit orders included), the oldest at a level first. A swap sent with too little gas for the runs it owes fails (NotEnoughGas), so wallets'
 /// estimates include them and nobody skips them on purpose. What is left waits for the next swaps, and anyone can run
-/// any crossed bucket with `run`. Nobody is paid for a run: a reward would be a reason to keep swaps from doing it.
+/// any crossed bucket with `run`. Whoever pays a run's gas gets it back from the bucket (`refundFor`), never more: a reward
+/// would be a reason to keep swaps from doing it, or to push a price to a level.
 /// Nothing runs, and nobody joins, while the pool's price is away from Chainlink (Rules.checkPrice). Leaving is always
 /// possible before the run, claiming always after it.
 ///
@@ -72,6 +73,11 @@ contract SharedPositions is IUnlockCallback, ISharedPositions {
     uint256 public constant MIN_PRICE_GAS = 200_000;
     /// @notice What a bucket must be worth, in whole dollars at Chainlink prices, for swaps to run it.
     uint256 public constant MIN_LIST_USD = 100;
+    /// @notice The most a refund may take of what a bucket withdrew, in bps (0.1%).
+    uint256 public constant MAX_REFUND_BPS = 10;
+    /// @dev Gas for working a refund out; a feed that needs more pays none. Too little gas left does not skip it: what is
+    /// left then is not enough for the rest of the run.
+    uint256 internal constant REFUND_PRICE_GAS = 200_000;
     /// @dev Bitmap words one swap looks through per direction (a word is 256 tick spacings).
     uint256 internal constant MAX_WORDS = 4;
     /// @dev How far behind the price, in words, a swap that stopped looking is remembered. Without a limit, a swap to the
@@ -142,7 +148,8 @@ contract SharedPositions is IUnlockCallback, ISharedPositions {
         Join,
         Leave,
         Claim,
-        Run
+        Run,
+        Refund
     }
 
     IPoolManager public immutable poolManager;
@@ -158,6 +165,9 @@ contract SharedPositions is IUnlockCallback, ISharedPositions {
     /// @dev Every bucket an address joined (ones it left included; its share there is zero).
     mapping(address owner => uint256[]) internal _bucketsOf;
     mapping(uint256 bucketId => mapping(address owner => bool)) internal _noted;
+
+    /// @notice Gas refunds kept for whoever paid for runs (`claimRefund`).
+    mapping(address payer => mapping(Currency => uint256)) public refunds;
 
     mapping(uint24 pool => PoolState) public poolState;
     /// @dev First bucket waiting at a level, and which levels have one.
@@ -177,6 +187,9 @@ contract SharedPositions is IUnlockCallback, ISharedPositions {
     event Left(uint256 indexed bucketId, address indexed owner, uint128 liquidity, uint256 amount0, uint256 amount1);
     event BucketRun(uint256 indexed bucketId, bool upper, bool inSwap, uint256 amount0, uint256 amount1);
     event Claimed(uint256 indexed bucketId, address indexed owner, uint256 amount0, uint256 amount1);
+
+    event GasRefunded(uint256 indexed bucketId, address indexed payer, Currency currency, uint256 amount);
+    event RefundClaimed(address indexed payer, Currency currency, uint256 amount);
 
     constructor(IPoolManager _poolManager, RuleHook _hook, Rules _rules) {
         poolManager = _poolManager;
@@ -256,7 +269,7 @@ contract SharedPositions is IUnlockCallback, ISharedPositions {
         poolManager.unlock(abi.encode(Op.Claim, abi.encode(bucketId, to, amount0, amount1)));
     }
 
-    /// @notice Run a bucket whose level is crossed (too small for swaps, or still waiting). Anyone can; it pays nothing.
+    /// @notice Run a bucket whose level is crossed (too small for swaps, or still waiting). Anyone can; its gas is refunded.
     function run(uint256 bucketId) external {
         Bucket storage b = buckets[bucketId];
         if (b.pool == 0) revert UnknownBucket();
@@ -280,6 +293,15 @@ contract SharedPositions is IUnlockCallback, ISharedPositions {
         rules.checkPrice(key);
         _list(bucketId, b, key);
         _unlistIfSmall(bucketId, b, key);
+    }
+
+    /// @notice Collect the caller's gas refunds in one token, to `to`.
+    function claimRefund(Currency currency, address to) external returns (uint256 amount) {
+        amount = refunds[msg.sender][currency];
+        if (amount == 0) revert NothingHere();
+        delete refunds[msg.sender][currency];
+        emit RefundClaimed(msg.sender, currency, amount);
+        poolManager.unlock(abi.encode(Op.Refund, abi.encode(currency, to, amount)));
     }
 
     // ---------------------------------------------------------------- inside swaps
@@ -352,6 +374,7 @@ contract SharedPositions is IUnlockCallback, ISharedPositions {
         while (c.budget != 0) {
             uint256 id = _head[c.pool][c.upper][level];
             if (id == 0) return;
+            uint256 gasBefore = gasleft();
             if (!c.priceOk) {
                 if (gasleft() < MIN_PRICE_GAS) revert NotEnoughGas(); // or a failed check would pass for a push
                 try rules.checkPrice(key) {
@@ -362,13 +385,14 @@ contract SharedPositions is IUnlockCallback, ISharedPositions {
                 }
             }
             if (gasleft() < MIN_RUN_GAS) revert NotEnoughGas();
-            _runBucket(key, id, c.upper, true);
+            _runBucket(key, id, c.upper, true, gasBefore);
             --c.budget;
         }
     }
 
-    /// @dev Withdraw a bucket and keep the proceeds as claims. The PoolManager must be unlocked.
-    function _runBucket(PoolKey memory key, uint256 id, bool upper, bool inSwap) internal {
+    /// @dev Withdraw a bucket and keep the proceeds as claims, less the gas since `gasBefore` (gasleft then, in this call
+    /// frame). The PoolManager must be unlocked.
+    function _runBucket(PoolKey memory key, uint256 id, bool upper, bool inSwap, uint256 gasBefore) internal {
         Bucket storage b = buckets[id];
         _unlist(id, b, key.tickSpacing);
         (BalanceDelta d,) = _modify(key, id, b, -int256(uint256(b.liquidity)));
@@ -376,11 +400,61 @@ contract SharedPositions is IUnlockCallback, ISharedPositions {
         uint256 a1 = _pos(d.amount1());
         if (a0 > 0) poolManager.mint(address(this), key.currency0.toId(), a0);
         if (a1 > 0) poolManager.mint(address(this), key.currency1.toId(), a1);
-        b.proceeds0 = uint128(a0);
-        b.proceeds1 = uint128(a1);
         b.ran = true;
         delete openBucket[strategyKey(b.pool, b.tickLower, b.tickUpper, b.lowerLevel, b.upperLevel)];
+        (a0, a1) = _refundGas(key, id, a0, a1, gasBefore);
+        b.proceeds0 = uint128(a0);
+        b.proceeds1 = uint128(a1);
         emit BucketRun(id, upper, inSwap, a0, a1);
+    }
+
+    /// @dev Set the gas used aside for whoever pays it: tx.origin, the only one a contract can know (the hook sees a
+    /// router). It is a payee and nothing else. Returns what is left for the LPs.
+    function _refundGas(PoolKey memory key, uint256 id, uint256 a0, uint256 a1, uint256 gasBefore)
+        internal
+        returns (uint256, uint256)
+    {
+        try this.refundFor{gas: REFUND_PRICE_GAS}(key.currency0, key.currency1, a0, a1, gasBefore - gasleft()) returns (
+            uint256 r0, uint256 r1
+        ) {
+            uint256 r = r0 + r1; // one of them is zero
+            if (r != 0) {
+                Currency currency = r0 != 0 ? key.currency0 : key.currency1;
+                refunds[tx.origin][currency] += r;
+                emit GasRefunded(id, tx.origin, currency, r);
+                return (a0 - r0, a1 - r1);
+            }
+        } catch {}
+        return (a0, a1);
+    }
+
+    /// @inheritdoc ISharedPositions
+    /// @dev The smaller of the gas at the block's base fee (not the sender's price, which a builder could set at will) and
+    /// MAX_REFUND_BPS, in the token there is more of. At least one unit, so a wallet's estimate (made at a base fee of
+    /// zero) writes the same storage. Nothing without fresh Chainlink prices.
+    function refundFor(Currency currency0, Currency currency1, uint256 amount0, uint256 amount1, uint256 gasUsed)
+        external
+        view
+        returns (uint256 refund0, uint256 refund1)
+    {
+        gasUsed += gasleft(); // and what this takes
+        (bool ok0, uint256 usd0) = _usd(currency0, amount0);
+        (bool ok1, uint256 usd1) = _usd(currency1, amount1);
+        (bool ok, uint256 ethPrice, uint8 ethDecimals) = feeds.priceOf(address(0));
+        if (!ok || !ok0 || !ok1) return (0, 0);
+        bool one = usd1 > usd0;
+        Currency currency = one ? currency1 : currency0;
+        uint256 most = ((one ? amount1 : amount0) * MAX_REFUND_BPS) / 10_000;
+        (, uint256 price, uint8 feedDecimals) = feeds.priceOf(Currency.unwrap(currency));
+        (,,, uint8 tokenDecimals) = feeds.feeds(Currency.unwrap(currency));
+        uint256 refund = FullMath.mulDiv(
+            (gasUsed - gasleft()) * block.basefee,
+            ethPrice * 10 ** (uint256(feedDecimals) + tokenDecimals),
+            price * 10 ** (uint256(ethDecimals) + 18)
+        );
+        if (refund == 0) refund = 1;
+        if (refund > most) refund = most;
+        return one ? (uint256(0), refund) : (refund, uint256(0));
     }
 
     // ---------------------------------------------------------------- unlock
@@ -390,6 +464,11 @@ contract SharedPositions is IUnlockCallback, ISharedPositions {
         (Op op, bytes memory args) = abi.decode(data, (Op, bytes));
         if (op == Op.Join) return _join(args);
         if (op == Op.Leave) return _leave(args);
+        if (op == Op.Refund) {
+            (Currency currency, address payee, uint256 amount) = abi.decode(args, (Currency, address, uint256));
+            _payFromClaims(currency, payee, amount);
+            return "";
+        }
         if (op == Op.Claim) {
             (uint256 bucketId, address to, uint256 a0, uint256 a1) =
                 abi.decode(args, (uint256, address, uint256, uint256));
@@ -399,7 +478,7 @@ contract SharedPositions is IUnlockCallback, ISharedPositions {
             return "";
         }
         (uint256 id, PoolKey memory k, bool upper) = abi.decode(args, (uint256, PoolKey, bool));
-        _runBucket(k, id, upper, false);
+        _runBucket(k, id, upper, false, gasleft());
         return "";
     }
 

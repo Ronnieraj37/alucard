@@ -3,8 +3,8 @@
     "currency0": "0x018b59D2b831955371320812693D54e51E563223",
     "currency1": "0xE6548fDD1a8eEe78012d0E3e8A1e0ACb7788AC40",
     "fee": 100,
-    "hooks": "0xDbAC7dfdf1Fc18b929CA8CEb54DD5dDE883310C0",
-    "poolId": "0x2ad71da0b1451fdce1eaaa2881adfb4b6278a2ce2eaa4044aaf1078f22b4dd32",
+    "hooks": "0x3B307713fC01c4DB28988947e40BDf925B8610c0",
+    "poolId": "0xf4d4c35a42a6cf30c82fcdeffb5a36b671cda78275c650fce516ff493dadf3b8",
     "poolIndex": 6,
     "tickSpacing": 1
   },
@@ -12,8 +12,8 @@
     "currency0": "0x0000000000000000000000000000000000000000",
     "currency1": "0xE6548fDD1a8eEe78012d0E3e8A1e0ACb7788AC40",
     "fee": 3000,
-    "hooks": "0xDbAC7dfdf1Fc18b929CA8CEb54DD5dDE883310C0",
-    "poolId": "0x98f9d44d088376b15828879ae1daf1cc855165dfc19e791ae08dc7f9f444804a",
+    "hooks": "0x3B307713fC01c4DB28988947e40BDf925B8610c0",
+    "poolId": "0xb15f1cf3cdd567f3d63f1df83c7c5a60bf0405c30375c6c7c30dfe1ae4e3a94b",
     "poolIndex": 8,
     "tickSpacing": 60
   },
@@ -21,8 +21,8 @@
     "currency0": "0x196d4119944CD005AD917466B8e2e2Ec018FA547",
     "currency1": "0xA10746e38636d122eE47F9fC5330ca7b0DbE78D2",
     "fee": 10000,
-    "hooks": "0xDbAC7dfdf1Fc18b929CA8CEb54DD5dDE883310C0",
-    "poolId": "0xbb167a4ece4a285db2381c01f28ec3e772c4cc65099c2a16c8ccafe9932383be",
+    "hooks": "0x3B307713fC01c4DB28988947e40BDf925B8610c0",
+    "poolId": "0xb278a130fed4c24b9a712aa67794289fb2907c191cec2b7ffe6e50273b2d9b13",
     "poolIndex": 5,
     "tickSpacing": 200
   },
@@ -30,8 +30,8 @@
     "currency0": "0xae24032c24438f3fd689C9b76d704fe036C88F5f",
     "currency1": "0xE6548fDD1a8eEe78012d0E3e8A1e0ACb7788AC40",
     "fee": 100,
-    "hooks": "0xDbAC7dfdf1Fc18b929CA8CEb54DD5dDE883310C0",
-    "poolId": "0x91a7cb6b3eecbe6b81e30dfc84f64deed5d46df0ab1f4795263a794b02742885",
+    "hooks": "0x3B307713fC01c4DB28988947e40BDf925B8610c0",
+    "poolId": "0x57c2bceb4233fd48c4ec03cca23e6e3ef23f32664fb4b3644aa03f90ba27b987",
     "poolIndex": 4,
     "tickSpacing": 1
   },
@@ -39,8 +39,8 @@
     "currency0": "0xb62D0cDd1ac95b4C443674c5DE4CcB60838CF0C6",
     "currency1": "0xE6548fDD1a8eEe78012d0E3e8A1e0ACb7788AC40",
     "fee": 3000,
-    "hooks": "0xDbAC7dfdf1Fc18b929CA8CEb54DD5dDE883310C0",
-    "poolId": "0x3977b377d358952e5ac967ea7622b1608e54615dcf40f1de286fb546e219a58f",
+    "hooks": "0x3B307713fC01c4DB28988947e40BDf925B8610c0",
+    "poolId": "0xa0283c1832070a205f0d239e61ae000349b60bd1256d059f0f99f8e7cf09d74c",
     "poolIndex": 2,
     "tickSpacing": 60
   },
@@ -48,8 +48,8 @@
     "currency0": "0x196d4119944CD005AD917466B8e2e2Ec018FA547",
     "currency1": "0xE6548fDD1a8eEe78012d0E3e8A1e0ACb7788AC40",
     "fee": 3000,
-    "hooks": "0xDbAC7dfdf1Fc18b929CA8CEb54DD5dDE883310C0",
-    "poolId": "0x52430c86a87acef13ebc3970ad3698459af9765f01a38e6bd023f9fab8bc3ab5",
+    "hooks": "0x3B307713fC01c4DB28988947e40BDf925B8610c0",
+    "poolId": "0x4f5b1273f2f92759d4bd5853812a90d5f3fade34adb34bd0a92f9db5ec3fb80b",
     "poolIndex": 1,
     "tickSpacing": 60
   },
@@ -66,8 +66,8 @@
     "currency0": "0x196d4119944CD005AD917466B8e2e2Ec018FA547",
     "currency1": "0xb62D0cDd1ac95b4C443674c5DE4CcB60838CF0C6",
     "fee": 500,
-    "hooks": "0xDbAC7dfdf1Fc18b929CA8CEb54DD5dDE883310C0",
-    "poolId": "0xb921bffcbb9ec5ad109a9dadc5c9da73a74cc045478ee61aa6bba3fc2bb457a2",
+    "hooks": "0x3B307713fC01c4DB28988947e40BDf925B8610c0",
+    "poolId": "0x6abdb09192b60bd2a08176aaf985ed3db04f86b674a5ea28fa2e0ded59532347",
     "poolIndex": 3,
     "tickSpacing": 10
   }

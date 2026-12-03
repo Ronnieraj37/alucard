@@ -11,7 +11,7 @@ import { createPublicClient, createWalletClient, http, maxUint256, type Hex } fr
 import { privateKeyToAccount } from "viem/accounts";
 import { withHeadroom } from "../lib/gas";
 import { CHAIN } from "../lib/chain";
-import { conditionalOrdersAbi, mockAggregatorAbi, priceFeedsAbi, routerAbi, rulesAbi, sharedPositionsAbi, testTokenAbi } from "../lib/generated/abis";
+import { conditionalOrdersAbi, mockAggregatorAbi, priceFeedsAbi, routerAbi, ruleHookAbi, rulesAbi, sharedPositionsAbi, testTokenAbi } from "../lib/generated/abis";
 import { CORE, POOLS, type Pool, amountsFor, liquidityFor, priceAtTick, rangeAround, sqrtFromX96 } from "../lib/pools";
 import { type ChainPlan, type Lane, type Rules, createParams, describeLane, isValid, validate } from "../lib/rules";
 import { NO_UPPER, levelsFor } from "../lib/shared";
@@ -252,7 +252,13 @@ async function main() {
     return BigInt(await client.readContract({ ...sc, functionName: "nextBucketId" })) - 1n;
   };
   const bucket = (id: bigint) => client.readContract({ ...sc, functionName: "bucketInfo", args: [id] });
+  const refundsOf = (at: "sharedPositions" | "ruleHook", token: Hex) =>
+    client.readContract({ address: CORE[at], abi: at === "ruleHook" ? ruleHookAbi : sharedPositionsAbi, functionName: "refunds", args: [account.address, token] });
+  const owed = async () => [await refundsOf("sharedPositions", pool.token0.address), await refundsOf("sharedPositions", pool.token1.address)];
+  const total = (x: bigint[]) => x[0] + x[1];
+  const more = (a: bigint[], b: bigint[]) => b[0] >= a[0] && b[1] >= a[1] && total(b) > total(a);
   await market(0);
+  const owed0 = await owed();
   const big = await join(1, 3);
   const small = await join(0.005, 2);
   const quit = await join(1, 8);
@@ -260,8 +266,20 @@ async function main() {
   await market(-5); // the arbitrage bot's swaps cross both
   check((await bucket(big)).ran, "the swaps that followed the market withdrew the big one");
   check(!(await bucket(small)).ran, "they left the small one");
+  const owed1 = await owed();
+  check(more(owed0, owed1), `whoever paid for that swap is owed its gas back (${owed1.join(" / ")})`);
   await keeper();
   check((await bucket(small)).ran, "the keeper ran the small one");
+  const owed2 = await owed();
+  check(more(owed1, owed2), `and so is the keeper (${owed2.join(" / ")})`);
+  for (const t of [pool.token0, pool.token1]) {
+    const due = await refundsOf("sharedPositions", t.address);
+    if (!due) continue;
+    const held = () => client.readContract({ address: t.address, abi: testTokenAbi, functionName: "balanceOf", args: [account.address] });
+    const had = await held();
+    await send({ ...sc, functionName: "claimRefund", args: [t.address, account.address] });
+    check((await held()) - had === due && (await refundsOf("sharedPositions", t.address)) === 0n, `collected the ${t.symbol} refund, all of it`);
+  }
   const balance = () => client.readContract({ address: pool.quote.address, abi: testTokenAbi, functionName: "balanceOf", args: [account.address] });
   for (const id of [big, small]) {
     const claim = await client.readContract({ ...sc, functionName: "claimable", args: [id, account.address] });

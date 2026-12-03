@@ -126,6 +126,9 @@ USDC / USD `0xA2F78ab2355fe2f984D808B5CeE7FD0A93D5270E`, DAI / USD `0x14866185B1
    forge script script/sepolia/02_DeployCore.s.sol --rpc-url $SEPOLIA_RPC --broadcast --private-key $PRIVATE_KEY --gas-estimate-multiplier 1000
    forge script script/sepolia/03_CreatePools.s.sol --rpc-url $SEPOLIA_RPC --broadcast --private-key $PRIVATE_KEY --gas-estimate-multiplier 1000
    ```
+   Add `--slow` (a delegated account may have one transaction in flight) and `--with-gas-price 1gwei --priority-gas-price
+   1000000`: the base fee can rise 100x between two blocks, and a stuck transaction blocks the rest. If it stops, repeat
+   with `--resume`.
 3. `cd frontend && npm run sync` (back to the real `deployments/`; it writes every chain it finds), then
    `CHAIN=sepolia APPROVE=1 npx tsx scripts/check-rules.ts` (the deployer approves the new vault, every template is
    dry-run against it) and `npx tsx scripts/arb.ts --once` so every pool
@@ -156,7 +159,8 @@ removing a listed one is announced with `queueFeed(token, aggregator, maxAge)` (
 `02_DeployCore`, which then calls `lockBands`: from then on every change is announced with `queueBand` / `queueSequencer`
 and applied two days later. `transferOwnership` then `acceptOwnership` hands the list over.
 
-Earlier deployments (their orders can be cancelled there): before shared exits (the version at submission), ConditionalOrders `0xC239325252865b1BEEECBC08052D47bC3a3Bad83` on
+Earlier deployments (their orders can be cancelled there): before gas refunds, ConditionalOrders `0xDf6A964B8AF2Fdc20D186F1B73487Ab0e3986731` on
+Sepolia and `0x555Fa495A3e0E854971605D84fb7723f8f762C2C` on Unichain Sepolia; before shared exits (the version at submission), ConditionalOrders `0xC239325252865b1BEEECBC08052D47bC3a3Bad83` on
 Sepolia and `0x950a1a1BCb4807783255A7f47E1F99ae4928208b` on Unichain Sepolia; with the card table, ConditionalOrders `0x225CE2a16dd09335E5116701AF5d1011488D179e` on
 Sepolia and `0xAC8aD0C04B8eDc28be2f027D7e9aCb65f9c76d21` on Unichain Sepolia; before own condition contracts, ConditionalOrders `0x9909261057eE2165aA9a2317b960Aa51812D04B3` on
 Sepolia and `0x718221B1f8433927b3aAF2BcC3c6Eb092a1a1FD2` on Unichain Sepolia; before the 2026-11-28 guard update, ConditionalOrders

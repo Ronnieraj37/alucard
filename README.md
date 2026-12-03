@@ -11,7 +11,7 @@ Write a strategy once, replay it on real mainnet history, and let any keeper run
 
 ![Uniswap v4 hook](https://img.shields.io/badge/Uniswap-v4%20hook-f7a8cf?style=flat-square)
 ![Live on Sepolia and Unichain Sepolia](https://img.shields.io/badge/live-Sepolia%20%C2%B7%20Unichain%20Sepolia-9277f5?style=flat-square)
-![225 contract tests](https://img.shields.io/badge/forge%20tests-225%20passing-5ee0a6?style=flat-square)
+![244 contract tests](https://img.shields.io/badge/forge%20tests-244%20passing-5ee0a6?style=flat-square)
 [![Reviewed by AI audit agents](https://img.shields.io/badge/audit-AI%20agents%20only-fbc34a?style=flat-square)](audits/README.md)
 
 <img src="frontend/public/shots/landing.jpg" alt="The Alucard home page" width="100%" />
@@ -214,19 +214,22 @@ swap that crosses an exit price:
 
 | | |
 |---|---|
-| Keeper, keeper fee, reward | none for groups worth $100 or more; smaller ones wait for an unpaid `run` (our keeper does it) |
-| Gas of the swap that runs a group of 1, 100 or 500 LPs | **309,196**, the same for all three (`test/SharedGas.t.sol`) |
-| A swap with nothing to run | 118,352 gas with no group in the pool, 128,133 with groups waiting |
+| Keeper, keeper fee, reward | none; groups under $100 wait for a `run` (our keeper does it) |
+| Gas refund | whoever pays for the swap or `run` gets its gas back (block base fee, Chainlink prices) from what the group withdrew, at most 0.1% of it, no reward on top; collected with `claimRefund`. The same for limit orders filled inside swaps |
+| Gas of the swap that runs a group of 1, 100 or 500 LPs | **366,918** (refund included), the same for all three (`test/SharedGas.t.sol`) |
+| A swap with nothing to run | 118,418 gas with no group in the pool, 128,276 with groups waiting |
 | A group on a fork of Ethereum mainnet (real PoolManager, USDC, Chainlink; 30 LPs) | 359,503 gas for the swap that ran it |
-| First real runs on the live contracts | three groups in one swap: [1,051,354 gas on Sepolia](https://sepolia.etherscan.io/tx/0x22730e1462980beb5840f10b20398edc65ea26e76d7f46ccc0207f02ee67bb3b) (Sepolia charges far more for writing state), [467,832 on Unichain Sepolia](https://sepolia.uniscan.xyz/tx/0x52327d0667660ba6378087daae91f6041ec7ad2db57a91c088ee8199b54a70b8) |
+| On the live contracts, three groups in one swap | [1,093,163 gas on Sepolia](https://sepolia.etherscan.io/tx/0xfbbc9b62a7c6e57bdd5420a353a8307e68dc51dcaea1670b302926fe21b444d9) (Sepolia charges far more for writing state), [580,374 on Unichain Sepolia](https://sepolia.uniscan.xyz/tx/0xd4889ebd3ce8e74a6d5213ede70495e00ad3f4a5bb327f7c83a6b9654614e4c0); all refunds recorded and [collected](https://sepolia.etherscan.io/tx/0x0167ffb6d59ca17504b6b4b828193f7923f4a451b3721486e3d3433ac58c9922) |
 | Safety | nothing runs outside the Chainlink band; `leave` never needs a price or anyone's permission; proceeds wait as ERC-6909 claims until each LP collects |
 
 Its limits, all known and accepted: at most 3 runs per swap (the next swaps continue), so $100 or more in each group
 ahead of yours, which its owner gets back, delays your exit; a swap that crosses an exit and has too little gas fails
-instead of skipping it, so it needs a higher gas limit (on the live testnets about 0.71M for three groups on Unichain
-Sepolia, 1.32M on Sepolia); LPs receive the tokens the range holds then, not one token; with no fresh Chainlink price
+instead of skipping it, so it needs a higher gas limit (on the live testnets about 0.8M for three groups on Unichain
+Sepolia, 1.36M on Sepolia); LPs receive the tokens the range holds then, not one token; with no fresh Chainlink price
 nothing exits until it is back. An error in `SharedPositions` never stops a swap, but a failure without error data
-counts as out of gas and does.
+counts as out of gas and does. A refund covers most of the gas, not all of it (in our test 106,057 of 143,502; on an L2
+not the L1 data fee), and goes to `tx.origin`, which is the bundler for smart accounts. It is at least one unit of the
+token, so where gas is nearly free that unit can be worth more than the gas (1 satoshi of WBTC), within the 0.1%.
 
 ## Safety model: what you are trusting
 
@@ -261,7 +264,7 @@ be created through Alucard; existing positions can't be adopted yet.
 
 | Check | Result |
 |---|---|
-| `forge test` (fuzz included) | 225 passing |
+| `forge test` (fuzz included) | 244 passing |
 | Branch coverage of the contracts and libraries (`forge coverage --ir-minimum`) | 79% (lines 96%, functions 97%) |
 | Strategy shapes the editor builds vs what the contract accepts (`test/EditorParity.t.sol`) | 48,181 cases, 0 mismatches |
 | Backtest engine vs contract: when each step fires | 2,000 random orders, same swaps |
@@ -294,11 +297,11 @@ between them and follows your wallet.
 
 | Contract | Ethereum Sepolia (11155111) | Unichain Sepolia (1301) |
 |---|---|---|
-| RuleHook | [`0x1540…90C0`](https://sepolia.etherscan.io/address/0x154022eb24Fb11B513B10f1187c4DB4B41f790C0) | [`0xDbAC…10C0`](https://sepolia.uniscan.xyz/address/0xDbAC7dfdf1Fc18b929CA8CEb54DD5dDE883310C0) |
-| SharedPositions | [`0x9d7A…b790`](https://sepolia.etherscan.io/address/0x9d7AF1778bBE0b258a888b74bB19290d4A7ab790) | [`0x088b…8349`](https://sepolia.uniscan.xyz/address/0x088b0C3018c61D4a0573C5CEB345a8a221cb8349) |
-| ConditionalOrders | [`0xDf6A…6731`](https://sepolia.etherscan.io/address/0xDf6A964B8AF2Fdc20D186F1B73487Ab0e3986731) | [`0x555F…2C2C`](https://sepolia.uniscan.xyz/address/0x555Fa495A3e0E854971605D84fb7723f8f762C2C) |
-| Rules | [`0x66d2…7230`](https://sepolia.etherscan.io/address/0x66d29Bcba49e67Dd909FA4E6bA6EFC1438b37230) | [`0xA713…C740`](https://sepolia.uniscan.xyz/address/0xA71309b9A0101002bbFcC3c7825e0bB563EbC740) |
-| PriceFeeds | [`0xfA2d…53C4`](https://sepolia.etherscan.io/address/0xfA2dD68236b06263B3fbD0FA2CC8ED31109453C4) | [`0xC6ea…231F`](https://sepolia.uniscan.xyz/address/0xC6ea825076b7A38eAb0c4ad20319Ea681eED231F) |
+| RuleHook | [`0xdD61…10c0`](https://sepolia.etherscan.io/address/0xdD61B518BAAA3ae17a0f1A974344Ab2cF02510c0) | [`0x3B30…10c0`](https://sepolia.uniscan.xyz/address/0x3B307713fC01c4DB28988947e40BDf925B8610c0) |
+| SharedPositions | [`0xb7a0…1Abd`](https://sepolia.etherscan.io/address/0xb7a00E15D68befF559D34E16fb07446FDb941Abd) | [`0xA577…74ED`](https://sepolia.uniscan.xyz/address/0xA57776e1E38d91B240Ddfd494af968dae60874ED) |
+| ConditionalOrders | [`0x696A…01A5`](https://sepolia.etherscan.io/address/0x696A16088f60e6E68a170417B36723F71A7801A5) | [`0xf07d…B198`](https://sepolia.uniscan.xyz/address/0xf07dAab59A25EcB63D8908E8d252A6E34441B198) |
+| Rules | [`0x3688…D0c0`](https://sepolia.etherscan.io/address/0x3688c68A65DC28213A924226B49Cbf3fA7a2D0c0) | [`0x1441…A011`](https://sepolia.uniscan.xyz/address/0x14410620eC37E22d3221291D28C09c239a9CA011) |
+| PriceFeeds | [`0x7317…6D63`](https://sepolia.etherscan.io/address/0x7317D0c6587916B45DF6ccc33bD8A09cd08e6D63) | [`0xBfD7…bF70`](https://sepolia.uniscan.xyz/address/0xBfD7b0A1dfa03934dB3f9dFcC001439692B7bF70) |
 
 Deployed 2026-12-03 and source-verified on both. The version at submission and all
 full addresses, tokens, pools and faucets: [`deployments/README.md`](deployments/README.md).
