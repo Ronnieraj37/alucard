@@ -1,7 +1,8 @@
 "use client";
 
 import { type CSSProperties, type ReactNode } from "react";
-import { useCount, useTimeline } from "./useTimeline";
+import { HookFilm } from "./HookFilm";
+import { useCount } from "./useTimeline";
 
 /* ------------------------------------------------------------------ helpers */
 
@@ -158,46 +159,37 @@ function Idea() {
   );
 }
 
-/* ------------------------------------------------------------------ 4 · nothing let me; v4 does */
+/* ------------------------------------------------------------------ 4 · how it compares */
 
-function Why({ step }: { step: number }) {
-  const tried = [
-    ["Revert, Krystal", "Exit, re-range, compound: presets"],
-    ["KyberSwap Smart Exit", "Price and time, and / or: exits only"],
-    ["LP vaults", "Someone else’s strategy, in their vault"],
-  ];
-  const v4 = [
-    ["One PoolManager holds every pool", "a move into another pool and back is one transaction"],
-    ["A salt on every position", "one vault keeps each order’s liquidity apart"],
-    ["A hook inside every swap", "fills limit orders and withdraws shared positions, no keeper"],
-  ];
+// from each project's public docs (README, "How it compares")
+const VS: [string, string, string, string, string][] = [
+  ["Exit, re-range, compound", "Yes", "Exit only", "Managed for you", "Yes"],
+  ["Move to another pool, come back by your rule", "—", "—", "—", "Yes"],
+  ["Your own condition, as a contract", "—", "—", "—", "Yes"],
+  ["Replay the whole strategy first", "—", "—", "—", "Yes"],
+  ["Exits and limit orders inside the swap itself", "—", "—", "—", "Yes, our hook"],
+  ["Audited, on mainnet", "Yes", "Yes", "Yes", "Not yet"],
+];
+
+function Why() {
   return (
     <>
-      <Head eyebrow="So I looked for a way" title={step === 0 ? <>Presets exist. <em>Your rules don’t.</em></> : <>What Uniswap v4 <em>makes possible.</em></>} />
-      <div className="wy">
-        <div className={`wy-tried ${step >= 1 ? "dim" : ""}`}>
-          {tried.map(([h, t], k) => (
-            <div key={h} className="wy-row in" style={d(250 + k * 160)}>
-              <span className="wy-x">✓</span>
-              <b>{h}</b>
-              <span>{t}</span>
-            </div>
-          ))}
-          <p className="wy-miss in" style={d(800)}>
-            Missing: move into another pool and come back by your rule, your own condition, a replay that matches the contract.
-          </p>
+      <Head eyebrow="How it compares" title={<>Presets exist. <em>Your rules don’t.</em></>} />
+      <div className="vs">
+        <div className="vs-r h in" style={d(200)}>
+          <span />
+          <span>Revert, Krystal</span>
+          <span>KyberSwap</span>
+          <span>LP vaults</span>
+          <span>Alucard</span>
         </div>
-        {step >= 1 && (
-          <div className="wy-v4 in">
-            <p className="wy-v4-k">Uniswap v4</p>
-            {v4.map(([h, t], k) => (
-              <div key={h} className="wy-v4-row in" style={d(200 + k * 180)}>
-                <b>{h}</b>
-                <span>{t}</span>
-              </div>
+        {VS.map((r, k) => (
+          <div key={r[0]} className={`vs-r in ${r[4] === "Not yet" ? "no" : ""}`} style={d(300 + k * 110)}>
+            {r.map((c, i) => (
+              <span key={i}>{c}</span>
             ))}
           </div>
-        )}
+        ))}
       </div>
     </>
   );
@@ -260,63 +252,6 @@ function Cards() {
       <p className="s-lead in" style={{ ...d(1000), marginTop: 44 }}>
         Paste its address. It only decides <b>when</b>; it can’t touch your money.
       </p>
-    </>
-  );
-}
-
-/* ------------------------------------------------------------------ 7 · only if it lasts, as often as you like */
-
-function wick(x: number) {
-  // a calm line, one sharp wick down through the trigger and straight back
-  const base = 110 + 10 * Math.sin(x * 9) + 5 * Math.sin(x * 23);
-  const w = Math.exp(-Math.pow((x - 0.55) / 0.025, 2));
-  return base + 95 * w;
-}
-
-function Guard({ step }: { step: number }) {
-  const { p } = useTimeline(5200, { loop: true, delay: 400, rest: 0.6 });
-  const W = 760;
-  const H = 260;
-  const pts = Array.from({ length: 161 }, (_, k) => k / 160).filter((x) => x <= p);
-  const path = pts.map((x, k) => `${k ? "L" : "M"}${(x * W).toFixed(1)} ${wick(x).toFixed(1)}`).join(" ");
-  const trig = 170;
-  const crossed = p > 0.53;
-  const back = p > 0.58;
-  const runs = Math.floor(p * 3.999);
-  return (
-    <>
-      <Head eyebrow="Two more controls" title={<>Not on a wick. <em>As often as you like.</em></>} />
-      <div className="gd">
-        <div className="gd-card in" style={d(200)}>
-          <p className="gd-k">Only if it lasts</p>
-          <svg viewBox={`0 0 ${W} ${H}`} width="100%" aria-hidden="true">
-            <line x1="0" x2={W} y1={trig} y2={trig} className="gd-trig" />
-            <text x={W - 8} y={trig - 12} textAnchor="end" className="gd-trig-t">
-              trigger: below your price
-            </text>
-            <path d={path} className="gd-line" />
-          </svg>
-          <p className={`gd-state ${crossed ? (back ? "ok" : "warn") : ""}`}>
-            {!crossed ? "Watching…" : !back ? "Crossed. Must stay below for 2 hours…" : "Back above after 14 minutes. Nothing runs."}
-          </p>
-        </div>
-        <div className={`gd-card ${step >= 1 ? "in" : "gd-hidden"}`}>
-          <p className="gd-k">Repeat</p>
-          <div className="gd-rep">
-            {["Once", "4 times", "Forever"].map((r, k) => (
-              <span key={r} className={k === 1 ? "on" : ""}>
-                {r}
-              </span>
-            ))}
-          </div>
-          <div className="gd-runs">
-            {[0, 1, 2, 3].map((k) => (
-              <i key={k} className={step >= 1 && k <= runs ? "on" : ""} />
-            ))}
-          </div>
-          <p className="gd-state">Take 25% profit, every 5% higher, four times. Then it stops by itself.</p>
-        </div>
-      </div>
     </>
   );
 }
@@ -639,11 +574,16 @@ export const SLIDES: Slide[] = [
     notes: "So I wanted to tell my position what to do. If the price falls out of my range, park it in a stablecoin pool and bring it back when the price recovers. If fees earn less than 10% a year, take my liquidity out. Or my own condition.",
   },
   {
-    id: "why",
-    title: "Presets exist; what v4 adds",
+    id: "compare",
+    title: "How it compares",
     C: Why,
-    steps: 2,
-    notes: "I looked for a way to do this. Revert and Krystal give presets: exit, re-range, compound. KyberSwap’s Smart Exit takes price and time conditions, but only to exit. Vaults run someone else’s strategy. What nobody lets you do: move into another pool and come back by your own rule, plug in your own condition, and replay it exactly as it will run. [click] Uniswap v4 is what makes that practical: one PoolManager holds every pool, so a move out and back is a single transaction; a salt per position lets one vault keep every order apart; and our hook fills limit orders inside the swap.",
+    notes: "I looked for a way to do this. Revert and Krystal give presets: exit, re-range, compound. KyberSwap’s Smart Exit only exits, on price and time. Vaults run someone else’s strategy. We found none that moves into another pool and comes back by your own rule, takes your own condition contract, replays the whole strategy first, or does it inside the swap. They are audited and on mainnet; we are not yet.",
+  },
+  {
+    id: "hook",
+    title: "How the hook works",
+    C: HookFilm,
+    notes: "(The film plays by itself, 42 seconds. R replays, P pauses.) Here is our hook. One person places a limit order at 1,650. 500 LPs want out below 1,600; they share one position. The hook, our contract on the pool, remembers both levels. Then someone makes an ordinary swap, and the price falls through both. Before that swap ends, Uniswap calls our hook: it fills the limit order, checks Chainlink, and withdraws the whole group in one go, so it costs the same for one LP or 500. The trader gets most of the gas back. And that’s the system: exits run inside swaps, longer strategies run through keepers, Chainlink guards both.",
   },
   {
     id: "when",
@@ -659,18 +599,11 @@ export const SLIDES: Slide[] = [
     notes: "…write your own. Implement one function that answers yes or no, and paste the contract’s address. It can read any external factor: a depeg, volatility, a vote. Unlimited possibilities, and it only decides when; it can’t touch the money.",
   },
   {
-    id: "guard",
-    title: "Only if it lasts; repeat",
-    C: Guard,
-    steps: 2,
-    notes: "Two more blocks. What if someone just hits your price, or it’s a short push? Add a wait: it won’t run until the condition has been true for, say, two hours. [click] And you can repeat it: once, a few times, or forever.",
-  },
-  {
     id: "build",
     title: "Build it",
     C: Build,
     steps: 3,
-    notes: "Building one takes a minute. Take a WETH/USDC position as an example. [click] If WETH falls out of the range, move into USDT/USDC, and come back when it’s back. [click] If it rises, take 25% profit, up to four times. That’s the whole strategy. You can also just say it to the assistant.",
+    notes: "Building one takes a minute. Take a WETH/USDC position as an example. [click] If WETH falls out of the range, move into USDT/USDC, and come back when it’s back. [click] If it rises, take 25% profit, up to four times. That’s the whole strategy. A step can also wait until its condition has lasted, so a wick doesn’t fire it. You can also just say it to the assistant.",
   },
   {
     id: "position",

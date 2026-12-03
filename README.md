@@ -22,6 +22,7 @@ Built for the Uniswap Hook Incubator (UHI11), theme **Active management**.
 
 ## Contents
 
+- [The hook in one minute](#the-hook-in-one-minute)
 - [Why it exists](#why-it-exists)
 - [Product tour](#product-tour)
 - [What you can build](#what-you-can-build)
@@ -36,6 +37,27 @@ Built for the Uniswap Hook Incubator (UHI11), theme **Active management**.
 - [Partner integrations](#partner-integrations)
 - [Credits](#credits)
 - [Repository layout](#repository-layout)
+
+## The hook in one minute
+
+Watch it move: [the hook, animated (42 s)](https://www.alucard.finance/slides#5).
+
+**The problem.** A Uniswap position has two buttons: add and remove. When the price leaves your range you stop earning
+fees and are left holding the token that fell, unless you were watching. About 30% of concentrated liquidity sat out of
+range in the first half of 2026.
+
+**How the hook works.** You set a price and walk away. Limit orders at the same price share one position; so do LPs with
+the same pool, range and exit prices. When anyone's swap moves the price past a level, Uniswap calls our hook before
+that swap ends, and the hook fills the limit orders and withdraws the exits, after checking the exits against Chainlink.
+No bot and no second transaction, and an exit costs the swap the same gas for 1 LP or 500. At most three per swap; the
+next swaps do the rest. The trader gets most of that gas back from what was withdrawn, at most 0.1%. You then collect
+your tokens. Longer strategies (move to another pool and come back, trailing stops, your own condition) run step by step
+through keepers, with the same Chainlink check.
+
+**How it compares.** Revert and Krystal offer presets (exit, re-range, compound), KyberSwap Smart Exit exits on price and
+time, and vaults run someone else's strategy. We found none that lets you move to another pool and come back by your own
+rule, plug in your own condition contract, or replay the whole strategy on real history first. They are audited and on
+mainnet; Alucard is on testnets with an AI review only. [Full table](#how-it-compares).
 
 ## Why it exists
 
