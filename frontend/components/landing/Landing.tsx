@@ -1,6 +1,6 @@
 "use client";
 
-// The home page. Short on purpose: what Alucard is, one short paragraph on what we do, and where to go next.
+// The home page. Short on purpose: what Alucard is, what its hook does inside a swap, and where to go next.
 // The full story (the problem, why v4, the backtest numbers, the trust model) lives in Docs and the pitch slides.
 import { motion, useScroll, useTransform, type MotionStyle } from "framer-motion";
 import { ArrowRight } from "lucide-react";
@@ -86,15 +86,72 @@ function Hero() {
   );
 }
 
-function About() {
+/** One swap, drawn: the price falls through two levels, and each one is done as it is crossed. */
+function SwapPicture() {
+  return (
+    <div className="lo-panel lo-swap" role="img" aria-label="One swap moves the price down through two levels. A limit order is filled at the first, a shared exit of 500 LPs is withdrawn at the second.">
+      <svg className="lo-swap-line" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+        <path d="M0 10 C 22 8, 34 34, 50 44 S 78 80, 100 90" />
+      </svg>
+      <span className="lo-swap-tag">One swap</span>
+      <div className="lo-level l1">
+        <span>
+          <b>Limit order</b>
+          <i>filled</i>
+        </span>
+      </div>
+      <div className="lo-level l2">
+        <span>
+          <b>500 LPs&rsquo; exit</b>
+          <i>withdrawn together</i>
+        </span>
+      </div>
+    </div>
+  );
+}
+
+const WHO = [
+  {
+    who: "The hook, inside the swap",
+    what: "Limit orders and shared exits. They happen in the very swap that crosses your price, with no bot to wait for. Withdrawing one LP or 500 costs the same gas.",
+    paid: "No keeper fee inside a swap",
+  },
+  {
+    who: "Keepers, between swaps",
+    what: "Everything with a decision in it: move to another pool, wait, come back, re-range. Anyone can run a step once your condition is true.",
+    paid: "Paid the fee you set, 0.1% by default",
+  },
+];
+
+function HowItWorks() {
   return (
     <section className="lo-about">
       <div className="lo-wrap">
-        <p className="lo-eyebrow">What we do</p>
-        <p className="lo-about-p">
-          A Uniswap position can only be added to or removed. Alucard lets you give it rules: when to act, on a price, your range, a timer or your own
-          contract, and what to do, like exit, re-range, take profit or move into another pool and come back. You can replay the rules on real trades
-          before saving, and only you can ever withdraw.
+        <div className="lo-how">
+          <div>
+            <p className="lo-eyebrow">How it works</p>
+            <h2 className="lo-h2">
+              A swap moves the price. <em>The hook acts on it.</em>
+            </h2>
+            <p className="lo-about-p">
+              Elsewhere, an exit waits for a bot to notice. Our Uniswap v4 hook runs inside every swap in its pools, so your exit happens as the price gets there,
+              checked against Chainlink.
+            </p>
+          </div>
+          <SwapPicture />
+        </div>
+        <div className="lo-who">
+          {WHO.map((w) => (
+            <div key={w.who}>
+              <h3>{w.who}</h3>
+              <p>{w.what}</p>
+              <span>{w.paid}</span>
+            </div>
+          ))}
+        </div>
+        <p className="lo-fine">
+          Up to three groups per swap; the next swap continues. Very small ones wait for anyone to finish them.{" "}
+          <Link href="/docs#shared-exits">Read the details</Link>
         </p>
       </div>
     </section>
@@ -129,7 +186,7 @@ export default function Landing() {
       <Planet />
       <Nav />
       <Hero />
-      <About />
+      <HowItWorks />
       <Footer />
     </div>
   );
