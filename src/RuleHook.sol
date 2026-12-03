@@ -16,10 +16,13 @@ import {ModifyLiquidityParams, SwapParams} from "@uniswap/v4-core/src/types/Pool
 import {StateLibrary} from "@uniswap/v4-core/src/libraries/StateLibrary.sol";
 import {TickMath} from "@uniswap/v4-core/src/libraries/TickMath.sol";
 import {TickBitmap} from "@uniswap/v4-core/src/libraries/TickBitmap.sol";
+import {BitMath} from "@uniswap/v4-core/src/libraries/BitMath.sol";
 import {FullMath} from "@uniswap/v4-core/src/libraries/FullMath.sol";
 import {LiquidityAmounts} from "@uniswap/v4-periphery/src/libraries/LiquidityAmounts.sol";
 
-/// @title RuleHook: limit orders filled inside the swap
+import {ISharedPositions} from "./interfaces/ISharedPositions.sol";
+
+/// @title RuleHook: limit orders filled, and shared positions withdrawn, inside the swap
 /// @notice Limit orders at the same price share one position (a "bucket"): a range one tick spacing wide, holding one
 /// token. When a swap moves the price fully across a bucket, `afterSwap` removes the whole bucket in one call and keeps
 /// the proceeds as ERC-6909 claims inside the PoolManager. Each user then claims their share. Every bucket a swap
@@ -36,6 +39,10 @@ import {LiquidityAmounts} from "@uniswap/v4-periphery/src/libraries/LiquidityAmo
 /// or leaves belong to the holders at that moment, tracked with a fee-per-liquidity counter (like Uniswap's
 /// feeGrowth), so a newcomer never gets fees earned before they joined. Fees collected at the fill belong to the
 /// holders at the fill and are split by share.
+///
+/// Shared positions (SharedPositions) are run from here too: in a pool that has some waiting, `afterSwap` tells that
+/// contract which prices the swap crossed. It shares the cap of MAX_FILLS_PER_SWAP with the limit orders, and if it
+/// fails the swap goes on without it (except when the swap's own gas limit is the reason).
 contract RuleHook is BaseHook, IUnlockCallback {
     using PoolIdLibrary for PoolKey;
     using StateLibrary for IPoolManager;
@@ -55,9 +62,13 @@ contract RuleHook is BaseHook, IUnlockCallback {
     error NotFilled();
     error NothingToClaim();
     error NotCrossed();
+    error NotSharedPositions();
 
     uint256 internal constant Q128 = 1 << 128;
     uint256 internal constant BPS = 10_000;
+    /// @notice Gas a swap must have left before SharedPositions is told about it: more than that call needs without a
+    /// run, or a swap could let it run out of gas and the crossing would be forgotten.
+    uint256 public constant MIN_SHARED_GAS = 80_000;
 
     /// @notice A bucket is filled inside swaps only if its liquidity is at least this share of the pool's active
     /// liquidity (10 = 0.1%). Smaller buckets still work; they are filled with `fillBucket`.
@@ -89,6 +100,7 @@ contract RuleHook is BaseHook, IUnlockCallback {
         bool sellToken0; // true: holds token0 above the price, fills when the price rises through it
         bool filled;
         bool inBitmap; // bucket is eligible for in-swap fills
+        uint8 listedAt; // it needed at least 2^listedAt liquidity when it became eligible
         // slots 2-3: fees per unit of liquidity collected at joins and leaves, scaled by 2^128
         uint256 feePerLiq0;
         uint256 feePerLiq1;
@@ -97,8 +109,8 @@ contract RuleHook is BaseHook, IUnlockCallback {
     /// @dev A user's part of an epoch. debt = fees per liquidity already accounted for when they joined.
     struct Share {
         uint128 liquidity;
-        uint128 debt0;
-        uint128 debt1;
+        uint256 debt0; // a donation to a nearly empty bucket can make these large: no smaller type is safe
+        uint256 debt1;
     }
 
     uint256 public nextEpochId = 1;
@@ -119,6 +131,7 @@ contract RuleHook is BaseHook, IUnlockCallback {
         int24 downHi;
         bool up;
         bool down;
+        bool shared; // this pool has shared positions waiting (kept here: every swap reads this slot anyway)
     }
 
     mapping(PoolId poolId => Backlog) public backlog;
@@ -147,7 +160,12 @@ contract RuleHook is BaseHook, IUnlockCallback {
     event LimitClaimed(uint256 indexed epochId, address indexed owner, uint256 amount0, uint256 amount1);
     event FillRewarded(uint256 indexed epochId, address indexed filler, uint256 amount);
 
-    constructor(IPoolManager _poolManager) BaseHook(_poolManager) {}
+    /// @notice The only contract told about swaps. Fixed at deployment (its address is known before it is deployed).
+    ISharedPositions public immutable sharedPositions;
+
+    constructor(IPoolManager _poolManager, ISharedPositions _sharedPositions) BaseHook(_poolManager) {
+        sharedPositions = _sharedPositions;
+    }
 
     function getHookPermissions() public pure override returns (Hooks.Permissions memory) {
         return Hooks.Permissions({
@@ -194,8 +212,37 @@ contract RuleHook is BaseHook, IUnlockCallback {
         returns (bytes4, int128)
     {
         (, int24 tick,,) = poolManager.getSlot0(key.toId());
-        _fillCrossed(key, _tickBefore, tick);
+        (uint256 budget, bool shared) = _fillCrossed(key, _tickBefore, tick);
+        if (shared) _runShared(key, _tickBefore, tick, budget);
         return (this.afterSwap.selector, 0);
+    }
+
+    /// @dev Tell SharedPositions what the swap crossed. If it fails the swap goes on, unless the swap was sent with too
+    /// little gas: then it fails too, or anyone could skip the runs by sending less. Running out of gas leaves no error
+    /// data (SharedPositions' and the PoolManager's own errors all have some), so that is what it is told by, whatever
+    /// the chain charges for a run.
+    function _runShared(PoolKey calldata key, int24 from, int24 to, uint256 budget) internal {
+        // enough for it to look through the levels and remember them; its runs check their own gas
+        if (gasleft() < MIN_SHARED_GAS) revert ISharedPositions.NotEnoughGas();
+        bytes memory data = abi.encodeCall(ISharedPositions.onSwap, (key, poolIndexOf[key.toId()], from, to, budget));
+        address target = address(sharedPositions);
+        bytes32 selector = ISharedPositions.NotEnoughGas.selector;
+        bytes32 reason;
+        assembly ("memory-safe") {
+            // at most four bytes of an answer are read
+            let ok := call(gas(), target, 0, add(data, 0x20), mload(data), 0, 0x04)
+            if iszero(ok) {
+                reason := selector
+                if gt(returndatasize(), 0x03) { reason := shl(224, shr(224, mload(0))) }
+            }
+        }
+        if (bytes4(reason) == selector) revert ISharedPositions.NotEnoughGas();
+    }
+
+    /// @notice SharedPositions says whether a pool has buckets waiting, so other pools' swaps pay nothing for it.
+    function setShared(uint24 poolIndex, bool shared) external {
+        if (msg.sender != address(sharedPositions)) revert NotSharedPositions();
+        backlog[_pools[poolIndex].toId()].shared = shared;
     }
 
     // ---------------------------------------------------------------- pool table
@@ -252,6 +299,8 @@ contract RuleHook is BaseHook, IUnlockCallback {
         uint256 paid =
             abi.decode(poolManager.unlock(abi.encode(Op.Place, abi.encode(epochId, liquidity, msg.sender))), (uint256));
         if (paid > amount) revert TooMuchIn();
+        // a token that calls its sender while it is paid could have had the bucket filled or emptied meanwhile
+        if (openEpoch[id][tickLower][sellToken0] != epochId) revert AlreadyFilled();
 
         Epoch storage e = epochs[epochId];
         {
@@ -260,13 +309,16 @@ contract RuleHook is BaseHook, IUnlockCallback {
             (uint256 owed0, uint256 owed1) = _feesOwed(e, sh.liquidity, sh.debt0, sh.debt1);
             uint128 newLiquidity = sh.liquidity + liquidity;
             sh.liquidity = newLiquidity;
-            sh.debt0 = uint128(FullMath.mulDiv(newLiquidity, e.feePerLiq0, Q128) - owed0);
-            sh.debt1 = uint128(FullMath.mulDiv(newLiquidity, e.feePerLiq1, Q128) - owed1);
+            // debts are rounded up, so shares never add up to more than the fees collected
+            sh.debt0 = FullMath.mulDivRoundingUp(newLiquidity, e.feePerLiq0, Q128) - owed0;
+            sh.debt1 = FullMath.mulDivRoundingUp(newLiquidity, e.feePerLiq1, Q128) - owed1;
         }
         e.liquidityTotal += liquidity;
         if (!e.inBitmap && _bigEnough(id, e.liquidityTotal)) {
             _bitmap[id][sellToken0].flipTick(tickLower, s);
             e.inBitmap = true;
+            uint256 need = (uint256(poolManager.getLiquidity(id)) * MIN_FILL_BPS) / BPS;
+            e.listedAt = need == 0 ? 0 : BitMath.mostSignificantBit(need);
         }
 
         if (payCurrency.isAddressZero() && msg.value > paid) {
@@ -290,7 +342,8 @@ contract RuleHook is BaseHook, IUnlockCallback {
         e.liquidityTotal = liquidityBefore - sh.liquidity;
         PoolKey memory key = _pools[e.poolIndex];
         PoolId id = key.toId();
-        if (e.inBitmap && !_bigEnough(id, e.liquidityTotal)) {
+        // small for the pool now AND when it became eligible: liquidity added for one transaction unlists nobody
+        if (e.inBitmap && !_bigEnough(id, e.liquidityTotal) && e.liquidityTotal < (1 << e.listedAt)) {
             _bitmap[id][e.sellToken0].flipTick(e.tickLower, key.tickSpacing);
             e.inBitmap = false;
         }
@@ -343,14 +396,15 @@ contract RuleHook is BaseHook, IUnlockCallback {
         amount1 = FullMath.mulDiv(e.proceeds1, sh.liquidity, e.liquidityTotal) + owed1;
     }
 
-    function _feesOwed(Epoch storage e, uint128 liquidity, uint128 debt0, uint128 debt1)
+    function _feesOwed(Epoch storage e, uint128 liquidity, uint256 debt0, uint256 debt1)
         internal
         view
         returns (uint256 owed0, uint256 owed1)
     {
         if (liquidity == 0) return (0, 0);
-        owed0 = FullMath.mulDiv(liquidity, e.feePerLiq0, Q128) - debt0;
-        owed1 = FullMath.mulDiv(liquidity, e.feePerLiq1, Q128) - debt1;
+        // a debt rounded up can be 1 wei above what the same liquidity is owed
+        owed0 = _sub(FullMath.mulDiv(liquidity, e.feePerLiq0, Q128), debt0);
+        owed1 = _sub(FullMath.mulDiv(liquidity, e.feePerLiq1, Q128), debt1);
     }
 
     /// @notice Position id the PoolManager uses for an epoch's shared position.
@@ -451,11 +505,13 @@ contract RuleHook is BaseHook, IUnlockCallback {
     /// The new range is merged with any backlog left by earlier swaps, then filled while the cap allows. Any bucket
     /// in the range that the price is fully past is safe to fill whenever: its tokens are already fully converted.
     /// Storage is written only when a backlog exists or is created, so ordinary swaps pay one extra read.
-    function _fillCrossed(PoolKey memory key, int24 from, int24 to) internal {
+    function _fillCrossed(PoolKey memory key, int24 from, int24 to) internal returns (uint256 budget, bool shared) {
         PoolId id = key.toId();
         Backlog memory b = backlog[id];
         bool hadBacklog = b.up || b.down;
-        if (to == from && !hadBacklog) return;
+        shared = b.shared;
+        budget = MAX_FILLS_PER_SWAP;
+        if (to == from && !hadBacklog) return (budget, shared);
         int24 s = key.tickSpacing;
 
         if (to > from) {
@@ -477,9 +533,8 @@ contract RuleHook is BaseHook, IUnlockCallback {
         }
 
         // Filling only removes liquidity, it never moves the price, so `to` stays valid for the whole walk.
-        uint256 budget = MAX_FILLS_PER_SWAP;
         if (b.up) budget = _drainUp(key, id, b, to, budget);
-        if (b.down) _drainDown(key, id, b, to, budget);
+        if (b.down) budget = _drainDown(key, id, b, to, budget);
         if (hadBacklog || b.up || b.down) backlog[id] = b;
     }
 
@@ -511,7 +566,10 @@ contract RuleHook is BaseHook, IUnlockCallback {
     }
 
     /// @dev Fill sell-token1 buckets in (max(downLo, tick), downHi].
-    function _drainDown(PoolKey memory key, PoolId id, Backlog memory b, int24 tick, uint256 budget) internal {
+    function _drainDown(PoolKey memory key, PoolId id, Backlog memory b, int24 tick, uint256 budget)
+        internal
+        returns (uint256)
+    {
         int24 s = key.tickSpacing;
         int24 floor = b.downLo > tick ? b.downLo : tick;
         int24 cursor = b.downHi;
@@ -522,7 +580,7 @@ contract RuleHook is BaseHook, IUnlockCallback {
             if (initialized) {
                 if (budget == 0) {
                     (b.downLo, b.downHi) = (floor, cursor);
-                    return;
+                    return 0;
                 }
                 _fill(key, id, openEpoch[id][next][false]);
                 --budget;
@@ -530,6 +588,7 @@ contract RuleHook is BaseHook, IUnlockCallback {
             cursor = next - 1;
         }
         b.down = false;
+        return budget;
     }
 
     /// @dev Remove the whole bucket and keep the proceeds as claims. Works inside a swap (the PoolManager is already
@@ -596,6 +655,10 @@ contract RuleHook is BaseHook, IUnlockCallback {
         if (amount == 0) return;
         currency.settle(poolManager, address(this), amount, true);
         currency.take(poolManager, to, amount, false);
+    }
+
+    function _sub(uint256 a, uint256 b) internal pure returns (uint256) {
+        return a > b ? a - b : 0;
     }
 
     function _pos(int128 x) internal pure returns (uint256) {

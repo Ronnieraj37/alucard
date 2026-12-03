@@ -88,9 +88,9 @@ export const SECTIONS: DocSection[] = [
         </Callout>
         <Dev>
           <p>
-            Four contracts. <code>RuleHook</code> is the Uniswap v4 hook (afterInitialize, beforeSwap, afterSwap): it fills limit orders inside swaps. <code>ConditionalOrders</code> holds positions that have a strategy, inside the PoolManager (owner = the contract, salt =
+            Five contracts. <code>RuleHook</code> is the Uniswap v4 hook (afterInitialize, beforeSwap, afterSwap): it fills limit orders inside swaps and tells <code>SharedPositions</code> what each swap crossed, which withdraws shared positions there and then. <code>ConditionalOrders</code> holds positions that have a strategy, inside the PoolManager (owner = the contract, salt =
             order id). <code>Rules</code> holds the pool table (any pool of listed tokens) and does conditions, the Chainlink check, validation and price math. <code>PriceFeeds</code> is the Chainlink token list. Each stays
-            under the 24 KB size limit. Source: <code>src/</code>, tests: <code>test/</code> (161 Foundry tests).
+            under the 24 KB size limit. Source: <code>src/</code>, tests: <code>test/</code> (225 Foundry tests).
           </p>
         </Dev>
       </Section>
@@ -191,6 +191,53 @@ export const SECTIONS: DocSection[] = [
     ),
   },
   {
+    id: "shared-exits",
+    title: "Shared exits",
+    group: "guide",
+    keywords: "shared exit stop loss take profit bucket group hook swap keeper join leave claim",
+    render: () => (
+      <Section id="shared-exits" title="Shared exits" lead="Withdraw your liquidity when the price passes a level, inside the swap that crosses it.">
+        <p>
+          A strategy with several steps needs a keeper. A plain exit does not: LPs who choose the same pool, range and exit prices share one Uniswap
+          position, and the hook withdraws all of it in one step inside the swap that crosses the exit price. The cost for that swap is the same for one
+          LP or for hundreds, so nobody is paid to do it and no keeper fee is taken.
+        </p>
+        <Steps
+          items={[
+            <>
+              On <Link href="/pool/new">New position</Link>, in a pool with the hook, choose <Kbd>Use a shared exit</Kbd>.
+            </>,
+            <>Set an exit price below, above, or both. Today’s price must be between them. They start at the edges of your range.</>,
+            <>
+              Once a swap crosses one, <Link href="/pool">Pool</Link> shows the position as exited: <Kbd>Collect</Kbd> your part of the tokens and the fees. Before
+              that you can <Kbd>Leave</Kbd> at any time.
+            </>,
+          ]}
+        />
+        <Callout kind="note" title="When a swap does not do it">
+          A swap withdraws at most three groups (limit orders count too); the next swaps do the rest. Groups worth under $100 at Chainlink’s price are not
+          done by swaps: anyone can, and our keeper does. Nothing exits while the pool’s price is out of its Chainlink band (about 2%), so a pushed
+          price fires nothing.
+        </Callout>
+        <Callout kind="warn" title="Good to know">
+          You receive the tokens the range holds at that moment; they are not swapped to one token. Someone can fill the queue of one price level by putting
+          $100 or more into each group ahead of yours (and can take it back later), which delays your exit to later swaps or a <code>run</code> call. A swap that crosses an exit needs a higher gas limit, and
+          fails instead of skipping the exit when it has too little.
+        </Callout>
+        <Dev>
+          <p>
+            <code>SharedPositions</code> holds one position per group, keyed by pool, range and the two levels (salt = group id). <code>afterSwap</code> calls{" "}
+            <code>onSwap</code>, which walks a tick bitmap of levels between the ticks before and after the swap, runs each group with one{" "}
+            <code>modifyLiquidity</code> and keeps the proceeds as ERC-6909 claims in the PoolManager. Fees go to the LPs who were in when they were earned (a
+            fee-per-liquidity counter). Groups at a level are run first come, first run. A swap through a pool with nothing waiting pays about 10k gas less than
+            through one with groups waiting; a run costs about 190k gas, whatever the number of LPs (<code>test/SharedGas.t.sol</code>). On Ethereum Sepolia, which already charges more for
+            writing state, a run costs more: the first real one took the whole swap to 672k gas.
+          </p>
+        </Dev>
+      </Section>
+    ),
+  },
+  {
     id: "positions",
     title: "Adding liquidity",
     group: "guide",
@@ -205,7 +252,8 @@ export const SECTIONS: DocSection[] = [
             <>Set a range with a preset (±2%, ±5%, ±15%, full) or type the low and high price.</>,
             <>Type one amount; the other is filled in from the price and the range.</>,
             <>
-              Leave <Kbd>Add a strategy</Kbd> off for a plain Uniswap position, or turn it on to build one.
+              Leave <Kbd>Add a strategy</Kbd> off for a plain Uniswap position, turn it on to build one, or choose a{" "}
+              <a href="#shared-exits">shared exit</a>.
             </>,
           ]}
         />
@@ -466,7 +514,8 @@ paid  : to msg.sender, in the pool's two tokens; everything else to the owner`}<
             Bot: <code>frontend/scripts/keeper.ts</code>, scheduled by <code>.github/workflows/keeper.yml</code> or run with{" "}
             <code>scripts/arb.ts --keep</code>. It runs each ready step in its own transaction (the fee goes to the caller, so batching through a shared
             multicall would send it there), and pokes trailing stops and holds. Apps should add room to gas estimates: <code>lib/gas.ts</code> adds 30% or at
-            least 150k (a limit fill can land between the estimate and the block).
+            least 1.2M (a limit fill or a shared exit can land between the estimate and the block; only gas used is paid). It also runs the shared positions that
+            swaps leave, unpaid.
           </p>
         </Dev>
       </Section>
@@ -574,7 +623,7 @@ paid  : to msg.sender, in the pool's two tokens; everything else to the owner`}<
           </tbody>
         </table>
         <Callout kind="warn" title="Known limits">
-          Not audited; testnets only. Inside the band a push can fire a pool-price level early (add the Chainlink price condition to rule that out); the
+          Reviewed by AI audit agents only (findings and fixes are in the repository), not by a human auditor; testnets only. Inside the band a push can fire a pool-price level early (add the Chainlink price condition to rule that out); the
           step still cannot sell into it. A step whose own sale moves the pool more than your slippage waits until you raise the slippage (Settings, on an
           open position too); the backtest shows such waits as refused steps. Keeper transactions are public: someone can trade just before or after
           them, within these limits. Limit-order buckets crossed by one swap beyond the first three wait for the next swap or
@@ -643,7 +692,16 @@ paid  : to msg.sender, in the pool's two tokens; everything else to the owner`}<
               </td>
               <td>
                 Hook with afterInitialize (numbers the pool for its limit orders), beforeSwap (notes the tick, in transient storage) and afterSwap (fills
-                crossed limit buckets, at most 3). Limit orders: place, cancel, claim, fillBucket.
+                crossed limit buckets, then tells SharedPositions: at most 3 of both). Limit orders: place, cancel, claim, fillBucket.
+              </td>
+            </tr>
+            <tr>
+              <td>
+                <code>SharedPositions</code>
+              </td>
+              <td>
+                Shared positions with an exit below and / or above: join, leave, claim; onSwap (only the hook) withdraws crossed groups inside the swap, run
+                (anyone, unpaid) the rest.
               </td>
             </tr>
             <tr>
@@ -724,6 +782,7 @@ paid  : to msg.sender, in the pool's two tokens; everything else to the owner`}<
                 {(
                   [
                     ["RuleHook", "ruleHook"],
+                    ["SharedPositions", "sharedPositions"],
                     ["ConditionalOrders", "conditionalOrders"],
                     ["Rules", "rules"],
                     ["PriceFeeds", "priceFeeds"],
@@ -1121,9 +1180,31 @@ fee earned = L_position × overlap_fraction × Δ × fee / (1 − fee)
             ))}
           </tbody>
         </table>
+        <h3>SharedPositions</h3>
+        <table>
+          <tbody>
+            {(
+              [
+                ["join(JoinParams) payable", "Put liquidity into the group of that pool, range and exit levels (opened if new). Today's tick must be between the levels."],
+                ["leave(id, to)", "Take everything out before the exit."],
+                ["claim(id, to)", "After the exit: your part of the tokens and fees."],
+                ["run(id)", "Exit a crossed group that swaps left. Unpaid."],
+                ["refresh(id)", "List or unlist a group for swaps by its value today ($100)."],
+                ["bucketInfo(id) / bucketsOf(owner) / shares(id, owner) / claimable(id, owner) / canRun(id)", "What a group holds and who owns it."],
+              ] as [string, string][]
+            ).map(([f, d]) => (
+              <tr key={f}>
+                <td>
+                  <code>{f}</code>
+                </td>
+                <td>{d}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
         <h3>Events</h3>
         <p>
-          <code>OrderCreated · OrderExecuted · OrderMoved · OrderUpdated · OrderPoked · OrderClosed · ConditionSet · PayoutHeld · Withdrawn</code> and <code>LimitPlaced · LimitCancelled · BucketFilled · LimitClaimed · FillRewarded · PoolRegistered</code>.
+          <code>Joined · Left · BucketRun · Claimed</code> (SharedPositions), <code>OrderCreated · OrderExecuted · OrderMoved · OrderUpdated · OrderPoked · OrderClosed · ConditionSet · PayoutHeld · Withdrawn</code> and <code>LimitPlaced · LimitCancelled · BucketFilled · LimitClaimed · FillRewarded · PoolRegistered</code>.
         </p>
       </Section>
     ),
@@ -1136,7 +1217,7 @@ fee earned = L_position × overlap_fraction × Δ × fee / (1 − fee)
     render: () => (
       <Section dev id="local-dev" title="Run it locally">
         <Code lang="bash">{`# contracts
-forge test                                   # 161 tests (EditorParity needs the app installed below)
+forge test                                   # 225 tests (EditorParity needs the app installed below)
 
 # app + backtest API
 cd frontend && npm install && npm run setup:api

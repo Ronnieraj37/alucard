@@ -11,8 +11,8 @@ Write a strategy once, replay it on real mainnet history, and let any keeper run
 
 ![Uniswap v4 hook](https://img.shields.io/badge/Uniswap-v4%20hook-f7a8cf?style=flat-square)
 ![Live on Sepolia and Unichain Sepolia](https://img.shields.io/badge/live-Sepolia%20%C2%B7%20Unichain%20Sepolia-9277f5?style=flat-square)
-![161 contract tests](https://img.shields.io/badge/forge%20tests-161%20passing-5ee0a6?style=flat-square)
-![Not audited](https://img.shields.io/badge/audit-not%20yet-fbc34a?style=flat-square)
+![225 contract tests](https://img.shields.io/badge/forge%20tests-225%20passing-5ee0a6?style=flat-square)
+[![Reviewed by AI audit agents](https://img.shields.io/badge/audit-AI%20agents%20only-fbc34a?style=flat-square)](audits/README.md)
 
 <img src="frontend/public/shots/landing.jpg" alt="The Alucard home page" width="100%" />
 
@@ -27,6 +27,7 @@ Built for the Uniswap Hook Incubator (UHI11), theme **Active management**.
 - [What you can build](#what-you-can-build)
 - [Your own condition](#your-own-condition)
 - [How it works](#how-it-works)
+- [Shared exits: the hook closes positions inside swaps](#shared-exits-the-hook-closes-positions-inside-swaps)
 - [Safety model](#safety-model-what-you-are-trusting)
 - [Evidence](#evidence)
 - [How it compares](#how-it-compares)
@@ -53,7 +54,8 @@ contract will run it.
 
 **What Uniswap v4 makes possible.** One `PoolManager` holds every pool, so a move out of one pool and into another settles
 in a single transaction. A salt on every position lets one vault keep each order's liquidity apart. And a hook runs inside
-every swap, which Alucard uses to fill limit orders at the exact price. Alucard turns this into a strategy attached to the
+every swap, which Alucard uses to fill limit orders at the exact price and to withdraw whole groups of positions as the
+price leaves their levels. Alucard turns this into a strategy attached to the
 position:
 
 - *If ETH falls out of my range,* park the money in the USDT/USDC pool and bring it back once ETH is back in my range.
@@ -166,6 +168,10 @@ flowchart LR
   CO -- modifyLiquidity · swap --> PM[Uniswap v4 PoolManager]
   S[Swapper] -- swap --> PM
   PM -- beforeSwap / afterSwap --> H[RuleHook<br/>limit orders]
+  H -- onSwap --> SP[SharedPositions<br/>shared exits]
+  LP -- join / leave / claim --> SP
+  SP -- checkPrice --> R
+  SP -- withdraws the group --> PM
   A[arb.ts] -- swaps pools onto Chainlink --> PM
 ```
 
@@ -175,7 +181,8 @@ flowchart LR
 |---|---|---|
 | `ConditionalOrders` | 22.0 KB | Holds positions that have a strategy (owner = this contract, salt = order id) and the tokens of a move. Runs a step when `Rules` says its condition is true and the price is near Chainlink; pays the caller the owner's keeper fee. |
 | `Rules` | 18.9 KB | The pool table (any v4 pool of two listed tokens, hookless or ours) and the logic: is a condition true (`met`, including an order's own condition contract), is the price believable (`checkPrice`), is a strategy valid (`checkSide`, `checkLegs`), Chainlink-anchored swap limits, ranges. |
-| `RuleHook` | 16.4 KB | The v4 hook: limit orders filled inside the swap that crosses them (at most 3 per swap; a 0.1% reward for filling the rest). |
+| `RuleHook` | 17.4 KB | The v4 hook: limit orders filled inside the swap that crosses them (at most 3 per swap; a 0.1% reward for filling the rest). |
+| `SharedPositions` | 20.3 KB | Shared exits: LPs with the same pool, range and exit prices share one position; the hook withdraws it inside the swap that crosses an exit price (at most 3 runs per swap, limit fills included). |
 | `PriceFeeds` | 8.3 KB | The token list: a Chainlink feed per token, how far a pool may be from Chainlink (200 ticks, ~2%; 50 ticks for two stablecoins), an optional L2 sequencer check. Every change waits 2 days. |
 
 **A move, step by step** (a falling side set to "move into USDT/USDC, come back when WETH is back in my range"):
@@ -195,9 +202,31 @@ the pool's and Chainlink's price, or the step reverts and waits while the positi
 Chainlink itself to confirm a level adds the Chainlink price condition. No price history is stored, so swaps pay
 nothing for strategies.
 
-**Why a hook, and why keepers.** Limit orders are filled inside the swap that crosses them, at the exact price, with no
-keeper. Strategies need decisions a swap cannot take (moving money between pools, waiting, coming back), so keepers run
+**Why a hook, and why keepers.** Limit orders are filled, and shared exits withdrawn, inside the swap that crosses them,
+with no keeper. Strategies of several steps need decisions a swap cannot take (moving money between pools, waiting, coming back), so keepers run
 them. On a testnet nobody arbitrages the pools, so `frontend/scripts/arb.ts` keeps every pool on Chainlink.
+
+## Shared exits: the hook closes positions inside swaps
+
+Added on 3 December 2026, after the first submission. Most exits do not need a keeper's judgement, only a price. So LPs
+who choose the same pool, range and exit prices share **one** Uniswap position, and `afterSwap` withdraws all of it in the
+swap that crosses an exit price:
+
+| | |
+|---|---|
+| Keeper, keeper fee, reward | none for groups worth $100 or more; smaller ones wait for an unpaid `run` (our keeper does it) |
+| Gas of the swap that runs a group of 1, 100 or 500 LPs | **309,196**, the same for all three (`test/SharedGas.t.sol`) |
+| A swap with nothing to run | 118,352 gas with no group in the pool, 128,133 with groups waiting |
+| A group on a fork of Ethereum mainnet (real PoolManager, USDC, Chainlink; 30 LPs) | 359,503 gas for the swap that ran it |
+| First real runs on the live contracts | three groups in one swap: [1,051,354 gas on Sepolia](https://sepolia.etherscan.io/tx/0x22730e1462980beb5840f10b20398edc65ea26e76d7f46ccc0207f02ee67bb3b) (Sepolia charges far more for writing state), [467,832 on Unichain Sepolia](https://sepolia.uniscan.xyz/tx/0x52327d0667660ba6378087daae91f6041ec7ad2db57a91c088ee8199b54a70b8) |
+| Safety | nothing runs outside the Chainlink band; `leave` never needs a price or anyone's permission; proceeds wait as ERC-6909 claims until each LP collects |
+
+Its limits, all known and accepted: at most 3 runs per swap (the next swaps continue), so $100 or more in each group
+ahead of yours, which its owner gets back, delays your exit; a swap that crosses an exit and has too little gas fails
+instead of skipping it, so it needs a higher gas limit (on the live testnets about 0.71M for three groups on Unichain
+Sepolia, 1.32M on Sepolia); LPs receive the tokens the range holds then, not one token; with no fresh Chainlink price
+nothing exits until it is back. An error in `SharedPositions` never stops a swap, but a failure without error data
+counts as out of gas and does.
 
 ## Safety model: what you are trusting
 
@@ -219,7 +248,7 @@ Guarantees, each with a test:
 - **Your money is yours.** The owner can cancel at any time, wherever the money is; after expiry anyone can close the
   position, and everything still goes to the owner. Failed payouts are held for the owner (`test/KeeperFee.t.sol`).
 
-**Known limits.** Not audited. Inside the band a push can fire a pool-price level early (the step still cannot sell into
+**Known limits.** Reviewed by AI audit agents, with findings and fixes listed in [`audits/README.md`](audits/README.md); no human audit. Inside the band a push can fire a pool-price level early (the step still cannot sell into
 it; add the Chainlink price condition to rule it out). A hold counts from the first time the condition was seen true and
 is only cleared when someone pokes while it is false, so it is not strictly "true for N minutes in a row": two pushes
 inside the band, N minutes apart, can satisfy it, and an in-band push can also restart one. Deposits and re-centres
@@ -232,7 +261,7 @@ be created through Alucard; existing positions can't be adopted yet.
 
 | Check | Result |
 |---|---|
-| `forge test` (fuzz included) | 161 passing |
+| `forge test` (fuzz included) | 225 passing |
 | Branch coverage of the contracts and libraries (`forge coverage --ir-minimum`) | 79% (lines 96%, functions 97%) |
 | Strategy shapes the editor builds vs what the contract accepts (`test/EditorParity.t.sol`) | 48,181 cases, 0 mismatches |
 | Backtest engine vs contract: when each step fires | 2,000 random orders, same swaps |
@@ -240,6 +269,8 @@ be created through Alucard; existing positions can't be adopted yet.
 | Backtest engine tests (`frontend/api/test_chain_history.py`) | 12 passing |
 | Every template on every pool, dry-run against the live deployments (`frontend/scripts/check-rules.ts`) | 168 / 168 on both chains |
 | End to end on a local fork (`script/sepolia/rehearse-fork.sh`) | all checks pass |
+| Shared exits on the live testnets, every gas limit from 150k to 2.5M in steps of 10k (`frontend/scripts/smoke.ts`) | the swap fails or runs all three groups, never skips one |
+| Mutations of the shared-exit code (`audits/README.md`) | last run: 46 of 49 caught; one more since |
 
 ## How it compares
 
@@ -254,7 +285,7 @@ From each project's public docs (November 2026); a dash means we found no such f
 | Your own condition | — | — | — | strategist code (Steer: any language, run off-chain) | yes, off-chain code | **a contract you paste, read on-chain** |
 | Replay before committing | a static range | — | — | strategist backtests | — | **the whole strategy, matched to the contract** |
 | Works on positions you already hold | **yes** | **yes** | **yes** | deposit into the vault | n/a | **no: create the position through Alucard** |
-| Audited, live on mainnet | yes | yes | yes | yes | yes | **no: testnets, not audited** |
+| Audited, live on mainnet | yes | yes | yes | yes | yes | **no: testnets, AI review only** |
 
 ## Deployed
 
@@ -263,12 +294,14 @@ between them and follows your wallet.
 
 | Contract | Ethereum Sepolia (11155111) | Unichain Sepolia (1301) |
 |---|---|---|
-| RuleHook | [`0xA7dF…90C0`](https://sepolia.etherscan.io/address/0xA7dF334eFF77A458697e9fF72B8507d141bF90C0) | [`0x965e…10c0`](https://sepolia.uniscan.xyz/address/0x965e49E4CD721367eB7BD7c63BF460C2eCcc10c0) |
-| ConditionalOrders | [`0xC239…ad83`](https://sepolia.etherscan.io/address/0xC239325252865b1BEEECBC08052D47bC3a3Bad83) | [`0x950a…208b`](https://sepolia.uniscan.xyz/address/0x950a1a1BCb4807783255A7f47E1F99ae4928208b) |
-| Rules | [`0xC27f…BA84`](https://sepolia.etherscan.io/address/0xC27fF2783C186aE380928b199D741222296dBA84) | [`0xE8ec…6ae5`](https://sepolia.uniscan.xyz/address/0xE8ec6326D90148D09820b75Ea83d27C345c06ae5) |
-| PriceFeeds | [`0x20dE…DF6d`](https://sepolia.etherscan.io/address/0x20dE4fb4f59DDD3c52560dEb74eA73f86e76DF6d) | [`0x3Fff…dB0E`](https://sepolia.uniscan.xyz/address/0x3FffF954c2A03c2bDF58a726900c3fD8B534dB0E) |
+| RuleHook | [`0x1540…90C0`](https://sepolia.etherscan.io/address/0x154022eb24Fb11B513B10f1187c4DB4B41f790C0) | [`0xDbAC…10C0`](https://sepolia.uniscan.xyz/address/0xDbAC7dfdf1Fc18b929CA8CEb54DD5dDE883310C0) |
+| SharedPositions | [`0x9d7A…b790`](https://sepolia.etherscan.io/address/0x9d7AF1778bBE0b258a888b74bB19290d4A7ab790) | [`0x088b…8349`](https://sepolia.uniscan.xyz/address/0x088b0C3018c61D4a0573C5CEB345a8a221cb8349) |
+| ConditionalOrders | [`0xDf6A…6731`](https://sepolia.etherscan.io/address/0xDf6A964B8AF2Fdc20D186F1B73487Ab0e3986731) | [`0x555F…2C2C`](https://sepolia.uniscan.xyz/address/0x555Fa495A3e0E854971605D84fb7723f8f762C2C) |
+| Rules | [`0x66d2…7230`](https://sepolia.etherscan.io/address/0x66d29Bcba49e67Dd909FA4E6bA6EFC1438b37230) | [`0xA713…C740`](https://sepolia.uniscan.xyz/address/0xA71309b9A0101002bbFcC3c7825e0bB563EbC740) |
+| PriceFeeds | [`0xfA2d…53C4`](https://sepolia.etherscan.io/address/0xfA2dD68236b06263B3fbD0FA2CC8ED31109453C4) | [`0xC6ea…231F`](https://sepolia.uniscan.xyz/address/0xC6ea825076b7A38eAb0c4ad20319Ea681eED231F) |
 
-Full addresses, tokens, pools and faucets: [`deployments/README.md`](deployments/README.md).
+Deployed 2026-12-03 and source-verified on both. The version at submission and all
+full addresses, tokens, pools and faucets: [`deployments/README.md`](deployments/README.md).
 
 ## Run it locally
 
@@ -316,8 +349,9 @@ No other partner integrations. The assistant uses Google Gemini through a server
 ## Repository layout
 
 ```
-src/                 RuleHook, ConditionalOrders, Rules, PriceFeeds, libraries/, interfaces/, examples/DepegCondition
+src/                 RuleHook, SharedPositions, ConditionalOrders, Rules, PriceFeeds, libraries/, interfaces/, examples/DepegCondition
 test/                Foundry tests; utils/RuleSetup.sol sets up a pool, feeds and two LPs
+audits/              what the AI audit agents found, and what was done about it
 script/sepolia/      01 tokens · 02 core · 03 pools · 05 faucet · ForkMarket · rehearse-fork.sh
 frontend/            Next.js app
   components/        StrategyEditor (builder), Assistant, Backtest, landing/, slides/, docs/

@@ -211,7 +211,9 @@ contract PriceFeeds {
     function _takeQueued(bytes32 id, uint24 ticks) internal {
         if (!bandsLocked) return;
         Queued memory q = queuedBand[id];
-        if (q.readyAt == 0 || block.timestamp < q.readyAt || q.change != keccak256(abi.encode(ticks))) revert NotQueued();
+        if (q.readyAt == 0 || block.timestamp < q.readyAt || q.change != keccak256(abi.encode(ticks))) {
+            revert NotQueued();
+        }
         delete queuedBand[id];
     }
 
@@ -282,7 +284,9 @@ contract PriceFeeds {
     /// @dev True without a sequencer feed; otherwise the sequencer is up (answer 0) and has been for SEQUENCER_GRACE.
     function _sequencerUp() internal view returns (bool) {
         if (sequencer == address(0)) return true;
-        try IAggregator(sequencer).latestRoundData() returns (uint80, int256 answer, uint256 startedAt, uint256, uint80) {
+        try IAggregator(sequencer).latestRoundData() returns (
+            uint80, int256 answer, uint256 startedAt, uint256, uint80
+        ) {
             return answer == 0 && startedAt != 0 && block.timestamp >= startedAt + SEQUENCER_GRACE;
         } catch {
             return false;

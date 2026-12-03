@@ -4,11 +4,11 @@
 // and in the app under Pool (or /pool?as=<this account>).
 //
 //   PRIVATE_KEY=0x... RPC_URL=https://... npx tsx scripts/demo-orders.ts
-import { createPublicClient, createWalletClient, http, parseEventLogs, type Hex } from "viem";
+import { createPublicClient, createWalletClient, http, maxUint256, parseEventLogs, type Hex } from "viem";
 import { nonceManager, privateKeyToAccount } from "viem/accounts";
 import { CHAIN, rpcUrl } from "../lib/chain";
 import { withHeadroom } from "../lib/gas";
-import { conditionalOrdersAbi, rulesAbi } from "../lib/generated/abis";
+import { conditionalOrdersAbi, rulesAbi, sharedPositionsAbi, testTokenAbi } from "../lib/generated/abis";
 import { CORE, POOLS, amountsFor, liquidityFor, priceAtTick, rangeAround, sqrtFromX96 } from "../lib/pools";
 import { type Rules, createParams, describeLane, emptyLane, isValid, allErrors, validate } from "../lib/rules";
 
@@ -49,6 +49,32 @@ async function create(name: string, rules: Rules, pct: number) {
   }
 }
 
+/** A shared exit: about 1 WETH in a +-1% range, withdrawn by the swap that leaves it on either side. */
+async function shared(name: string, pct: number) {
+  if (ONLY && !name.includes(ONLY)) return;
+  const send = async (req: object) => {
+    const gas = await client.estimateContractGas({ ...req, account } as never);
+    await client.waitForTransactionReceipt({ hash: await wallet.writeContract({ ...req, gas: withHeadroom(gas) } as never) });
+    await new Promise((r) => setTimeout(r, 15_000)); // the Sepolia deployer may only have one transaction in flight
+  };
+  const spender = CORE.sharedPositions;
+  for (const t of [pool.token0, pool.token1])
+    if ((await client.readContract({ address: t.address, abi: testTokenAbi, functionName: "allowance", args: [account.address, spender] })) < maxUint256 / 4n)
+      await send({ address: t.address, abi: testTokenAbi, functionName: "approve", args: [spender, maxUint256] });
+  const [sqrtX96, t] = await client.readContract({ address: CORE.rules, abi: rulesAbi, functionName: "poolState", args: [pool.index] });
+  const [tl, tu] = rangeAround(pool, Number(t), pct);
+  const sp = sqrtFromX96(sqrtX96);
+  const L = liquidityFor(sp, tl, tu, 10 ** pool.base.decimals, pool.baseIs0);
+  const [a0, a1] = amountsFor(sp, tl, tu, L);
+  await send({
+    address: spender,
+    abi: sharedPositionsAbi,
+    functionName: "join",
+    args: [{ key: pool.key, tickLower: tl, tickUpper: tu, lowerLevel: tl, upperLevel: tu, liquidity: BigInt(Math.floor(L * 0.999)), amount0Max: BigInt(Math.ceil(a0 * 1.05)) + 1n, amount1Max: BigInt(Math.ceil(a1 * 1.05)) + 1n }],
+  });
+  console.log(`${name}: +-${pct}%`);
+}
+
 async function main() {
   console.log(`creating example strategies as ${account.address}`);
   await create(
@@ -86,6 +112,7 @@ async function main() {
     { down: { trigger: { kind: "card", contract: CORE.usdcDepegCard }, actions: [{ kind: "withdraw", pct: 100 }], repeat: false }, up: emptyLane() },
     3,
   );
+  await shared("shared exit at the range's edges", 1);
 }
 
 main().catch((e) => {

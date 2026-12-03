@@ -9,18 +9,19 @@ The app switches between them from the network menu in the header, and follows t
 
 | Contract | Address |
 |---|---|
-| ConditionalOrders (positions with a strategy) | [`0xC239325252865b1BEEECBC08052D47bC3a3Bad83`](https://sepolia.etherscan.io/address/0xC239325252865b1BEEECBC08052D47bC3a3Bad83) |
-| Rules (pool table, conditions, Chainlink check) | [`0xC27fF2783C186aE380928b199D741222296dBA84`](https://sepolia.etherscan.io/address/0xC27fF2783C186aE380928b199D741222296dBA84) |
-| RuleHook (hook: limit orders) | [`0xA7dF334eFF77A458697e9fF72B8507d141bF90C0`](https://sepolia.etherscan.io/address/0xA7dF334eFF77A458697e9fF72B8507d141bF90C0) |
-| PriceFeeds (token list, Chainlink USD feeds, 200-tick band, 50 for stablecoin pairs) | [`0x20dE4fb4f59DDD3c52560dEb74eA73f86e76DF6d`](https://sepolia.etherscan.io/address/0x20dE4fb4f59DDD3c52560dEb74eA73f86e76DF6d) |
-| Example condition contract: yes while USDC is below $0.99 (`DepegCondition`) | [`0x304FD435A84366F1EFf1FC213F61C82E4bA8Dd56`](https://sepolia.etherscan.io/address/0x304FD435A84366F1EFf1FC213F61C82E4bA8Dd56) |
+| ConditionalOrders (positions with a strategy) | [`0xDf6A964B8AF2Fdc20D186F1B73487Ab0e3986731`](https://sepolia.etherscan.io/address/0xDf6A964B8AF2Fdc20D186F1B73487Ab0e3986731) |
+| Rules (pool table, conditions, Chainlink check) | [`0x66d29Bcba49e67Dd909FA4E6bA6EFC1438b37230`](https://sepolia.etherscan.io/address/0x66d29Bcba49e67Dd909FA4E6bA6EFC1438b37230) |
+| RuleHook (hook: limit orders) | [`0x154022eb24Fb11B513B10f1187c4DB4B41f790C0`](https://sepolia.etherscan.io/address/0x154022eb24Fb11B513B10f1187c4DB4B41f790C0) |
+| SharedPositions (shared exits, withdrawn by the hook) | [`0x9d7AF1778bBE0b258a888b74bB19290d4A7ab790`](https://sepolia.etherscan.io/address/0x9d7AF1778bBE0b258a888b74bB19290d4A7ab790) |
+| PriceFeeds (token list, Chainlink USD feeds, 200-tick band, 50 for stablecoin pairs) | [`0xfA2dD68236b06263B3fbD0FA2CC8ED31109453C4`](https://sepolia.etherscan.io/address/0xfA2dD68236b06263B3fbD0FA2CC8ED31109453C4) |
+| Example condition contract: yes while USDC is below $0.99 (`DepegCondition`) | [`0x9DB87A1D41b25D10982e30aA13a5D0E1c76FA060`](https://sepolia.etherscan.io/address/0x9DB87A1D41b25D10982e30aA13a5D0E1c76FA060) |
 | USDT mock feed ($1: no Chainlink USDT feed here) | [`0x15C8A66A00421D24e7172bf8Cc8CA4E674b8d6E4`](https://sepolia.etherscan.io/address/0x15C8A66A00421D24e7172bf8Cc8CA4E674b8d6E4) |
 | Uniswap v4 PoolManager | [`0xE03A1074c86CFeDd5C142C4F04F1a1536e203543`](https://sepolia.etherscan.io/address/0xE03A1074c86CFeDd5C142C4F04F1a1536e203543) |
 | Uniswap v4 PositionManager | [`0x429ba70129df741B2Ca2a85BC3A2a3328e5c09b4`](https://sepolia.etherscan.io/address/0x429ba70129df741B2Ca2a85BC3A2a3328e5c09b4) |
 | Swap router (hookmate) | [`0xf13D190e9117920c703d79B5F33732e10049b115`](https://sepolia.etherscan.io/address/0xf13D190e9117920c703d79B5F33732e10049b115) |
 | Test faucet (`drip()`: every test token in one call) | [`0xE991cFD1A6EF2f42CdD2A1633a5605D5ea5d18fF`](https://sepolia.etherscan.io/address/0xE991cFD1A6EF2f42CdD2A1633a5605D5ea5d18fF) |
 
-Deployed from block 12231882. Test tokens (open mint, no value):
+Deployed from block 12258883. Test tokens (open mint, no value):
 
 | Token | Decimals | Address |
 |---|---|---|
@@ -46,18 +47,19 @@ Deployed from block 12231882. Test tokens (open mint, no value):
 
 | Contract | Address |
 |---|---|
-| ConditionalOrders (positions with a strategy) | [`0x950a1a1BCb4807783255A7f47E1F99ae4928208b`](https://sepolia.uniscan.xyz/address/0x950a1a1BCb4807783255A7f47E1F99ae4928208b) |
-| Rules (pool table, conditions, Chainlink check) | [`0xE8ec6326D90148D09820b75Ea83d27C345c06ae5`](https://sepolia.uniscan.xyz/address/0xE8ec6326D90148D09820b75Ea83d27C345c06ae5) |
-| RuleHook (hook: limit orders) | [`0x965e49E4CD721367eB7BD7c63BF460C2eCcc10c0`](https://sepolia.uniscan.xyz/address/0x965e49E4CD721367eB7BD7c63BF460C2eCcc10c0) |
-| PriceFeeds (token list, Chainlink USD feeds, 200-tick band, 50 for stablecoin pairs) | [`0x3FffF954c2A03c2bDF58a726900c3fD8B534dB0E`](https://sepolia.uniscan.xyz/address/0x3FffF954c2A03c2bDF58a726900c3fD8B534dB0E) |
-| Example condition contract: yes while USDC is below $0.99 (`DepegCondition`) | [`0x7C33FEc5Fd0f7E33d143e6B8a8e744A5529c661A`](https://sepolia.uniscan.xyz/address/0x7C33FEc5Fd0f7E33d143e6B8a8e744A5529c661A) |
+| ConditionalOrders (positions with a strategy) | [`0x555Fa495A3e0E854971605D84fb7723f8f762C2C`](https://sepolia.uniscan.xyz/address/0x555Fa495A3e0E854971605D84fb7723f8f762C2C) |
+| Rules (pool table, conditions, Chainlink check) | [`0xA71309b9A0101002bbFcC3c7825e0bB563EbC740`](https://sepolia.uniscan.xyz/address/0xA71309b9A0101002bbFcC3c7825e0bB563EbC740) |
+| RuleHook (hook: limit orders) | [`0xDbAC7dfdf1Fc18b929CA8CEb54DD5dDE883310C0`](https://sepolia.uniscan.xyz/address/0xDbAC7dfdf1Fc18b929CA8CEb54DD5dDE883310C0) |
+| SharedPositions (shared exits, withdrawn by the hook) | [`0x088b0C3018c61D4a0573C5CEB345a8a221cb8349`](https://sepolia.uniscan.xyz/address/0x088b0C3018c61D4a0573C5CEB345a8a221cb8349) |
+| PriceFeeds (token list, Chainlink USD feeds, 200-tick band, 50 for stablecoin pairs) | [`0xC6ea825076b7A38eAb0c4ad20319Ea681eED231F`](https://sepolia.uniscan.xyz/address/0xC6ea825076b7A38eAb0c4ad20319Ea681eED231F) |
+| Example condition contract: yes while USDC is below $0.99 (`DepegCondition`) | [`0x7507DAD446Aad3F7636097480CaAf6E45A7D8725`](https://sepolia.uniscan.xyz/address/0x7507DAD446Aad3F7636097480CaAf6E45A7D8725) |
 | DAI mock feed ($1: no Chainlink DAI feed here) | [`0x95f9ACE4b9480B3712DF0A56013568693dDFe36E`](https://sepolia.uniscan.xyz/address/0x95f9ACE4b9480B3712DF0A56013568693dDFe36E) |
 | Uniswap v4 PoolManager | [`0x00B036B58a818B1BC34d502D3fE730Db729e62AC`](https://sepolia.uniscan.xyz/address/0x00B036B58a818B1BC34d502D3fE730Db729e62AC) |
 | Uniswap v4 PositionManager | [`0xf969Aee60879C54bAAed9F3eD26147Db216Fd664`](https://sepolia.uniscan.xyz/address/0xf969Aee60879C54bAAed9F3eD26147Db216Fd664) |
 | Swap router (hookmate) | [`0x9cD2b0a732dd5e023a5539921e0FD1c30E198Dba`](https://sepolia.uniscan.xyz/address/0x9cD2b0a732dd5e023a5539921e0FD1c30E198Dba) |
 | Test faucet (`drip()`: every test token in one call) | [`0x5BDF7BbA1EEb414A47761772c92F2c0F66F70746`](https://sepolia.uniscan.xyz/address/0x5BDF7BbA1EEb414A47761772c92F2c0F66F70746) |
 
-Deployed from block 69040236. Test tokens (open mint, no value):
+Deployed from block 69392452. Test tokens (open mint, no value):
 
 | Token | Decimals | Address |
 |---|---|---|
@@ -102,12 +104,23 @@ forge script script/sepolia/03_CreatePools.s.sol  --rpc-url $SEPOLIA_RPC --priva
 
 After a new deployment: `cd frontend && npm run sync`.
 
-## Live examples (2026-11-28)
+## The version at submission
+
+Replaced on 2026-12-03 by the contracts above (which add shared exits). Positions there can still be closed on chain.
+
+| Contract | Ethereum Sepolia | Unichain Sepolia |
+|---|---|---|
+| RuleHook | [`0xA7dF334eFF77A458697e9fF72B8507d141bF90C0`](https://sepolia.etherscan.io/address/0xA7dF334eFF77A458697e9fF72B8507d141bF90C0) | [`0x965e49E4CD721367eB7BD7c63BF460C2eCcc10c0`](https://sepolia.uniscan.xyz/address/0x965e49E4CD721367eB7BD7c63BF460C2eCcc10c0) |
+| ConditionalOrders | [`0xC239325252865b1BEEECBC08052D47bC3a3Bad83`](https://sepolia.etherscan.io/address/0xC239325252865b1BEEECBC08052D47bC3a3Bad83) | [`0x950a1a1BCb4807783255A7f47E1F99ae4928208b`](https://sepolia.uniscan.xyz/address/0x950a1a1BCb4807783255A7f47E1F99ae4928208b) |
+| Rules | [`0xC27fF2783C186aE380928b199D741222296dBA84`](https://sepolia.etherscan.io/address/0xC27fF2783C186aE380928b199D741222296dBA84) | [`0xE8ec6326D90148D09820b75Ea83d27C345c06ae5`](https://sepolia.uniscan.xyz/address/0xE8ec6326D90148D09820b75Ea83d27C345c06ae5) |
+| PriceFeeds | [`0x20dE4fb4f59DDD3c52560dEb74eA73f86e76DF6d`](https://sepolia.etherscan.io/address/0x20dE4fb4f59DDD3c52560dEb74eA73f86e76DF6d) | [`0x3FffF954c2A03c2bDF58a726900c3fD8B534dB0E`](https://sepolia.uniscan.xyz/address/0x3FffF954c2A03c2bDF58a726900c3fD8B534dB0E) |
+
+## Live examples (2026-12-03)
 
 `frontend/scripts/demo-orders.ts` on both chains, from the deployer's wallet (the app's "See live example positions"):
 #1 moves into USDT/USDC below the range and comes back once WETH is back in it, #2 holds USDC above the range and comes
 back centred on a 1% turn, #3 a stop loss confirmed for 15 minutes, #4 sends the fees out every 2 minutes, 3 times, #5 leaves if USDC loses its
-peg (its own condition contract, `src/examples/DepegCondition.sol`). Their
+peg (its own condition contract, `src/examples/DepegCondition.sol`), and one shared exit at the edges of a ±1% range. Their
 ranges are tight, so real ETH moves trigger them while the keeper runs (`npx tsx scripts/arb.ts --keep`, or the GitHub
 Actions keeper).
 
