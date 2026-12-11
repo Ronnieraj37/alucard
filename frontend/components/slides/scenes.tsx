@@ -2,7 +2,7 @@
 
 import { type CSSProperties, type ReactNode } from "react";
 import { HookFilm } from "./HookFilm";
-import { useCount } from "./useTimeline";
+import { useCount, useTimeline } from "./useTimeline";
 
 /* ------------------------------------------------------------------ helpers */
 
@@ -73,7 +73,99 @@ function Cover() {
 
 /* ------------------------------------------------------------------ 2 · the problem, and why */
 
+/* An example before the numbers: $10,000 in ETH/USDC, range $2,700–$3,300, while ETH falls from $3,000 to $2,430.
+   Amounts follow Uniswap's concentrated liquidity math (L sized so the position is worth $10,000 at $3,000). */
+const RG = { lo: 2700, hi: 3300 };
+const LIQ = 1865.7794;
+const within = (P: number) => Math.min(Math.max(P, RG.lo), RG.hi);
+const ethAt = (P: number) => LIQ * (1 / Math.sqrt(within(P)) - 1 / Math.sqrt(RG.hi));
+const usdcAt = (P: number) => LIQ * (Math.sqrt(within(P)) - Math.sqrt(RG.lo));
+const worth = (P: number) => ethAt(P) * P + usdcAt(P);
+/** ETH's price along the way: inside the range until 60% of the path, then below it. */
+const PATH = Array.from({ length: 81 }, (_, i) => {
+  const t = i / 80;
+  const base = t < 0.6 ? 3000 - 300 * (t / 0.6) : 2700 - 270 * ((t - 0.6) / 0.4);
+  return base + (i === 0 || i === 80 ? 0 : 26 * Math.sin(t * 31) * (1 - t * 0.6));
+});
+const usd = (x: number, dp = 0) => `$${x.toLocaleString("en-US", { minimumFractionDigits: dp, maximumFractionDigits: dp })}`;
+const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
+
+function ProblemExample() {
+  const { p } = useTimeline(6500, { delay: 500 });
+  return (
+    <>
+      <Head eyebrow="The problem · an example" title={<>When the price <em>leaves your range.</em></>} />
+      <OutOfRange p={p} />
+    </>
+  );
+}
+
+function OutOfRange({ p }: { p: number }) {
+  const q = clamp01((p - 0.06) / 0.74); // the line draws, then the comparison shows
+  const f = q * (PATH.length - 1);
+  const i = Math.floor(f);
+  const price = i >= PATH.length - 1 ? PATH[PATH.length - 1] : PATH[i] + (PATH[i + 1] - PATH[i]) * (f - i);
+  const W = 860, H = 500, yLo = 2330, yHi = 3420;
+  const x = (k: number) => (k / (PATH.length - 1)) * W;
+  const y = (P: number) => H - ((P - yLo) / (yHi - yLo)) * H;
+  const pts = [...PATH.slice(0, i + 1).map((P, k) => `${x(k)},${y(P)}`), `${x(f)},${y(price)}`].join(" ");
+  const out = price < RG.lo;
+  const eth = ethAt(price), usdc = usdcAt(price), value = worth(price);
+  const ethShare = (eth * price) / value;
+  const atEdge = worth(RG.lo), atEnd = worth(PATH[PATH.length - 1]);
+  const lpLoss = atEdge - atEnd;
+  const halfLoss = (atEdge / 2) * (1 - PATH[PATH.length - 1] / RG.lo);
+  const showCompare = p >= 0.8;
+  return (
+    <div className="oor">
+      <div className="oor-chart in" style={d(150)}>
+        <svg viewBox={`0 0 ${W} ${H}`} width={W} height={H} aria-hidden="true">
+          <rect x={0} y={y(RG.hi)} width={W} height={y(RG.lo) - y(RG.hi)} className="oor-band" />
+          <rect x={0} y={y(RG.lo)} width={W} height={H - y(RG.lo)} className={`oor-below ${out ? "on" : ""}`} />
+          <line x1={0} x2={W} y1={y(RG.lo)} y2={y(RG.lo)} className="oor-edge" />
+          <text x={16} y={y(RG.hi) + 36} className="oor-lbl">Your range · $2,700 – $3,300</text>
+          <text x={16} y={H - 20} className={`oor-lbl warn ${out ? "on" : ""}`}>Out of range</text>
+          <polyline points={pts} className="oor-line" />
+          <circle cx={x(f)} cy={y(price)} r={11} className={`oor-dot ${out ? "out" : ""}`} />
+        </svg>
+        <p className="oor-price num">ETH {usd(price)}</p>
+      </div>
+      <div className="oor-card in" style={d(300)}>
+        <p className="oor-k">Your position</p>
+        <p className="oor-v num">{usd(value)}</p>
+        <div className="oor-bar" aria-hidden="true">
+          <span className="eth" style={{ width: `${ethShare * 100}%` }} />
+          <span className="usdc" style={{ width: `${(1 - ethShare) * 100}%` }} />
+        </div>
+        <div className="oor-legend num">
+          <span>{eth.toFixed(2)} ETH</span>
+          <span>{usd(usdc)} USDC</span>
+        </div>
+        <p className={`oor-status ${out ? "out" : ""}`}>
+          {out ? "● Out of range · earning $0 · 100% ETH" : "● In range · earning fees"}
+        </p>
+        <div className={`oor-cmp ${showCompare ? "on" : ""}`}>
+          <p className="oor-cmp-h">ETH falls another 10%, below the range</p>
+          <div className="oor-row">
+            <span>Your position, all ETH now</span>
+            <b className="num neg">−{usd(lpLoss)}</b>
+          </div>
+          <div className="oor-row">
+            <span>The same {usd(atEdge)}, half ETH, half USDC</span>
+            <b className="num">−{usd(halfLoss)}</b>
+          </div>
+          <p className="oor-2x">
+            <em>2×</em> the loss, and no fees to make up for it
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function Problem({ step }: { step: number }) {
+  // Click 0: the example plays. Click 1: the numbers. Click 2: why.
+  if (step === 0) return <ProblemExample />;
   const facts = [
     ["$0", "in fees, out of range"],
     ["100%", "in the token that fell"],
@@ -102,7 +194,7 @@ function Problem({ step }: { step: number }) {
             Dune, Jan–Jun 2026, via The Block
           </p>
         </div>
-        {step >= 1 && (
+        {step >= 2 && (
           <div className="pb-why in">
             <p className="pb-why-h">Why? On Uniswap, a position has two buttons.</p>
             <div className="uni">
@@ -469,74 +561,15 @@ function Close() {
           Thank you.
         </p>
       </div>
-      <div className="in-scale" style={d(200)}>
+      <div className="cl-right in-scale" style={d(200)}>
         <Orbit size={560} />
+        <div className="cl-qr in" style={d(700)}>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/alucard-qr.svg" alt="QR code for www.alucard.finance" width={300} height={300} />
+          <p>Scan to open alucard.finance</p>
+        </div>
       </div>
     </div>
-  );
-}
-
-/* ------------------------------------------------------------------ backup: for questions */
-
-const ATTACKS = [
-  ["Push the pool to fire your stop", "A pool’s price counts only within ~2% of Chainlink (0.5% for stablecoins)"],
-  ["Push it a little, then sell you cheap", "Every swap must fill within your slippage of Chainlink, or the step waits"],
-  ["Reset your “only if it lasts”", "Only prices near Chainlink, in every pool the side reads, can restart it"],
-  ["Overcharge as the keeper", "The fee is yours to set: at most 1% of what the step moves, whatever the gas"],
-  ["Steer the feeds, or pause everyone", "No instant admin power: every change waits two days; no upgrades, no pause"],
-  ["Act on an old price, or an L2 outage", "No step runs without a fresh price; cancelling always works"],
-];
-
-function Attacks() {
-  return (
-    <>
-      <Head eyebrow="Reviewed, attacked, fixed" title={<>Every attack, <em>and what stops it.</em></>} />
-      <div className="ls">
-        <div className="ls-h in" style={d(200)}>
-          <span>The attack</span>
-          <span>What stops it</span>
-        </div>
-        {ATTACKS.map(([a, b], k) => (
-          <div key={a} className="ls-row in" style={d(320 + k * 120)}>
-            <span className="ls-them">{a}</span>
-            <span className="ls-us">{b}</span>
-          </div>
-        ))}
-      </div>
-      <p className="s-small in" style={{ ...d(1200), marginTop: 28 }}>
-        Each one is a test the attacker must lose (test/Manipulation.t.sol, Safety.t.sol, Conditions.t.sol). Not audited yet.
-      </p>
-    </>
-  );
-}
-
-function Landscape() {
-  const rows = [
-    ["What you can set", "Presets (Revert, Krystal); price and time exits (KyberSwap)", "Your own strategy: conditions, steps, moves to another pool and back, your own condition contract"],
-    ["Positions you already hold", "Yes", "Not yet: create it through Alucard"],
-    ["Where it runs", "The platform’s own vaults or pools", "Any Uniswap v4 pool of listed tokens, with or without our hook"],
-    ["What it trusts", "Often the pool price, or the operator", "A pool’s price only near Chainlink; no step sells into a push"],
-    ["Who runs it", "Usually the platform’s own bot", "Any keeper, paid the fee you set"],
-    ["Before you commit", "No replay of your strategy", "Replay on real history, exactly as the contract runs"],
-  ];
-  return (
-    <>
-      <Head eyebrow="What exists today" title={<>Presets elsewhere. <em>Yours here.</em></>} />
-      <div className="ls three">
-        <div className="ls-h in" style={d(200)}>
-          <span />
-          <span>Today’s LP automation tools</span>
-          <span>Alucard</span>
-        </div>
-        {rows.map((r, k) => (
-          <div key={r[0]} className="ls-row in" style={d(320 + k * 130)}>
-            <span className="ls-k">{r[0]}</span>
-            <span className="ls-them">{r[1]}</span>
-            <span className="ls-us">{r[2]}</span>
-          </div>
-        ))}
-      </div>
-    </>
   );
 }
 
@@ -564,8 +597,8 @@ export const SLIDES: Slide[] = [
     id: "problem",
     title: "The problem",
     C: Problem,
-    steps: 2,
-    notes: "In the first half of 2026, about 30% of concentrated liquidity sat out of range, earning nothing. Out of range you earn no fees, the pool has turned your whole position into the token that fell, and someone has to watch. [click] Why is it so common? Because on Uniswap a position has two buttons: add and remove. There is nothing to set and nothing to trigger. If you aren’t watching, nothing happens.",
+    steps: 3,
+    notes: "(The example plays, about 7 seconds.) Take $10,000 in ETH/USDC with a range of $2,700 to $3,300. As ETH falls, the pool sells your USDC for ETH. At $2,700 you are out of range: no fees, and 100% ETH. Now every drop hits twice as hard: another 10% costs you $926, where the same money half in USDC would lose $463. Twice the loss, and no fees to make up for it. [click] And this is common: in the first half of 2026, about 30% of concentrated liquidity sat out of range, earning nothing. Out of range you earn no fees, the pool has turned your whole position into the token that fell, and someone has to watch. [click] Why is it so common? Because on Uniswap a position has two buttons: add and remove. There is nothing to set and nothing to trigger. If you aren’t watching, nothing happens.",
   },
   {
     id: "idea",
@@ -636,19 +669,5 @@ export const SLIDES: Slide[] = [
     title: "Thank you",
     C: Close,
     notes: "That’s Alucard: set your strategy once, then put it down. It’s live at alucard.finance on Sepolia and Unichain Sepolia, the code is public, and I’m happy to show the app or the backtest live. Thank you.",
-  },
-  {
-    id: "attacks",
-    backup: true,
-    title: "Every attack, and what stops it",
-    C: Attacks,
-    notes: "For questions on safety: every attack we know of became a test the attacker must lose. A pool’s price only counts near Chainlink, every swap fills within your slippage or waits, the keeper fee is yours and capped, admin changes wait two days, and nothing runs on an old price. Not audited yet; that’s next.",
-  },
-  {
-    id: "landscape",
-    backup: true,
-    title: "What exists today",
-    C: Landscape,
-    notes: "For questions on alternatives: today’s tools give a short menu inside their own vaults, run by their own bot, with no replay. Alucard runs your own strategy on any v4 pool of listed tokens, any keeper can run it, and you replay it first.",
   },
 ];
