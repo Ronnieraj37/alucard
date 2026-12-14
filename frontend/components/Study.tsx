@@ -4,17 +4,10 @@ import { ChevronRight } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { CHAINS, type ChainId } from "@/lib/chain";
-import study from "@/lib/study.json";
+import Endings from "@/components/Endings";
+import { ROWS, pct, stat, study } from "@/lib/study";
 import twins from "@/lib/twins.json";
 
-// The data and how it was made: scripts/study/README.md
-type Stat = { id: string; p: number[]; worst: number; better: number; worse: number };
-type Row = { id: number; usd: number; opened: number; days: number; open: boolean; lo: number; hi: number; alone: number; hold: number; with: number[]; runs: number[] };
-
-const STATS = study.stats as Stat[];
-const ROWS: Row[] = (study.rows as unknown as [number, number, number, number, number, number, number, number, number, number[], number[]][]).map(
-  ([id, usd, opened, days, open, lo, hi, alone, hold, w, runs]) => ({ id, usd, opened, days, open: !!open, lo, hi, alone, hold, with: w, runs }),
-);
 const NAME: Record<string, { name: string; what: string }> = {
   alone: { name: "As it was", what: "no rule" },
   hold: { name: "Just holding", what: "the same tokens, no pool" },
@@ -28,13 +21,8 @@ const ORDER = ["alone", "hold", "trailingStop", "stopLoss", "exitRange", "follow
 const RULES = ORDER.slice(2);
 const LIMIT = 25; // the chart runs from -25% to +25%
 
-const pct = (n: number, digits = 1) => {
-  const text = Math.abs(n).toFixed(digits);
-  return `${Number(text) === 0 ? "" : n > 0 ? "+" : "−"}${text}%`;
-};
 const day = (t: number) => new Date(t * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
 const money = (n: number) => `$${n.toLocaleString("en-US")}`;
-const stat = (id: string) => STATS.find((s) => s.id === id)!;
 
 export default function Study() {
   const alone = stat("alone");
@@ -42,7 +30,6 @@ export default function Study() {
   return (
     <div className="mx-auto flex max-w-[860px] flex-col gap-10 px-4 py-8">
       <header>
-        <div className="eyebrow mb-3">Replayed, not promised</div>
         <h1 className="page-h">
           What real LPs <em>would have got.</em>
         </h1>
@@ -53,6 +40,11 @@ export default function Study() {
       </header>
 
       <section>
+        <div className="card mb-3 p-5 sm:p-6">
+          <h2 className="text-[26px] leading-tight">Every one of them</h2>
+          <p className="mb-5 mt-1 text-[13px] text-[var(--muted)]">One line per position, from the worst ending to the best. Pick a rule to see what it would have changed.</p>
+          <Endings />
+        </div>
         <div className="grid gap-3 sm:grid-cols-2">
           <Headline label="A bad ending (1 in 20 was worse)" from={alone.p[0]} to={trail.p[0]} />
           <Headline label="A good ending (1 in 20 was better)" from={alone.p[4]} to={trail.p[4]} />
@@ -75,7 +67,7 @@ export default function Study() {
             within 5% of what the owner really collected.
           </li>
           <li>Each ends when its owner really closed it, or on {day(study.to)}. Money a rule took out earlier waits, in the tokens it left in, until then.</li>
-          <li>Costs are in: our 0.05%, the gas of every run and its swaps. Results are in dollars, so they include what ETH itself did.</li>
+          <li>Costs are in: our fees (0.15% of an exit, 0.05% of a re-range, 2% of fees put back), the gas of every run and its swaps. Results are in dollars, so they include what ETH itself did.</li>
           <li>It is one pool over six months. Another market would give other numbers, and the past does not tell you what comes next.</li>
         </ul>
         <p className="mt-3">
@@ -134,7 +126,7 @@ function Spread() {
               >
                 <span className="min-w-0">
                   <span className="block text-[13.5px] leading-tight">{NAME[id].name}</span>
-                  <span className="block text-[11.5px] leading-snug text-[var(--muted)]">{NAME[id].what}</span>
+                  <span className="block text-[12px] leading-snug text-[var(--muted)]">{NAME[id].what}</span>
                 </span>
                 <span className="relative block h-8">
                   {ticks.map((t) => (
@@ -156,7 +148,7 @@ function Spread() {
         </div>
         <div className="grid grid-cols-1 gap-x-4 px-1 sm:grid-cols-[168px_1fr]" aria-hidden="true">
           <span className="max-sm:hidden" />
-          <span className="relative block h-5 text-[11px] text-[var(--muted)]">
+          <span className="relative block h-5 text-[12px] text-[var(--muted)]">
             {ticks.map((t) => (
               <span key={t} className="absolute top-1 -translate-x-1/2" style={{ left: x(t) }}>
                 {pct(t, 0)}
@@ -252,7 +244,7 @@ function Find() {
                   <td className="py-2 text-right">{pct(r.alone)}</td>
                   <td className="py-2 text-right">
                     {pct(r.with[k])}
-                    <span className="ml-1.5 text-[11.5px] text-[var(--muted)]">{r.runs[k] === 0 ? "never ran" : r.runs[k] === 1 ? "ran once" : `ran ${r.runs[k]}×`}</span>
+                    <span className="ml-1.5 text-[12px] text-[var(--muted)]">{r.runs[k] === 0 ? "never ran" : r.runs[k] === 1 ? "ran once" : `ran ${r.runs[k]}×`}</span>
                   </td>
                 </tr>
               ))}

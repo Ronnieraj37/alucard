@@ -25,7 +25,7 @@ Solidity 0.8.30, `via_ir`, `optimizer_runs = 1` (for the 24,576-byte limit), Can
 
 1. Only the owner's signature (or someone the owner approved at Uniswap) attaches a rule, and only the owner changes it.
 2. A run sends the owner's money only to: the owner, the owner's own positions, the owner's balance in the PoolManager, the
-   treasury (0.05%, at most $20), and the runner (gas, within the owner's limit and 10% of what moves).
+   treasury (0.15% of an exit, 0.05% of a move, 2% of fees when only they move, at most $100), and the runner (gas, within the owner's limit and 10% of what moves).
 3. Transferring the NFT, unsubscribing, taking the approval back or expiry stops a rule. Nothing here can stop the owner from
    doing that, or from withdrawing.
 4. Between runs Autopilot holds only protocol fees (`earned`) and payouts that could not be delivered (`owed`).
@@ -78,11 +78,11 @@ Accepted for now. Better ideas are welcome.
   PositionManager refused to settle a credit (`DeltaNotNegative`): the run reverted. The invariant run found it.
   `putIn` now collects again after its swap and returns those fees with what did not fit
   (`test_compound_nearTheTopEdge_ownSwapFeesDoNotBreakTheDeposit`; it fails without the fix).
-- **OPEN: Glamsterdam makes new storage dearer, and what runners are paid is fixed.** Sepolia has Ethereum's Glamsterdam
-  upgrade (EIP-8037): a new storage slot costs about 110,000 gas there, about 22,000 before. Measured on Sepolia on
-  2026-12-14: an exit used 393,956 gas (paid for 480,000), but a re-range used 2,423,148 (paid for 1,250,000, plus 20%).
-  So a runner loses money on a re-range and may not do it. No money is at risk and exits are covered. Base and Ethereum
-  mainnet did not have the upgrade on that day. `GAS_*` are constants, so this has to be settled before a mainnet.
+- **Glamsterdam makes new storage dearer, so it is measured.** On Sepolia, which has the upgrade, a re-range used 2,423,148 gas
+  on 2026-12-14 while the old fixed amount paid for 1,250,000. `Prices` now measures what a write to a new slot costs
+  (`measureStorage`, at deployment and by anyone later) and pays the difference for the slots a run leaves behind: 3 for an
+  exit, 11 for a move, 14 for a re-range (counted in `test/autopilot/Autopilot.gas.t.sol`). It can only go up. Please check
+  that no caller can make it read too high: that would let runners charge more, up to the owner's limit and 10%.
 - A runner is paid up to three times the base fee, so one who also builds the block can keep part of its own tip.
 - A sale too big for the owner's slippage waits. A stop is not a guaranteed price.
 - A hold ("only if it lasts") counts from the first `poke` that saw it true, and is forgotten only by a `poke` that sees it

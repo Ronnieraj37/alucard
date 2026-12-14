@@ -9,7 +9,7 @@ import { type Step, attachCalls, beforeOpen, closeCall, endCall, openCalls, remi
 import { CHAIN, CHAIN_ID } from "../../lib/chain";
 import { autopilotAbi, mockAggregatorAbi, pricesAbi, testTokenAbi } from "../../lib/generated/abis";
 import { planMix, poolState } from "../../lib/mix";
-import { CORE, POOLS, type Pool, type Token, ZERO, priceAtTick, rangeAround, toRaw } from "../../lib/pools";
+import { maxUsable, minUsable, CORE, POOLS, type Pool, type Token, ZERO, priceAtTick, rangeAround, toRaw } from "../../lib/pools";
 import { quotes, routeLabel, swapCall } from "../../lib/quote";
 import { type Advanced, DEFAULT_ADVANCED, type Rules, TEMPLATES, allErrors, emptyLane, validate } from "../../lib/rules";
 import { arbitrage } from "./arb";
@@ -178,6 +178,15 @@ console.log("\ntoo small");
 }
 
 console.log("\na native ETH pool, approval by signature");
+{
+  // on Sepolia this pool holds about 2 ETH, all the testnet ETH we could spare: a sale of any size would rightly wait there
+  const whale = await person();
+  await rpc("anvil_setBalance", [whale.account.address, `0x${parseEther("1000").toString(16)}`]);
+  await give(whale, usdc, 2_000_000);
+  const full: [number, number] = [minUsable(ETH_USDC.key.tickSpacing), maxUsable(ETH_USDC.key.tickSpacing)];
+  const price = priceAtTick(ETH_USDC, await tickOf(ETH_USDC));
+  await open(whale, ETH_USDC, full, parseEther("600"), toRaw(Math.round(600 * price), 6));
+}
 const carol = await person();
 await give(carol, usdc, 100_000);
 const rE = await around(ETH_USDC, 5);
@@ -227,11 +236,12 @@ await market(-9);
     await arbitrage(bots, 5, quiet);
     const n = await keep(bots, quiet);
     r.ran += n.ran;
+    r.waits = n.waits;
     r.earnedUsd += n.earnedUsd;
     r.spentUsd += n.spentUsd;
   }
   console.log(`       the keeper earned $${r.earnedUsd.toFixed(2)} for $${r.spentUsd.toFixed(2)} of gas at 1 gwei`);
-  check(r.ran === 10, "once arbitrage had brought the pool back, all ten had run");
+  check(r.ran === 10, `once arbitrage had brought the pool back, all ten had run${r.ran === 10 ? "" : `: ${r.ran} ran; ${r.waits.join("; ")}`}`);
   check(r.earnedUsd > r.spentUsd, "the keeper came out ahead");
   const got = human((await balance(alice.account.address, usdc)) - before.alice, usdc);
   check(got > 4_450 && got < 4_520, `Alice's $5,000 in ±5% came back as ${got.toFixed(2)} USDC after a 9% fall (4,514 before fees and slippage)`);

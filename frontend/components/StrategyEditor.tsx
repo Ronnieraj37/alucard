@@ -775,9 +775,9 @@ function Column(c: ColumnProps) {
                 <card.icon className="h-3.5 w-3.5" strokeWidth={1.9} />
               </span>
               <span className="min-w-0 flex-1">
-                <span className="block text-[11.5px] text-[var(--muted)]">{card.kicker}</span>
+                <span className="block text-[12px] text-[var(--muted)]">{card.kicker}</span>
                 <span className="line-clamp-2 block text-[13.5px] font-medium leading-snug text-[var(--ink)]">{card.headline ?? card.title}</span>
-                {card.note && <span className="mt-0.5 block text-[11.5px] text-[var(--glow)]">{card.note}</span>}
+                {card.note && <span className="mt-0.5 block text-[12px] text-[var(--glow)]">{card.note}</span>}
               </span>
               {card.warn && (
                 <span className="fl-warn" title={card.warn}>
@@ -855,7 +855,7 @@ function Inspector({
           <Icon className="h-3.5 w-3.5" strokeWidth={1.9} />
         </span>
         <div className="min-w-0 flex-1">
-          <div className="text-[11.5px] text-[var(--muted)]">{kicker}</div>
+          <div className="text-[12px] text-[var(--muted)]">{kicker}</div>
           <div className="truncate text-[14px] font-semibold text-[var(--ink)]">{title}</div>
         </div>
         <button className="ed-icon" onClick={onClose} aria-label="Close">
@@ -937,7 +937,7 @@ function AddMenu(c: ColumnProps & { second: boolean; onClose: () => void }) {
               </span>
               <span className="min-w-0">
                 <span className="block text-[13px] font-semibold">{o.label}</span>
-                <span className="block text-[11px] text-[var(--muted)]">{o.why ? `Not here: ${o.why}` : o.hint}</span>
+                <span className="block text-[12px] text-[var(--muted)]">{o.why ? `Not here: ${o.why}` : o.hint}</span>
               </span>
             </button>
           ))}
@@ -978,7 +978,7 @@ function Choices({
           <span className={`mt-1 h-3.5 w-3.5 shrink-0 rounded-full border ${value === x.id ? "border-[4px] border-[var(--glow)]" : "border-[var(--muted2)]"}`} />
           <span className="min-w-0">
             <span className="block text-[13px] font-medium">{x.title}</span>
-            {x.hint && value === x.id && <span className="block text-[11px] text-[var(--muted)]">{x.hint}</span>}
+            {x.hint && value === x.id && <span className="block text-[12px] text-[var(--muted)]">{x.hint}</span>}
           </span>
         </button>
       ))}
@@ -1160,8 +1160,8 @@ const CONDITION_ABI = [
     name: "isMet",
     stateMutability: "view",
     inputs: [
-      { name: "vault", type: "address" },
-      { name: "orderId", type: "uint256" },
+      { name: "autopilot", type: "address" },
+      { name: "positionId", type: "uint256" },
       { name: "upper", type: "bool" },
     ],
     outputs: [{ type: "bool" }],

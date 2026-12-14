@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.26;
 
+import {Vm} from "forge-std/Vm.sol";
+import {StdStorage, stdStorage} from "forge-std/StdStorage.sol";
 import "../shared/AutopilotFixture.sol";
 
 /// @notice What each kind of run really costs, against what Autopilot pays for it. Each call is its own transaction.
 /// forge-config: default.isolate = true
 contract AutopilotGas is AutopilotFixture {
+    using stdStorage for StdStorage;
     using CurrencyLibrary for Currency;
 
     uint256 constant L = 100_000e18;
@@ -15,6 +18,108 @@ contract AutopilotGas is AutopilotFixture {
         emit log_named_uint(what, used);
         assertLe(used, paid, what);
         assertGe(used * 10, paid * 4, string.concat(what, ": paid far more than it costs"));
+    }
+
+    /// @dev How many storage slots the recorded calls left written that were empty before
+    function _newSlots() internal returns (uint256 n) {
+        Vm.AccountAccess[] memory calls = vm.stopAndReturnStateDiff();
+        bytes32[] memory keys = new bytes32[](2_000);
+        bytes32[] memory last = new bytes32[](2_000);
+        uint256 size;
+        for (uint256 i; i < calls.length; ++i) {
+            for (uint256 j; j < calls[i].storageAccesses.length; ++j) {
+                Vm.StorageAccess memory a = calls[i].storageAccesses[j];
+                if (!a.isWrite || a.reverted) continue;
+                bytes32 key = keccak256(abi.encode(a.account, a.slot));
+                uint256 at;
+                while (at < size && keys[at] != key) ++at;
+                if (at == size) {
+                    if (a.previousValue != 0) last[at] = bytes32(uint256(1 << 255)); // not empty before: never counts
+                    keys[size++] = key;
+                }
+                if (last[at] != bytes32(uint256(1 << 255))) last[at] = a.newValue;
+            }
+        }
+        for (uint256 i; i < size; ++i) {
+            if (last[i] != 0 && last[i] != bytes32(uint256(1 << 255))) ++n;
+        }
+    }
+
+    /// @dev Run one side and compare the slots it leaves with those Prices pays for.
+    function _checkSlots(string memory what, uint256 id, bool upper, IPrices.Run kind) internal {
+        vm.startStateDiffRecording();
+        pilot.run(id, upper, runner);
+        uint256 n = _newSlots();
+        emit log_named_uint(what, n);
+        uint256 paid = (prices.runGas(kind, false, 1) - _at(0, kind)) / 1e6;
+        assertLe(n, paid, what);
+    }
+
+    /// @dev What a run is paid where a new slot costs `extra` more gas than 22,100.
+    function _at(uint256 extra, IPrices.Run kind) internal returns (uint256 gas) {
+        bytes32 slot = bytes32(stdstore.target(address(prices)).sig("storageGas()").find());
+        bytes32 now_ = vm.load(address(prices), slot);
+        vm.store(address(prices), slot, bytes32(extra));
+        gas = prices.runGas(kind, false, 1);
+        vm.store(address(prices), slot, now_);
+    }
+
+    /// Where new storage is dear (Ethereum's Glamsterdam), runners are paid for the slots a run leaves behind: never
+    /// for fewer, and exactly for the dearest run of each kind.
+    function test_newSlotsOfEachRun() public {
+        stdstore.target(address(prices)).sig("storageGas()").checked_write(uint256(1e6));
+        vm.startPrank(alice);
+        nft.setApprovalForAll(address(pilot), true);
+        vm.stopPrank();
+
+        _go(home, 0);
+        uint256 id = _open(alice, home, -240, 240, L, _config(_exitAt(-300, false, false), 0));
+        _go(home, -400);
+        _checkSlots("exit", id, false, IPrices.Run.Exit);
+
+        _go(home, 0);
+        id = _open(alice, home, -240, 240, L, _config(_followPrice(4), _followPrice(4)));
+        _go(home, -300);
+        _checkSlots("follow", id, false, IPrices.Run.Follow);
+
+        _go(home, 0);
+        uint256 park = _parkNft(alice, other, -50, 50);
+        IAutopilot.Config memory c = _config(_moveAt(-300, false, true, true), 0);
+        c.legs = 2;
+        c.parkId = park;
+        c.awayUpper = _moveAt(20, false, true, false);
+        id = _open(alice, home, -240, 240, L / 10, c);
+        _go(home, -400);
+        _checkSlots("move to another pool", id, false, IPrices.Run.Move);
+        _go(other, 30);
+        _go(home, 0);
+        _checkSlots("move back", id, true, IPrices.Run.Move);
+
+        vm.prank(alice);
+        poolManager.setOperator(address(pilot), true); // where its tokens wait
+        c = _config(_moveAt(-300, false, true, true), 0);
+        c.legs = 1;
+        c.awayUpper = _moveAt(-60, true, false, false);
+        id = _open(alice, home, -240, 240, L / 10, c);
+        _go(home, -400);
+        _checkSlots("wait in tokens", id, false, IPrices.Run.Move);
+        _go(home, 30);
+        _checkSlots("come back from waiting", id, true, IPrices.Run.Move);
+
+        _go(home, 0);
+        id = _open(alice, home, -240, 240, L, _config(_exitAt(-300, true, true), 0));
+        _go(home, -400);
+        _checkSlots("exit and sell", id, false, IPrices.Run.ExitAndSell);
+
+        _go(home, 0);
+        id = _open(alice, home, -240, 240, L, _config(0, _compound(60)));
+        for (uint256 i; i < 10; ++i) {
+            _push(home, 200);
+            _push(home, -200);
+        }
+        _push(home, 0);
+        _wait(2 hours);
+        _checkSlots("reinvest", id, true, IPrices.Run.Reinvest);
     }
 
     function test_whatRunsCost() public {

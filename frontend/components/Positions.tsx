@@ -11,10 +11,11 @@ import { autopilotAbi } from "@/lib/generated/abis";
 import { type Position, usePortfolio } from "@/lib/positions";
 import { CORE, fmt, maxUsable, minUsable, priceRange } from "@/lib/pools";
 import { type LaneId, describeLane } from "@/lib/rules";
-import { useTx } from "@/lib/tx";
+import { useConnectWallet, useTx } from "@/lib/tx";
 
 export default function Positions() {
   const { address: connected } = useAccount();
+  const connectWallet = useConnectWallet();
   // Read-only view of any wallet: /pool?as=0x...
   const [viewAs, setViewAs] = useState<string | null>(null);
   useEffect(() => setViewAs(new URLSearchParams(window.location.search).get("as")), []);
@@ -37,7 +38,6 @@ export default function Positions() {
     <div className="mx-auto flex max-w-[760px] flex-col gap-4 px-4 py-8">
       <div className="mb-2 flex items-end justify-between gap-3">
         <div>
-          <div className="eyebrow mb-3">Liquidity</div>
           <h1 className="page-h">
             Your <em>positions.</em>
           </h1>
@@ -65,7 +65,13 @@ export default function Positions() {
         </div>
       ))}
 
-      {!owner && <Empty text="Connect your wallet to see your Uniswap positions, including the ones you opened elsewhere." />}
+      {!owner && (
+        <Empty text="Connect your wallet to see your Uniswap positions, including the ones you opened elsewhere.">
+          <button className="btn btn-dark !rounded-full" onClick={connectWallet}>
+            Connect wallet
+          </button>
+        </Empty>
+      )}
       {owner && q.isLoading && <Empty text="Looking for your Uniswap positions…" />}
       {owner && q.isError && !data && (
         <Empty text="Your positions could not be loaded: the network did not answer. This is usually brief.">

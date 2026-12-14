@@ -146,7 +146,7 @@ export function BitMap({ which }: { which: "side" | "slot0" | "slot3" }) {
   const [hover, setHover] = useState<F>(fields[1]);
   return (
     <figure className="my-6 rounded-[14px] border border-[var(--line)] bg-[var(--white)] p-4">
-      <div className="mb-1 flex justify-between text-[11px] text-[var(--muted)]">
+      <div className="mb-1 flex justify-between text-[12px] text-[var(--muted)]">
         <span>bit 0</span>
         <span>bit {total - 1}</span>
       </div>
@@ -161,7 +161,7 @@ export function BitMap({ which }: { which: "side" | "slot0" | "slot3" }) {
             className="relative h-full border-r-2 border-white transition-[filter] last:border-r-0 hover:brightness-110"
             style={{ flexGrow: Math.max(f.bits, 3), flexBasis: 0, background: f.color, opacity: hover.name === f.name ? 1 : 0.55 }}
           >
-            {f.bits >= 14 && <span className="text-[11px] font-semibold text-white">{f.name}</span>}
+            {f.bits >= 14 && <span className="text-[12px] font-semibold text-white">{f.name}</span>}
           </button>
         ))}
       </div>
@@ -175,7 +175,7 @@ export function BitMap({ which }: { which: "side" | "slot0" | "slot3" }) {
           <div className="mt-0.5 text-[var(--muted)]">{hover.desc}</div>
         </div>
       </div>
-      <figcaption className="mt-2 text-[11px] text-[var(--muted2)]">Hover or tap a field. Widths are drawn to scale (tiny fields are widened so you can hit them).</figcaption>
+      <figcaption className="mt-2 text-[12px] text-[var(--muted2)]">Hover or tap a field. Widths are drawn to scale (tiny fields are widened so you can hit them).</figcaption>
     </figure>
   );
 }

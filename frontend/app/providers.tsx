@@ -9,7 +9,7 @@ import { Toaster } from "@/components/Toasts";
 
 // Pages that read nothing chain-specific in their first render: they render on the server too, so their text is in
 // the HTML (search engines, link previews, reading tools).
-const STATIC = (path: string) => path === "/" || path.startsWith("/docs") || path.startsWith("/slides");
+const STATIC = (path: string) => path === "/" || path.startsWith("/docs");
 
 export function Providers({ children }: { children: React.ReactNode }) {
   const [client] = useState(() => new QueryClient({ defaultOptions: { queries: { refetchInterval: 12_000, retry: 1 } } }));

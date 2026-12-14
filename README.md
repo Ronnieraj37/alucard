@@ -42,8 +42,9 @@ Alucard does not pick strategies or promise returns.
 | parked in another pool | a second Uniswap position, also in your wallet |
 | waiting in plain tokens | Uniswap's PoolManager, as a balance in your name |
 
-**What it costs.** Opening and holding a position is free. Each run costs 0.05% of what it moves, at most $20, plus its gas
-and 20% on top for whoever runs it. Gas is a fixed amount per kind of run, under the limit you set and never over 10% of
+**What it costs.** Opening and holding a position is free. A run pays a fee and its gas, with
+20% on top for whoever runs it. The fee is 0.15% of what an exit takes out, 0.05% of what moves to another range or pool, or
+2% of the fees when only fees are reinvested or collected, and never more than $100. Gas is a fixed amount per kind of run, under the limit you set and never over 10% of
 what moves. Positions under $10 cannot have a rule.
 
 ## The contracts

@@ -106,7 +106,7 @@ export default function Docs() {
 function TocGroup({ title, items, active, onGo, code }: { title: string; items: { id: string; title: string }[]; active: string; onGo: (id: string) => void; code?: boolean }) {
   return (
     <div>
-      <div className="mb-1.5 flex items-center gap-1.5 px-2 text-[11px] font-semibold uppercase tracking-wider text-[var(--muted)]">
+      <div className="mb-1.5 flex items-center gap-1.5 px-2 text-[12px] font-semibold uppercase tracking-wider text-[var(--muted)]">
         {code && <Code2 className="h-3 w-3" />}
         {title}
       </div>

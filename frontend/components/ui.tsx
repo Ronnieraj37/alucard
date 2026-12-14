@@ -16,7 +16,7 @@ export function Field({ label, hint, children }: { label: string; hint?: string;
     <div>
       <div className="label mb-1">{label}</div>
       {children}
-      {hint && <div className="mt-1 text-[11px] text-[var(--muted)]">{hint}</div>}
+      {hint && <div className="mt-1 text-[12px] text-[var(--muted)]">{hint}</div>}
     </div>
   );
 }

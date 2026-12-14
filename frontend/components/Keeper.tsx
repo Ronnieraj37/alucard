@@ -64,7 +64,6 @@ export default function Keeper() {
     <div className="mx-auto flex max-w-[760px] flex-col gap-4 px-4 py-8">
       <div className="flex items-start gap-3">
         <div>
-          <div className="eyebrow mb-3">Open to anyone</div>
           <h1 className="page-h">The <em>keeper.</em></h1>
           <div className="page-sub mt-3">Anyone can run a step that is ready. Its owner pays you the gas and 20% on top. Our bot does it all day; you can too, or run your own with one command.</div>
         </div>

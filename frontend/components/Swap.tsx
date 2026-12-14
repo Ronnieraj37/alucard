@@ -14,7 +14,7 @@ import { CORE, MIN_POSITION_USD, POOLS, type Token, TOKENS, fmt, priceAtTick, pr
 import { type Position, usePortfolio } from "@/lib/positions";
 import { minOut as atLeast, quotes, routeLabel, routes, swapCall } from "@/lib/quote";
 import { DEFAULT_ADVANCED, emptyLane, type Rules } from "@/lib/rules";
-import { useTokenBalance, useTx } from "@/lib/tx";
+import { useConnectWallet, useTokenBalance, useTx } from "@/lib/tx";
 
 const tradable = (t: Token) => TOKENS.filter((x) => x.address !== t.address && routes(t, x).length > 0);
 const sym = (s: string) => s;
@@ -44,6 +44,7 @@ export default function Swap() {
 
 function MarketSwap() {
   const { address, isConnected } = useAccount();
+  const connectWallet = useConnectWallet();
   const client = usePublicClient() as PublicClient;
   const [tokIn, setTokIn] = useState(TOKENS.find((t) => t.symbol === "WETH")!);
   const [tokOut, setTokOut] = useState(TOKENS.find((t) => t.symbol === "USDC")!);
@@ -123,7 +124,7 @@ function MarketSwap() {
           </div>
         </div>
       )}
-      <button className="btn btn-dark m-1 !rounded-[14px] !py-3.5 !text-[15px]" disabled={label !== "Swap" || tx.state.busy} onClick={swap}>
+      <button className="btn btn-dark m-1 !rounded-[14px] !py-3.5 !text-[15px]" disabled={isConnected && (label !== "Swap" || tx.state.busy)} onClick={isConnected ? swap : connectWallet}>
         {tx.state.busy ? tx.state.message : label}
       </button>
       {!tx.state.busy && (
@@ -159,6 +160,7 @@ function MarketSwap() {
 
 function LimitOrder() {
   const { isConnected } = useAccount();
+  const connectWallet = useConnectWallet();
   const client = usePublicClient() as PublicClient;
   const [poolIndex, setPoolIndex] = useState(POOLS[0].index);
   const pool = POOLS.find((p) => p.index === poolIndex)!;
@@ -269,11 +271,11 @@ function LimitOrder() {
         <div className="flex gap-2 px-3 py-1 text-[12px] text-[var(--muted)]">
           <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
           <span>
-            Sells as the price moves from {fmt(bucket.lo)} to {fmt(bucket.hi)} {get.symbol} and earns the pool&apos;s fees while it does. Then a keeper sends you the {get.symbol}; you pay its gas and 0.05%. Cancel any time before.
+            Sells as the price moves from {fmt(bucket.lo)} to {fmt(bucket.hi)} {get.symbol} and earns the pool&apos;s fees while it does. Then a keeper sends you the {get.symbol}; you pay its gas and 0.15%. Cancel any time before.
           </span>
         </div>
       )}
-      <button className="btn btn-dark m-1 !rounded-[14px] !py-3.5 !text-[15px]" disabled={label !== "Place limit order" || tx.state.busy} onClick={place}>
+      <button className="btn btn-dark m-1 !rounded-[14px] !py-3.5 !text-[15px]" disabled={isConnected && (label !== "Place limit order" || tx.state.busy)} onClick={isConnected ? place : connectWallet}>
         {tx.state.busy ? tx.state.message : label}
       </button>
       {!tx.state.busy && (
@@ -303,7 +305,7 @@ function LimitOrder() {
                 <span className="font-semibold">
                   Sell {s.symbol} for {g.symbol}
                 </span>
-                <span className="ml-auto text-[11px] text-[var(--muted)]">{x.p.key.fee / 10_000}%</span>
+                <span className="ml-auto text-[12px] text-[var(--muted)]">{x.p.key.fee / 10_000}%</span>
               </>
             );
           }}

@@ -26,6 +26,16 @@ interface IPrices {
     /// @notice Emitted when the owner changes (and once at deployment)
     event OwnerChanged(address indexed owner);
 
+    /// @notice What a run does, as far as its gas is concerned
+    enum Run {
+        Exit,
+        ExitAndSell,
+        Reinvest,
+        Move, // to the rule's other leg
+        Follow, // into a new position around the price
+        Member // one exit of a group
+    }
+
     /// @notice How far (in ticks, ~0.01% each) a pool may be from Chainlink for a rule to act on it
     function BAND() external view returns (uint24);
 
@@ -91,6 +101,22 @@ interface IPrices {
     /// @return ok false without a fresh ETH price
     /// @return value the cost
     function gasCost(uint256 units, uint256 shares) external view returns (bool ok, uint256 value);
+
+    /// @notice The gas a run is paid for: fixed amounts, so a runner cannot raise them and doing better pays
+    /// @param run what it does
+    /// @param asks whether it asks the owner's own condition contract
+    /// @param members how many exits share the transaction (1 = it is alone)
+    function runGas(Run run, bool asks, uint256 members) external view returns (uint256);
+
+    /// @notice What that gas costs now, with the runner's margin, in USD with 8 decimals
+    function runCost(Run run, bool asks, uint256 members) external view returns (bool ok, uint256 value);
+
+    /// @notice What writing a new storage slot costs on this chain beyond 22,100 gas (0 before Ethereum's Glamsterdam)
+    function storageGas() external view returns (uint256);
+
+    /// @notice Measure `storageGas` again, after a network upgrade. Anyone can. It only ever goes up: no way of calling it
+    /// makes a write look dearer than it is, but some make it look cheaper.
+    function measureStorage() external;
 
     /// @notice Chainlink's price of token1 per token0, as a Uniswap tick
     /// @return ok false when a price is missing or old

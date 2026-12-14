@@ -34,8 +34,9 @@ import {Steps} from "./libraries/Steps.sol";
 /// back, follow the price, or move. A move takes everything to the rule's other leg and back again: a second position
 /// NFT the owner also holds and approved, or waiting in plain tokens, kept inside the PoolManager in the owner's name.
 ///
-/// What a run costs its owner: FEE_BPS of what it moves (at most FEE_CAP) to the protocol, and the run's gas to whoever
-/// runs it, up to the limit the owner signed. Both are taken from what the run moves and are fixed in the code.
+/// What a run costs its owner: the protocol's fee, and the run's gas to whoever runs it, up to the limit the owner signed.
+/// The fee is EXIT_FEE_BPS of what an exit takes out, FEE_BPS of what moves to another range or pool, FEES_FEE_BPS of the
+/// fees when only fees are moved, and never over FEE_CAP. All of it is taken from what the run moves and fixed in the code.
 contract Autopilot is IAutopilot, ReentrancyLock, ISubscriber, IUnlockCallback {
     using CurrencyLibrary for Currency;
     using OrderState for OrderState.Side;
@@ -45,7 +46,11 @@ contract Autopilot is IAutopilot, ReentrancyLock, ISubscriber, IUnlockCallback {
     /// @inheritdoc IAutopilot
     uint256 public constant FEE_BPS = 5;
     /// @inheritdoc IAutopilot
-    uint256 public constant FEE_CAP = 20e8;
+    uint256 public constant EXIT_FEE_BPS = 15;
+    /// @inheritdoc IAutopilot
+    uint256 public constant FEES_FEE_BPS = 200;
+    /// @inheritdoc IAutopilot
+    uint256 public constant FEE_CAP = 100e8;
     /// @inheritdoc IAutopilot
     uint256 public constant MAX_COST_BPS = 1000;
     /// @inheritdoc IAutopilot
@@ -55,16 +60,6 @@ contract Autopilot is IAutopilot, ReentrancyLock, ISubscriber, IUnlockCallback {
     /// @inheritdoc IAutopilot
     uint8 public constant MAX_SLIPPAGE = 100; // ~10%, in steps of 10 ticks
     uint256 internal constant PAYOUT_GAS = 30_000; // for sending ETH: enough for a smart wallet's receive
-
-    // Gas paid per run, by what the run does (measured: test/autopilot/Autopilot.gas.t.sol and Autopilot.fork.t.sol). Fixed amounts: a runner
-    // cannot raise them, and doing better pays.
-    uint256 internal constant GAS_EXIT = 480_000;
-    uint256 internal constant GAS_SELL = 140_000; // more, for an exit that sells
-    uint256 internal constant GAS_FEES = 750_000; // putting fees back
-    uint256 internal constant GAS_MOVE = 1_250_000; // to another leg, or into a new range
-    uint256 internal constant GAS_GROUP = 350_000; // of a group, shared by its members
-    uint256 internal constant GAS_MEMBER = 250_000; // of each member
-    uint256 internal constant GAS_ASK = 200_000; // more, for a side that asks the owner's own condition contract
 
     /// @inheritdoc IAutopilot
     uint8 public constant LEGS_ONE = 0;
@@ -320,7 +315,7 @@ contract Autopilot is IAutopilot, ReentrancyLock, ISubscriber, IUnlockCallback {
         Job memory job = _load(id, upper, payTo);
         uint8 actions = job.side.actions;
         _takeOut(job);
-        _charge(job, _gasFor(job.side), 1);
+        _charge(job, _kindOf(job.side), 1);
         if (actions & OrderState.ACT_SWAP != 0) _sellAll(job);
         if (actions & OrderState.ACT_MOVE != 0) return _move(job);
         if (actions & OrderState.ACT_ADD != 0) {
@@ -362,7 +357,7 @@ contract Autopilot is IAutopilot, ReentrancyLock, ISubscriber, IUnlockCallback {
             if (n == 0) (key, pool) = (job.key, job.rule.pool);
             else if (job.rule.pool != pool) revert BadGroup();
             _takeOut(job);
-            _charge(job, GAS_MEMBER + GAS_GROUP / group.length + _askGas(job.side), group.length);
+            _charge(job, IPrices.Run.Member, group.length);
             Part memory part = parts[n++];
             part.owner = job.rule.owner;
             (part.gets0, part.gets1) = (job.amount0 + job.fees0, job.amount1 + job.fees1);
@@ -443,18 +438,22 @@ contract Autopilot is IAutopilot, ReentrancyLock, ISubscriber, IUnlockCallback {
     }
 
     /// @dev Take the protocol's fee and the gas out of what was taken out, the same share of both tokens.
-    /// @param shares how many runs share this transaction (a group's members), for the layer 2 posting fee
-    function _charge(Job memory job, uint256 gasUnits, uint256 shares) internal {
+    /// @param members how many runs share this transaction (1 = it is alone)
+    function _charge(Job memory job, IPrices.Run kind, uint256 members) internal {
         (Currency c0, Currency c1) = (job.key.currency0, job.key.currency1);
         uint256 value = book.valueOf(job.key, job.amount0 + job.fees0, job.amount1 + job.fees1);
-        uint256 fee = _min(value * FEE_BPS / BPS, FEE_CAP);
-        (bool ok, uint256 cost) = prices.gasCost(gasUnits, shares);
-        if (!ok) revert NoPrice();
         uint8 actions = job.side.actions;
+        (bool ok, uint256 cost) = prices.runCost(kind, _asks(job.side), members);
+        if (!ok) revert NoPrice();
+        uint256 feeBps = EXIT_FEE_BPS;
         if (actions & OrderState.ACT_MOVE == 0 && (actions & OrderState.ACT_REMOVE == 0 || job.side.removeBps == 0)) {
             // only fees are moved: wait until there are enough of them
-            if ((cost + fee) * BPS > value * FEES_COST_BPS) revert NotWorthIt();
+            if (cost * BPS > value * FEES_COST_BPS) revert NotWorthIt();
+            feeBps = FEES_FEE_BPS;
+        } else if (actions & (OrderState.ACT_MOVE | OrderState.ACT_ADD) != 0) {
+            feeBps = FEE_BPS;
         }
+        uint256 fee = _min(value * feeBps / BPS, FEE_CAP);
         cost = _min(_min(cost, uint256(job.rule.maxCostCents) * 1e6), value * MAX_COST_BPS / BPS);
         if (value != 0) {
             (job.amount0, job.fees0) = _cut(c0, job.amount0, job.fees0, fee, cost, value, job.payTo);
@@ -725,18 +724,18 @@ contract Autopilot is IAutopilot, ReentrancyLock, ISubscriber, IUnlockCallback {
         return Steps.Tools(poolManager, positionManager, book);
     }
 
-    function _gasFor(OrderState.Side memory side) internal pure returns (uint256) {
-        uint256 units = _askGas(side);
-        if (side.actions & OrderState.ACT_MOVE != 0 || _follows(side)) return units + GAS_MOVE;
-        if (side.actions & OrderState.ACT_ADD != 0) return units + GAS_FEES;
-        return units + (side.actions & OrderState.ACT_SWAP != 0 ? GAS_EXIT + GAS_SELL : GAS_EXIT);
+    /// @dev What a run is, for its gas
+    function _kindOf(OrderState.Side memory side) internal pure returns (IPrices.Run) {
+        if (_follows(side)) return IPrices.Run.Follow;
+        if (side.actions & OrderState.ACT_MOVE != 0) return IPrices.Run.Move;
+        if (side.actions & OrderState.ACT_ADD != 0) return IPrices.Run.Reinvest;
+        return side.actions & OrderState.ACT_SWAP != 0 ? IPrices.Run.ExitAndSell : IPrices.Run.Exit;
     }
 
     /// @dev The owner's own condition contract may use up to IRuleBook.CONDITION_GAS: the runner is paid for it.
-    function _askGas(OrderState.Side memory side) internal pure returns (uint256) {
-        bool asks = side.checker == OrderState.CHECK_EXTERNAL
+    function _asks(OrderState.Side memory side) internal pure returns (bool) {
+        return side.checker == OrderState.CHECK_EXTERNAL
             || (side.combine != OrderState.COMBINE_NONE && side.checker2 == OrderState.CHECK_EXTERNAL);
-        return asks ? GAS_ASK : 0;
     }
 
     /// @dev Zero for a position that does not exist, like a burned one.

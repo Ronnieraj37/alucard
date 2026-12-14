@@ -31,8 +31,10 @@ async function main() {
     const r = await client.waitForTransactionReceipt({ hash: await wallet.sendTransaction({ ...req, chain: CHAIN, gas: (gas * 13n) / 10n }) });
     if (r.status !== "success") throw new Error(`reverted: ${s.label}`);
   };
-  const twins = [];
+  // RESUME=1: a run that stopped half way goes on with the ones that lib/twins.json does not have yet
+  const twins: { real: number; usd: number; twin: number; rule: string }[] = process.env.RESUME ? JSON.parse(readFileSync("lib/twins.json", "utf8")).list : [];
   for (const [i, r] of real.entries()) {
+    if (twins.some((t) => t.real === r.id)) continue;
     const range: [number, number] = [-r.tu, -r.tl];
     const { sp, tick } = await poolState(client, pool);
     if (!(range[0] < tick && tick < range[1])) {

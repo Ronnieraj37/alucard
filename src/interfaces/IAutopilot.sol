@@ -134,8 +134,14 @@ interface IAutopilot {
 
     // ---------------------------------------------------------------- constants
 
-    /// @notice The protocol's fee, in bps of what a run moves
+    /// @notice The protocol's fee for moving the money to another range or pool, in bps of what moves
     function FEE_BPS() external view returns (uint256);
+
+    /// @notice The protocol's fee for an exit (stop loss, take profit), in bps of what it takes out
+    function EXIT_FEE_BPS() external view returns (uint256);
+
+    /// @notice The protocol's fee when only fees are moved (reinvested or sent out), in bps of those fees
+    function FEES_FEE_BPS() external view returns (uint256);
 
     /// @notice The most the protocol's fee can be per run, in USD with 8 decimals
     function FEE_CAP() external view returns (uint256);
@@ -143,7 +149,7 @@ interface IAutopilot {
     /// @notice A run's gas is never paid with more than this share (bps) of what it moves
     function MAX_COST_BPS() external view returns (uint256);
 
-    /// @notice Collecting or compounding fees waits until gas and fee together are at most this share (bps) of them
+    /// @notice Collecting or compounding fees waits until their gas is at most this share (bps) of them
     function FEES_COST_BPS() external view returns (uint256);
 
     /// @notice A side runs at most once in this many seconds

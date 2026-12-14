@@ -2,7 +2,7 @@ import { ImageResponse } from "next/og";
 import study from "@/lib/study.json";
 
 // The picture under a link to the study: its main finding, the good side and the bad side.
-export const alt = "508 real Uniswap positions replayed: with a 5% trailing stop a bad ending went from -14.1% to -3.8%, and a good one from +14.0% to +2.9%.";
+export const alt = "508 real Uniswap positions replayed: with a 5% trailing stop a bad ending went from -14.1% to -3.9%, and a good one from +14.0% to +2.8%.";
 export const size = { width: 1200, height: 630 };
 export const contentType = "image/png";
 

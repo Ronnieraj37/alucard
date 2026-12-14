@@ -52,7 +52,7 @@ def main(positions_file, rules_file, out_file):
     for i, p, usd, end, taken, ev in picked:
         base = dict(
             pool="eth_usdc_005", start=p["t"], days=(end - p["t"]) / DAY, ticks=[p["tl"], p["tu"]], liquidity=p["L"],
-            depositUsd=usd, gasUsdPerM=2, keeperFeeBps=5, slippagePct=1, delaySec=12, baseIs0=False, homeIndex=0, spacing=10,
+            depositUsd=usd, gasUsdPerM=2, slippagePct=1, delaySec=12, baseIs0=False, homeIndex=0, spacing=10,
         )
         got, runs, r = [], [], None
         for n, words in rules.items():

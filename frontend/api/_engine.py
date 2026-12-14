@@ -11,7 +11,7 @@ src/Autopilot.sol and src/RuleBook.sol run it:
   * TIME counts from the side's last run; FEES and APR from the fees the position earned since they were collected
   * a side runs at most once a minute (MIN_GAP); trailing stops follow the best price (keepers poke it)
   * a keeper executes `delay` seconds after the condition holds, if it still holds then (the contract re-checks)
-  * take out -> the run's cost (0.05%, at most $20, plus its gas) -> fees kept or paid out -> optional swap (slippage
+  * take out -> the run's cost (our fee by kind of run, plus its gas) -> fees kept or paid out -> optional swap (slippage
     past the price before it) -> optional add (same range, or a new range around the price, after swapping to its
     mix) -> side updated. A position whose rule is used up stays open
   * a move takes everything to the other leg: holding a token, or into another pool (counted as the token it goes
@@ -418,13 +418,13 @@ def place_side(d: Side, pl: Placement) -> Side:
 
 @dataclass
 class Params:
-    keeper_fee_bps: int = 5  # the protocol's fee, of what a run moves
     gas_usd_per_m: float = 0.0  # what a million units of gas cost, in dollars
     slippage_steps: int = 10  # x10 ticks, like Order.maxSlippage
     delay_s: float = 12.0
 
 
-FEE_CAP_USD = 20.0  # Autopilot.FEE_CAP
+MOVE_FEE, EXIT_FEE, FEES_FEE = 0.0005, 0.0015, 0.02  # Autopilot.FEE_BPS, EXIT_FEE_BPS, FEES_FEE_BPS
+FEE_CAP_USD = 100.0  # Autopilot.FEE_CAP
 GAS_MARGIN = 1.2  # Prices.GAS_MARGIN_BPS: the keeper's reward
 MAX_COST = 0.10  # Autopilot.MAX_COST_BPS: gas is never more of what a run moves
 FEES_COST = 0.02  # Autopilot.FEES_COST_BPS: fees are moved only when that costs at most this much of them
@@ -784,11 +784,12 @@ class Sim:
         value = self.usd(w0, w1, sp, k)
         if value <= 0:
             return None  # NothingToMove
-        fee = min(value * p.keeper_fee_bps / BPS, FEE_CAP_USD)
         cost = gas_units(d) * GAS_MARGIN * p.gas_usd_per_m
         only_fees = not d.actions & ACT_MOVE and (not d.actions & ACT_REMOVE or d.remove_bps == 0)
-        if only_fees and cost + fee > value * FEES_COST:
+        if only_fees and cost > value * FEES_COST:
             return None  # NotWorthIt: wait for more fees
+        rate = FEES_FEE if only_fees else MOVE_FEE if d.actions & (ACT_MOVE | ACT_ADD) else EXIT_FEE
+        fee = min(value * rate, FEE_CAP_USD)
         paid = fee + min(cost, value * MAX_COST)
         new.keeper_usd += paid
         left = 1.0 - paid / value
@@ -1061,7 +1062,6 @@ def run_series(s: Series, other: Series | None, req: dict) -> dict:
         raise ValueError("window too short")
 
     p = Params(
-        keeper_fee_bps=int(req.get("keeperFeeBps", 5)),
         gas_usd_per_m=float(req.get("gasUsdPerM", 0)),
         slippage_steps=max(1, round(float(req.get("slippagePct", 1)) * 10)),
         delay_s=float(req.get("delaySec", 12)),
@@ -1217,7 +1217,6 @@ def run_series(s: Series, other: Series | None, req: dict) -> dict:
         "events": sim.events[:500],
         "assumptions": {
             "keeperDelaySec": p.delay_s,
-            "keeperFeeBps": p.keeper_fee_bps,
             "gasUsdPerM": p.gas_usd_per_m,
             "slippagePct": p.slippage_steps / 10,
         },
@@ -1241,7 +1240,7 @@ def run_series(s: Series, other: Series | None, req: dict) -> dict:
         ] if any(x.checker == CHECK_EXTERNAL or x.checker2 == CHECK_EXTERNAL for x in list(created.values())) else []) + [
             "Fees assume your position is small next to the pool.",
         ] + ([
-            f"Each run pays 0.05% of what it moves ($20 at most) and its gas at ${p.gas_usd_per_m:.2f} per million units (1 gwei with ETH at $2,000). "
+            f"Each run pays our fee (0.15% of an exit, 0.05% of a re-range or a move, 2% of reinvested fees; $100 at most) and its gas at ${p.gas_usd_per_m:.2f} per million units (1 gwei with ETH at $2,000). "
             "Gas changes all the time: less on a layer 2, more on a busy day.",
         ] if p.gas_usd_per_m else []) + [
             "A keeper runs each rule a fixed delay after its condition is met; price manipulation and MEV are not modelled.",

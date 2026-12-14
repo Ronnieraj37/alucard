@@ -26,6 +26,20 @@ contract Prices is IPrices {
     /// @dev The calldata a run is charged L1 fees for.
     uint256 internal constant L1_BYTES = 400;
 
+    /// @dev Gas per run on a chain where a new storage slot costs 22,100 (measured: test/autopilot/Autopilot.gas.t.sol and
+    /// Autopilot.fork.t.sol), and how many new slots it may leave behind, paid on top where they cost more.
+    uint256 internal constant GAS_EXIT = 480_000;
+    uint256 internal constant GAS_SELL = 620_000;
+    uint256 internal constant GAS_REINVEST = 750_000;
+    uint256 internal constant GAS_MOVE = 1_250_000;
+    uint256 internal constant GAS_GROUP = 350_000; // of a group, shared by its members
+    uint256 internal constant GAS_MEMBER = 250_000; // of each member
+    uint256 internal constant GAS_ASK = 200_000; // more, for a side that asks the owner's own condition contract
+    uint256 internal constant SLOTS_EXIT = 3;
+    uint256 internal constant SLOTS_MOVE = 11; // coming back opens both edges of the range again; going out leaves 4
+    uint256 internal constant SLOTS_FOLLOW = 14;
+    uint256 internal constant NEW_SLOT = 22_100;
+
     /// @inheritdoc IPrices
     address public immutable sequencer;
     /// @inheritdoc IPrices
@@ -38,6 +52,9 @@ contract Prices is IPrices {
     /// @inheritdoc IPrices
     mapping(address token => Feed) public feeds;
     address[] internal _tokens;
+    /// @inheritdoc IPrices
+    uint256 public storageGas;
+    uint256 internal _measured;
 
     modifier onlyOwner() {
         if (msg.sender != owner) revert NotOwner();
@@ -49,6 +66,7 @@ contract Prices is IPrices {
         l1Fee = _l1Fee;
         sequencer = _sequencer;
         emit OwnerChanged(_owner);
+        measureStorage();
     }
 
     /// @inheritdoc IPrices
@@ -100,7 +118,7 @@ contract Prices is IPrices {
     }
 
     /// @inheritdoc IPrices
-    function gasCost(uint256 units, uint256 shares) external view returns (bool ok, uint256 value) {
+    function gasCost(uint256 units, uint256 shares) public view returns (bool ok, uint256 value) {
         // never more than three times the base fee: a runner who is also the block producer cannot pay itself
         uint256 gasPrice = tx.gasprice < block.basefee * 3 ? tx.gasprice : block.basefee * 3;
         uint256 amount = units * gasPrice;
@@ -108,6 +126,36 @@ contract Prices is IPrices {
             amount += IL1FeeOracle(l1Fee).getL1FeeUpperBound(L1_BYTES) / (shares == 0 ? 1 : shares);
         }
         return usd(address(0), amount + amount * GAS_MARGIN_BPS / 10_000);
+    }
+
+    /// @inheritdoc IPrices
+    function runGas(Run run, bool asks, uint256 members) public view returns (uint256 units) {
+        uint256 slots = run == Run.Follow ? SLOTS_FOLLOW : run == Run.Move ? SLOTS_MOVE : SLOTS_EXIT;
+        if (run == Run.Exit) units = GAS_EXIT;
+        else if (run == Run.ExitAndSell) units = GAS_SELL;
+        else if (run == Run.Reinvest) units = GAS_REINVEST;
+        else if (run == Run.Member) units = GAS_MEMBER + GAS_GROUP / members;
+        else units = GAS_MOVE;
+        units += slots * storageGas;
+        if (asks) units += GAS_ASK;
+    }
+
+    /// @inheritdoc IPrices
+    function runCost(Run run, bool asks, uint256 members) external view returns (bool ok, uint256 value) {
+        return gasCost(runGas(run, asks, members), members);
+    }
+
+    /// @inheritdoc IPrices
+    function measureStorage() public {
+        bytes32 slot = keccak256(abi.encode(address(this), ++_measured)); // never written before
+        uint256 used;
+        // nothing between the two readings but the write itself (and 11 gas of pushes)
+        assembly ("memory-safe") {
+            let before := gas()
+            sstore(slot, 1)
+            used := sub(before, gas())
+        }
+        if (used > NEW_SLOT + storageGas + 1_000) storageGas = used - NEW_SLOT;
     }
 
     /// @inheritdoc IPrices

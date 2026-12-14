@@ -1,6 +1,6 @@
 // Everything the app sends to open a position and to put a rule on one. Positions are ordinary Uniswap v4 NFTs in the
 // user's wallet; a rule is attached with Uniswap's own `subscribe`, and Autopilot (src/Autopilot.sol) checks it.
-import { type Abi, type PublicClient, encodeAbiParameters, encodeFunctionData, encodePacked, erc20Abi, maxUint256 } from "viem";
+import { type Abi, type PublicClient, encodeAbiParameters, encodeFunctionData, encodePacked, erc20Abi, maxUint256, parseAbi } from "viem";
 import { ACTIONS, permit2Abi, poolManagerAbi, positionManagerAbi } from "./abis-extra";
 import { pricesAbi } from "./generated/abis";
 import { type Mix, driftFor, mintable, poolState } from "./mix";
@@ -15,16 +15,23 @@ const posmCall = (functionName: string, args: readonly unknown[]) => encodeFunct
 
 // ------------------------------------------------------------------ what a run costs
 
-// Autopilot's fixed gas amounts (GAS_* in src/Autopilot.sol)
+// the fixed gas amounts (GAS_* in src/Prices.sol)
 const GAS = { exit: 480_000, sell: 140_000, fees: 750_000, move: 1_250_000 };
 const MARGIN = 1.2;
+// the new storage slots a run leaves behind (SLOTS_* in src/Prices.sol): paid on top where a slot costs more than 22,100 gas
+const SLOTS = { exit: 3, move: 11, follow: 14 };
+const STORAGE_GAS = parseAbi(["function storageGas() view returns (uint256)"]);
 
-/** The gas a rule's most expensive run is paid for. */
-export function gasUnits(r: Rules): number {
+/** The gas a rule's most expensive run is paid for. `storageGas` is what the contract measured a new slot to cost extra. */
+export function gasUnits(r: Rules, storageGas = 0): number {
   const lanes = [r.down, r.up, ...(r.plan ? [r.plan.back.down, r.plan.back.up] : [])].filter((l) => l.trigger);
   return Math.max(
-    GAS.exit,
-    ...lanes.map((l) => (has(l, "move") || has(l, "follow") ? GAS.move : has(l, "readd") ? GAS.fees : has(l, "convert") ? GAS.exit + GAS.sell : GAS.exit)),
+    GAS.exit + SLOTS.exit * storageGas,
+    ...lanes.map((l) => {
+      if (has(l, "follow")) return GAS.move + SLOTS.follow * storageGas;
+      if (has(l, "move")) return GAS.move + SLOTS.move * storageGas;
+      return (has(l, "readd") ? GAS.fees : has(l, "convert") ? GAS.exit + GAS.sell : GAS.exit) + SLOTS.exit * storageGas;
+    }),
   );
 }
 
@@ -35,8 +42,12 @@ export async function usdOf(client: PublicClient, token: Token, raw: bigint): Pr
 
 /** What a run of this rule costs at today's gas price, in dollars. */
 export async function runCostNow(client: PublicClient, r: Rules): Promise<number> {
-  const gas = await client.getGasPrice();
-  return (await usdOf(client, { symbol: "ETH", address: ZERO, decimals: 18, native: true }, BigInt(Math.ceil(gasUnits(r) * MARGIN)) * gas)) ?? 0;
+  const [gas, storageGas] = await Promise.all([
+    client.getGasPrice(),
+    client.readContract({ address: CORE.prices, abi: STORAGE_GAS, functionName: "storageGas" }).catch(() => 0n), // not in the first deployment
+  ]);
+  const units = BigInt(Math.ceil(gasUnits(r, Number(storageGas)) * MARGIN));
+  return (await usdOf(client, { symbol: "ETH", address: ZERO, decimals: 18, native: true }, units * gas)) ?? 0;
 }
 
 /** The limit to sign when the owner did not choose one: room for gas to rise 10x from today (an exit should still happen

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.26;
 
+import {Vm} from "forge-std/Vm.sol";
 import "../shared/AutopilotFixture.sol";
 import {MockConditionSwitch} from "../mocks/MockConditions.sol";
 import {MockNoReceive} from "../mocks/MockNoReceive.sol";
@@ -149,7 +150,7 @@ contract AutopilotTest is AutopilotFixture {
         uint256 ours = pilot.earned(c0);
         uint256 gas = c0.balanceOf(runner);
         uint256 all = got + ours + gas;
-        assertApproxEqRel(ours, all * 5 / 10_000, 1e12, "0.05%");
+        assertApproxEqRel(ours, all * 15 / 10_000, 1e12, "0.15%");
         assertGt(all, 239e18, "the whole position");
         assertEq(nft.ownerOf(id), alice, "the empty NFT is still theirs");
         assertEq(_liq(id), 0);
@@ -164,7 +165,7 @@ contract AutopilotTest is AutopilotFixture {
         uint256 a1 = c1.balanceOf(alice);
         pilot.run(id, false, runner);
         assertEq(c0.balanceOf(alice), a0, "no token0 left to hold");
-        // 240 token0 at 0.96, minus 0.3% pool fee, 0.05% and gas
+        // 240 token0 at 0.96, minus 0.3% pool fee, 0.15% and gas
         assertApproxEqRel(c1.balanceOf(alice) - a1, 230e18, 0.02e18);
         _holdsNothing();
     }
@@ -224,15 +225,48 @@ contract AutopilotTest is AutopilotFixture {
 
     // ------------------------------------------------------------------ fees the rule charges
 
-    function test_ourFeeIsCappedAt20Dollars() public {
-        uint256 id = _open(alice, home, -240, 240, 4_200_000e18, _config(_exitAt(-300, false, false), 0)); // ~$100,000
+    function test_ourFeeIsCappedAt100Dollars() public {
+        uint256 id = _open(alice, home, -240, 240, 8_400_000e18, _config(_exitAt(-300, false, false), 0)); // ~$200,000
         _go(home, -400);
         pilot.run(id, false, runner);
-        assertApproxEqRel(pilot.earned(c0), 20e18 * 1.0408e18 / 1e18, 0.001e18, "$20 in token0 at $0.96");
+        assertApproxEqRel(pilot.earned(c0), 100e18 * 1.0408e18 / 1e18, 0.001e18, "$100 in token0 at $0.96");
         uint256 t = c0.balanceOf(treasury);
         pilot.collect(c0);
         assertGt(c0.balanceOf(treasury), t);
         _holdsNothing();
+    }
+
+    /// Re-ranging pays 0.05% of what moves, reinvesting fees pays 2% of those fees and nothing of the position.
+    function test_ourFeeByWhatTheRuleDoes() public {
+        vm.prank(alice);
+        nft.setApprovalForAll(address(pilot), true);
+        uint256 id = _open(alice, home, -240, 240, L, _config(_followPrice(4), _followPrice(4)));
+        _go(home, -300);
+        (uint256 value, uint256 fee) = _feeOf(id, false);
+        assertGt(value, 200e8, "the whole position moves");
+        assertApproxEqRel(fee, value * 5 / 10_000, 1e12, "re-range: 0.05%");
+
+        _go(home, 0);
+        id = _open(alice, home, -240, 240, 100 * L, _config(0, _compound(60)));
+        for (uint256 i; i < 10; ++i) {
+            _push(home, 200);
+            _push(home, -200);
+        }
+        _push(home, 0);
+        _wait(2 hours);
+        (value, fee) = _feeOf(id, true);
+        assertLt(value, 2_400e8, "only the fees move: less than a tenth of the ~$24,000");
+        assertApproxEqRel(fee, value * 200 / 10_000, 1e12, "reinvest: 2% of the fees");
+    }
+
+    function _feeOf(uint256 id, bool upper) internal returns (uint256 value, uint256 fee) {
+        vm.recordLogs();
+        pilot.run(id, upper, runner);
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        for (uint256 i; i < logs.length; ++i) {
+            if (logs[i].topics[0] != IAutopilot.Ran.selector) continue;
+            (,,, value, fee,,) = abi.decode(logs[i].data, (bool, uint8, address, uint256, uint256, uint256, uint256));
+        }
     }
 
     /// forge-config: default.isolate = false

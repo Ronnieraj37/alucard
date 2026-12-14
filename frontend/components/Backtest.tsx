@@ -161,7 +161,6 @@ export default function Backtest({
         chainId: CHAIN_ID,
         spacing: pool.key.tickSpacing, // one-sided widths are in spacings: the replay keeps their width in price
         baseIs0: pool.baseIs0,
-        keeperFeeBps: 5, // the protocol's 0.05% of what a run moves
         gasUsdPerM: 2, // gas of a run: 1 gwei with ETH at $2,000, a normal day on Ethereum
         slippagePct: advanced.slippagePct,
         delaySec: 12,
@@ -504,7 +503,7 @@ function Legend() {
 
 function Caveats({ items }: { items: string[] }) {
   return (
-    <div className="flex flex-col gap-1 px-1 pb-6 text-[11px] text-[var(--muted)]">
+    <div className="flex flex-col gap-1 px-1 pb-6 text-[12px] text-[var(--muted)]">
       {items.map((c) => (
         <div key={c} className="flex gap-1.5">
           <Info className="mt-0.5 h-3 w-3 shrink-0" />

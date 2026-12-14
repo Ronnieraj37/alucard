@@ -4,7 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { withHeadroom } from "@/lib/gas";
 import { useCallback, useState } from "react";
 import { type Abi, maxUint256 } from "viem";
-import { useAccount, useBalance, useConfig, usePublicClient, useReadContract, useSendTransaction, useWriteContract } from "wagmi";
+import { useAccount, useBalance, useConfig, useConnect, usePublicClient, useReadContract, useSendTransaction, useWriteContract } from "wagmi";
 import { getCapabilities, sendCalls, waitForCallsStatus } from "wagmi/actions";
 import { type Step } from "./autopilot";
 import { CHAIN_ID } from "./chain";
@@ -148,4 +148,10 @@ export function useTokenBalance(token: Token): bigint | undefined {
     query: { enabled: !!address && !token.native },
   });
   return token.native ? native.data?.value : (erc20.data as bigint | undefined);
+}
+
+/** Opens the wallet's connect window: for every button that needs a wallet first. */
+export function useConnectWallet() {
+  const { connect, connectors } = useConnect();
+  return () => connect({ connector: connectors[0] });
 }

@@ -31,12 +31,13 @@ import {
 } from "@/lib/pools";
 import { routeLabel } from "@/lib/quote";
 import { type Advanced, type LaneId, type Rules, DEFAULT_ADVANCED, allErrors, backLaneOf, describeLane, emptyRules, has, isValid, laneTitle, validate, whenClause } from "@/lib/rules";
-import { useTokenBalance, useTx } from "@/lib/tx";
+import { useConnectWallet, useTokenBalance, useTx } from "@/lib/tx";
 
 type Preset = "2" | "5" | "15" | "full";
 
 export default function AddLiquidity() {
   const router = useRouter();
+  const connectWallet = useConnectWallet();
   const { address, isConnected } = useAccount();
   const client = usePublicClient() as PublicClient;
   const [poolIndex, setPoolIndex] = useState(POOLS[0].index);
@@ -170,8 +171,7 @@ export default function AddLiquidity() {
     <div className="mx-auto flex max-w-[520px] flex-col gap-3 px-4 py-8">
       <div className="mb-2 flex items-end justify-between">
         <div>
-          <div className="eyebrow mb-3">Liquidity</div>
-          <h1 className="page-h sm">New <em>position.</em></h1>
+          <h1 className="page-h sm">New position</h1>
         </div>
         <button className="text-[13px] text-[var(--muted)] hover:text-[var(--ink)]" onClick={() => router.push("/pool")}>
           Cancel
@@ -187,7 +187,7 @@ export default function AddLiquidity() {
             <span className="font-semibold">
               {pool.base.symbol} / {pool.quote.symbol}
             </span>
-            <span className="rounded bg-[var(--line2)] px-1.5 py-0.5 text-[11px] font-semibold">{pool.key.fee / 10_000}%</span>
+            <span className="rounded bg-[var(--line2)] px-1.5 py-0.5 text-[12px] font-semibold">{pool.key.fee / 10_000}%</span>
             <ChevronDown className="ml-auto h-4 w-4 text-[var(--muted)]" />
           </button>
           <div className="mt-1.5 text-[12px] text-[var(--muted)]">
@@ -250,7 +250,7 @@ export default function AddLiquidity() {
                     <div className="mt-1 flex items-start gap-1.5 text-[12.5px] leading-relaxed text-[var(--muted)]">
                       <Fuel className="mt-[3px] h-3.5 w-3.5 shrink-0" />
                       <span>
-                        You keep the position in your wallet. A run costs its gas, {cost.data === undefined ? "…" : `about ${usd(cost.data)} today`} and never over {usd(maxCost)}, plus 0.05% of what it moves ($20 at most).
+                        You keep the position in your wallet. A run costs its gas, {cost.data === undefined ? "…" : `about ${usd(cost.data)} today`} and never over {usd(maxCost)}, plus our fee: 0.15% of an exit, 0.05% of a move or re-range, 2% of fees put back ($100 at most).
                       </span>
                     </div>
                   )}
@@ -328,8 +328,8 @@ export default function AddLiquidity() {
 
         <button
           className="btn btn-dark w-full !rounded-[14px] !py-3.5 !text-[15px]"
-          disabled={!isConnected || !m || short || tx.state.busy || tooSmall || (rulesOn && (!hasRules || !!ruleProblem))}
-          onClick={submit}
+          disabled={isConnected && (!m || short || tx.state.busy || tooSmall || (rulesOn && (!hasRules || !!ruleProblem)))}
+          onClick={isConnected ? submit : connectWallet}
         >
           {tx.state.busy ? tx.state.message : buttonText}
         </button>
@@ -352,7 +352,7 @@ export default function AddLiquidity() {
               <span className="font-semibold">
                 {p.base.symbol} / {p.quote.symbol}
               </span>
-              <span className="rounded bg-[var(--line2)] px-1.5 py-0.5 text-[11px] font-semibold">{p.key.fee / 10_000}%</span>
+              <span className="rounded bg-[var(--line2)] px-1.5 py-0.5 text-[12px] font-semibold">{p.key.fee / 10_000}%</span>
             </>
           )}
         />
@@ -400,7 +400,7 @@ function PriceBox({ label, value, quote, base, onCommit }: { label: string; valu
         onBlur={() => onCommit(text)}
         onKeyDown={(e) => e.key === "Enter" && onCommit(text)}
       />
-      <div className="text-[11px] text-[var(--muted)]">
+      <div className="text-[12px] text-[var(--muted)]">
         {quote} per {base}
       </div>
     </div>

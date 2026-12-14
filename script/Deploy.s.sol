@@ -75,7 +75,10 @@ contract DeployV2 is Script {
         _pool("USDC_USDT_100", usdc, usdt, 100, 1, 5_000_000);
         // native ETH, as most real pools have: it takes real testnet ETH, so its size is chosen (ETH_POOL_USD per side)
         uint256 ethUsd = vm.envOr("ETH_POOL_USD", uint256(0));
-        if (ethUsd > 0) _pool("ETH_USDC_500", address(0), usdc, 500, 10, ethUsd);
+        // one that exists already is registered as it is
+        (uint160 p,,,) =
+            pm.getSlot0(PoolKey(Currency.wrap(address(0)), Currency.wrap(usdc), 500, 10, IHooks(address(0))).toId());
+        if (ethUsd > 0 || p != 0) _pool("ETH_USDC_500", address(0), usdc, 500, 10, ethUsd);
         vm.stopBroadcast();
 
         string memory j = vm.serializeAddress("v2", "prices", address(prices));

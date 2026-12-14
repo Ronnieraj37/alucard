@@ -17,7 +17,7 @@ export const metadata: Metadata = {
   metadataBase: new URL("https://www.alucard.finance"),
   title,
   description,
-  // the picture comes from app/opengraph-image.tsx
+  // the picture comes from app/opengraph-image.jpg
   openGraph: { type: "website", siteName: APP_NAME, title, description, url: "/" },
   twitter: { card: "summary_large_image", title, description },
 };

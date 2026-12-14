@@ -17,6 +17,7 @@ const NAV = [
   { href: "/swap", label: "Swap" },
   { href: "/pool", label: "Pool" },
   { href: "/keeper", label: "Keeper" },
+  { href: "/study", label: "Study" },
   { href: "/docs", label: "Docs" },
 ];
 
@@ -38,7 +39,7 @@ export default function Header() {
   }, [isConnected, walletSupported, chainId]);
 
   // the landing page and the pitch deck have their own navigation
-  if (path === "/" || path.startsWith("/slides")) return null;
+  if (path === "/") return null;
 
   // One transaction: the faucet contract mints every test token to the caller.
   const faucet = () =>
@@ -59,7 +60,7 @@ export default function Header() {
               key={n.href}
               href={n.href}
               aria-current={path.startsWith(n.href) ? "page" : undefined}
-              className={`rounded-full px-2 py-1.5 text-[13px] transition-colors sm:px-3.5 sm:py-2 sm:text-sm ${n.href === "/docs" ? "max-sm:hidden " : ""}${path.startsWith(n.href) ? "bg-white/10 text-white" : "text-[var(--muted)] hover:bg-white/5 hover:text-white"}`}
+              className={`rounded-full px-2 py-1.5 text-[13px] transition-colors sm:px-3.5 sm:py-2 sm:text-sm ${n.href === "/docs" || n.href === "/study" ? "max-sm:hidden " : ""}${path.startsWith(n.href) ? "bg-white/10 text-white" : "text-[var(--muted)] hover:bg-white/5 hover:text-white"}`}
             >
               {n.label}
             </Link>

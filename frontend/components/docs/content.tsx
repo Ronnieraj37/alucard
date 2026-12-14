@@ -347,10 +347,11 @@ export const SECTIONS: DocSection[] = [
     group: "guide",
     keywords: "fee cost gas price protocol keeper cap minimum cents",
     render: () => (
-      <Section id="costs" title="What it costs" lead="Nothing until something runs. Then the gas of that run, and 0.05% of what it moves.">
+      <Section id="costs" title="What it costs" lead="Nothing until something runs. Then the gas of that run, and a small fee.">
         <ul>
           <li>
-            <strong>0.05% of what a run moves, at most $20.</strong> $0.50 on $1,000, $5 on $10,000, and $20 on $100,000 or more.
+            <strong>Our fee, by what the run does, and never more than $100:</strong> 0.15% of what an exit takes out ($15 on $10,000), 0.05% of what moves
+            when it re-ranges or changes pool ($5 on $10,000), and 2% of the fees when only fees are put back or collected.
           </li>
           <li>
             <strong>The run&apos;s gas, plus 20%</strong> for whoever runs it. It is a fixed amount of gas for each kind of step, at the network&apos;s price at
@@ -373,6 +374,10 @@ export const SECTIONS: DocSection[] = [
             <tr><td>Move, come back, or follow the price</td><td>1,250,000</td><td>$2.18</td><td>$0.011</td></tr>
           </tbody>
         </table>
+        <p>
+          On a network where storing something new costs more, as on Sepolia since its Glamsterdam upgrade, the extra is added for the 3 to 14 things a run
+          stores. The contract measures it, so nobody can set it.
+        </p>
         <p>
           With ETH at $1,450 and the 20% included. 1 gwei is a normal day on Ethereum; 0.005 gwei is typical of a layer 2, which also adds a small fee for its
           data. When several stops in one pool run together, each pays much less.
@@ -503,7 +508,7 @@ export const SECTIONS: DocSection[] = [
         <p>
           In the builder, press <Kbd>Backtest</Kbd> (or <Kbd>Replay on real history</Kbd> after the assistant builds). The engine takes the exact words the
           contract would store and replays them swap by swap: conditions, holds, the keeper&apos;s delay, withdrawals, swaps with your slippage limit,
-          re-ranges, moves and the way back, repeats, and the 0.05% fee.
+          re-ranges, moves and the way back, repeats, and our fee.
         </p>
         <Shot
           src="/shots/backtest.jpg"
@@ -923,7 +928,7 @@ tick(price) = log(t1per0 * 10^(dec1 - dec0)) / log(1.0001),  t1per0 = baseIs0 ? 
         <Code lang="text">{`1  whyNot(id, upper): has a rule, not expired, side on, NFT still the owner's and subscribed,
    approved, a minute since the last run, hold lasted, pool near Chainlink, condition true
 2  take out removeBps of the liquidity and all fees (PositionManager)
-3  fee = 0.05% of the value, max $20;  gas = units x price x 1.2, under the owner's limit and 10%
+3  fee = 0.15% of an exit, 0.05% of a move or re-range, 2% of fees when only they move, max $100;  gas = units x price x 1.2, under the owner's limit and 10%
 4  fees the rule does not keep -> owner
 5  swap (bit 2): all of one token, limit = owner's slippage from the better of pool and Chainlink
 6  move (bit 4): check the other pool, swap to its range's mix, put in; or keep as ERC-6909
@@ -956,7 +961,7 @@ POST /api/backtest  (JSON body)            # same, not cached`}</Code>
   "range": { "loPct": -5, "hiPct": 5 } | { "full": true },
   "order": { "lower", "upper", "home", "away", "awayLower", "awayUpper" },  // the sides as packed words
   "refTick": 0, "homeIndex": 1, "spacing": 60, "baseIs0": true,         // where the levels were made
-  "keeperFeeBps": 5, "gasUsdPerM": 2, "slippagePct": 1, "delaySec": 12
+  "gasUsdPerM": 2, "slippagePct": 1, "delaySec": 12
 }`}</Code>
         <p>
           The engine (<code>frontend/api/_engine.py</code>, numpy only) decodes the order words and runs the contract’s steps on each recorded swap.

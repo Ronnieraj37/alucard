@@ -87,7 +87,7 @@ export default function PositionDetail({ id }: { id: bigint }) {
         <h1 className="page-h sm">
           {p.pool.base.symbol} / {p.pool.quote.symbol}
         </h1>
-        <span className="rounded bg-[var(--line2)] px-1.5 py-0.5 text-[11px] font-semibold">{p.pool.key.fee / 10_000}%</span>
+        <span className="rounded bg-[var(--line2)] px-1.5 py-0.5 text-[12px] font-semibold">{p.pool.key.fee / 10_000}%</span>
         <StatusBadge r={r} inRange={inRange} />
         <span className="text-[12px] text-[var(--muted)]">Uniswap #{String(p.id)}</span>
       </div>
@@ -98,11 +98,11 @@ export default function PositionDetail({ id }: { id: bigint }) {
       <div className="card grid gap-3 p-4 sm:grid-cols-3">
         <div>
           <div className="label mb-0.5">{!away ? "Liquidity" : r.status === "waiting" ? "Waiting" : `In ${live.base.symbol}/${live.quote.symbol}`}</div>
-          <div className="text-[14px]">
+          <div className="text-[15px] font-medium">
             {fmt(p.amount0)} {live.token0.symbol} + {fmt(p.amount1)} {live.token1.symbol}
           </div>
           {p.usd !== null && (
-            <div className="mt-0.5 text-[12px] text-[var(--muted)]">
+            <div className="mt-0.5 text-[13px] text-[var(--ink2)]">
               {dollars(p.usd)}
               {p.feesUsd !== null && p.feesUsd >= 0.01 ? ` · ${dollars(p.feesUsd)} of fees to collect` : ""}
             </div>
@@ -111,11 +111,11 @@ export default function PositionDetail({ id }: { id: bigint }) {
         </div>
         <div>
           <div className="label mb-0.5">{away ? "Range when it comes back" : "Range"}</div>
-          <div className="text-[14px]">{rangeLabel}</div>
+          <div className="text-[15px] font-medium">{rangeLabel}</div>
         </div>
         <div>
           <div className="label mb-0.5">Now</div>
-          <div className="text-[14px]">
+          <div className="text-[15px] font-medium">
             1 {p.pool.base.symbol} = {fmt(price)} {p.pool.quote.symbol}
           </div>
         </div>
@@ -161,7 +161,7 @@ export default function PositionDetail({ id }: { id: bigint }) {
         {r && (
           <div className="mt-3 flex items-start gap-1.5 border-t border-[var(--line2)] pt-3 text-[12.5px] leading-relaxed text-[var(--muted)]">
             <Fuel className="mt-[3px] h-3.5 w-3.5 shrink-0" />
-            <span>A run costs its gas, never over {dollars(r.advanced.maxCostUsd)}, plus 0.05% of what it moves ($20 at most). Both are taken from what it moves.</span>
+            <span>A run costs its gas, never over {dollars(r.advanced.maxCostUsd)}, plus our fee: 0.15% of an exit, 0.05% of a move or re-range, 2% of fees put back ($100 at most). Both are taken from what it moves.</span>
           </div>
         )}
       </div>
@@ -211,12 +211,12 @@ function Sides({ p, r, busy, can, onRun, onPoke }: { p: Position; r: RuleInfo; b
         return (
           <div key={lane} className="flex items-center gap-3 py-2.5 text-[13px] first:pt-0">
             <div className="flex-1">
-              <span className={`mb-1 inline-block rounded-full px-2 py-0.5 text-[11.5px] font-semibold ${lane === "up" ? "bg-[var(--sage-lt)] text-[var(--sage)]" : "bg-[var(--rose-lt)] text-[var(--rose)]"}`}>{laneTitle(p.pool, lane, L)}</span>
+              <span className={`mb-1 inline-block rounded-full px-2 py-0.5 text-[12px] font-semibold ${lane === "up" ? "bg-[var(--sage-lt)] text-[var(--sage)]" : "bg-[var(--rose-lt)] text-[var(--rose)]"}`}>{laneTitle(p.pool, lane, L)}</span>
               <div />
               {text ?? <span className="text-[var(--muted)]">Nothing happens.</span>}
               {r.memo[lane] && <MemoLine m={r.memo[lane]!} pool={p.pool} lane={lane} />}
               {L.trigger && r.lastRun[lane] > 0 && (
-                <div className="mt-1 flex items-center gap-1 text-[11px] text-[var(--muted)]">
+                <div className="mt-1 flex items-center gap-1 text-[12px] text-[var(--muted)]">
                   <Clock className="h-3 w-3" /> {r.status === "home" ? "Last ran or set" : "Moved"} {ago(r.lastRun[lane])}
                 </div>
               )}

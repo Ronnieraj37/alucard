@@ -52,6 +52,9 @@ docker build -f Dockerfile.bot -t alucard-bot .
 docker run -d --restart always -e CHAIN=sepolia -e KEEPER_PRIVATE_KEY -e RPC_URL -p 8790:8790 alucard-bot
 ```
 
+On Render, `render.yaml` does the same as a background worker: New > Blueprint, choose the repository, fill in the two
+secrets.
+
 - **The key**: a new account with a little ETH and nothing else. The bot has no special rights, so a stolen key costs only
   that ETH. Do not use the deployer's key or the owner of the price list. For arbitrage on a testnet the account also
   needs test tokens (the faucet).
@@ -131,9 +134,10 @@ faucet are reused.
    ```bash
    TREASURY=0x... forge script script/Deploy.s.sol --rpc-url "$SEPOLIA_RPC" --broadcast --slow -g 900 --private-key "$PRIVATE_KEY"
    ```
-   `TREASURY` is where the 0.05% goes, **for good**: there is no way to change it. If it stops half way, repeat with
+   `TREASURY` is where our fee goes, **for good**: there is no way to change it. If it stops half way, repeat with
    `--resume`. `-g 900` is needed: Sepolia has the Glamsterdam upgrade, where creating a contract costs about 7 times the
-   gas Foundry estimates. Unused gas is not charged.
+   gas Foundry estimates. Unused gas is not charged. Then check that `storageGas()` on `Prices` is about 88,000 on Sepolia
+   (0 on a chain without the upgrade). If it is 0 there, call `measureStorage()` once: anyone can, and it only goes up.
 3. `cd frontend && npm run sync`, commit `deployments/`, `frontend/lib/generated/` and `frontend/api/_data/deployment.json`,
    push. After a rehearsal, run `npm run sync` too: the rehearsal leaves the app pointing at the fork.
 4. Start the bot (section 2).

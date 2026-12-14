@@ -1,0 +1,16 @@
+# The keeper bot as a Render background worker: in Render, New > Blueprint, choose this repository, fill in the two secrets.
+# KEEPER_PRIVATE_KEY: a new account with a little ETH and nothing else (see DEPLOY.md, section 2).
+services:
+  - type: worker
+    name: alucard-bot
+    runtime: docker
+    plan: starter
+    dockerContext: ./frontend
+    dockerfilePath: ./frontend/Dockerfile.bot
+    envVars:
+      - key: CHAIN
+        value: sepolia
+      - key: KEEPER_PRIVATE_KEY
+        sync: false
+      - key: RPC_URL
+        sync: false

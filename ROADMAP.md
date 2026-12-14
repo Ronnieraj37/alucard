@@ -7,7 +7,7 @@ Contracts, app, backtest, keeper and arbitrage bot are built, tested on a local 
 
 1. Reviews by several AI tools, and fixes.
 2. The bot running all day on Sepolia (the contracts are deployed there).
-3. Gas amounts that fit the Glamsterdam upgrade (see `audits/README.md`).
+3. The contracts with measured storage gas and the new fees, deployed and watched on Sepolia (see `audits/README.md`).
 4. An external audit.
 5. Swaps through Uniswap's Trading API when opening a position, for real liquidity.
 6. A multisig as the owner of the price list, and as the treasury.

@@ -57,7 +57,7 @@ def main() -> None:
             cache[p] = series(req["paths"][p])
         s = cache[p]
         r = e.run_series(s, None, {"order": job["order"], "homeIndex": 1, "refTick": 0, "baseIs0": True, "ticks": req["range"],
-                                   "start": float(s.ts[0]), "days": 10_000, "liquidity": ORDER_L, "delaySec": 0, "keeperFeeBps": 5, "slippagePct": 5})
+                                   "start": float(s.ts[0]), "days": 10_000, "liquidity": ORDER_L, "delaySec": 0, "slippagePct": 5})
         index = {float(t): i for i, t in enumerate(s.ts)}
         # money: what the owner ends with, over what the deposited tokens are worth if just held (both at the last price)
         out.append({"swaps": r["swaps"], "events": [[index[ev["t"]], ev["side"] == "upper"] for ev in r["events"]],

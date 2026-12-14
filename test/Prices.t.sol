@@ -2,6 +2,7 @@
 pragma solidity ^0.8.26;
 
 import {Test} from "forge-std/Test.sol";
+import {StdStorage, stdStorage} from "forge-std/StdStorage.sol";
 import {TickMath} from "@uniswap/v4-core/src/libraries/TickMath.sol";
 import {MockERC20} from "solmate/src/test/utils/mocks/MockERC20.sol";
 
@@ -12,6 +13,8 @@ import {MockAggregator} from "../src/testnet/MockAggregator.sol";
 import {MockL1FeeOracle} from "./mocks/MockL1FeeOracle.sol";
 
 contract PricesTest is Test {
+    using stdStorage for StdStorage;
+
     Prices prices;
 
     function setUp() public {
@@ -65,6 +68,37 @@ contract PricesTest is Test {
     }
 
     /// @notice On an OP Stack chain, the members of a group share one L1 fee: together they pay it once.
+    /// On a chain where a new slot costs the usual 22,100 nothing is added, and measuring again changes nothing.
+    function test_measureStorage_findsNothingHere() public {
+        assertEq(prices.storageGas(), 0);
+        prices.measureStorage();
+        assertEq(prices.storageGas(), 0);
+        assertEq(prices.runGas(IPrices.Run.Exit, false, 1), 480_000);
+        assertEq(prices.runGas(IPrices.Run.Follow, true, 1), 1_450_000);
+        assertEq(prices.runGas(IPrices.Run.Member, false, 5), 320_000);
+    }
+
+    /// Only the write is measured: on a normal chain that is 22,100 gas and a few pushes.
+    function test_measureStorage_countsOnlyTheWrite() public {
+        stdstore.target(address(prices)).sig("storageGas()").checked_write(uint256(0));
+        uint256 before = gasleft();
+        prices.measureStorage();
+        assertGt(before - gasleft(), 22_100, "a new slot is written");
+        // with the 22,100 taken away nothing is left above the 1,000 that are ignored
+        assertEq(prices.storageGas(), 0);
+    }
+
+    /// Nobody can lower it: too little gas, or a chain that looks cheaper for once, leaves it as it is.
+    function testFuzz_measureStorage_neverGoesDown(uint32 gas) public {
+        stdstore.target(address(prices)).sig("storageGas()").checked_write(uint256(88_000));
+        (bool ok,) =
+            address(prices).call{gas: bound(gas, 30_000, 1_000_000)}(abi.encodeCall(IPrices.measureStorage, ()));
+        ok;
+        assertEq(prices.storageGas(), 88_000);
+        assertEq(prices.runGas(IPrices.Run.Exit, false, 1), 480_000 + 3 * 88_000);
+        assertEq(prices.runGas(IPrices.Run.Follow, false, 1), 1_250_000 + 14 * 88_000);
+    }
+
     function testFuzz_gasCost_l1FeeSharedOnce(uint256 fee, uint8 shares) public {
         fee = bound(fee, 0, 1 ether);
         shares = uint8(bound(shares, 1, 50));

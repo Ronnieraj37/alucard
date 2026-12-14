@@ -64,7 +64,7 @@ export function Code({ children, lang }: { children: string; lang?: string }) {
   const [copied, setCopied] = useState(false);
   return (
     <div className="group relative my-4 overflow-hidden rounded-[8px] bg-[#0a0816] border border-[var(--line)]">
-      {lang && <div className="border-b border-white/10 px-4 py-1.5 text-[11px] font-medium uppercase tracking-wider text-white/40">{lang}</div>}
+      {lang && <div className="border-b border-white/10 px-4 py-1.5 text-[12px] font-medium uppercase tracking-wider text-white/40">{lang}</div>}
       <button
         aria-label="Copy"
         onClick={() => {
