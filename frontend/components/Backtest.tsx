@@ -7,7 +7,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { usePublicClient } from "wagmi";
 import { ruleBookAbi } from "@/lib/generated/abis";
 import { CORE, type Pool, fmt, maxUsable, minUsable, poolByIndex, tickAtPrice } from "@/lib/pools";
-import { type Advanced, type LaneId, type Rules, describeBack, describeLane, encodeRules, laneTitle, sharedToken } from "@/lib/rules";
+import { type Advanced, type Rules, LANES, describeBack, describeLane, encodeRules, laneTitle, sharedToken } from "@/lib/rules";
 
 // Series colors: validated with the dataviz palette checker (contrast, chroma, color-blind separation).
 const C_RULES = "#f7a8cf"; // pink: the position with its rules
@@ -304,7 +304,7 @@ function Seg({ value, onChange, items }: { value: string; onChange: (v: string) 
 function RulesSummary({ pool, rules }: { pool: Pool; rules: Rules }) {
   return (
     <div className="flex flex-wrap gap-x-6 gap-y-1 px-1 text-[12px] text-[var(--muted)]">
-      {(["down", "up"] as LaneId[]).map((l) => {
+      {LANES.map((l) => {
         const t = describeLane(pool, l, rules[l], rules.plan);
         return t ? (
           <div key={l}>

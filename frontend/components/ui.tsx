@@ -59,6 +59,24 @@ export function AskPreview({ asks }: { asks: Ask[] }) {
   );
 }
 
+/** A menu under its button: closes on a click elsewhere and on Escape. */
+export function useMenu() {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && setOpen(false);
+    const key = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    window.addEventListener("mousedown", close);
+    window.addEventListener("keydown", key);
+    return () => {
+      window.removeEventListener("mousedown", close);
+      window.removeEventListener("keydown", key);
+    };
+  }, [open]);
+  return { open, setOpen, ref };
+}
+
 export function Field({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
   return (
     <div>
@@ -109,11 +127,12 @@ export function TokenBox({
   token: Token;
   value: string;
   onChange?: (v: string) => void;
-  balance?: number;
+  balance?: bigint;
   readOnly?: boolean;
   right?: React.ReactNode;
   dim?: string;
 }) {
+  const have = balance === undefined ? undefined : Number(balance) / 10 ** token.decimals;
   return (
     <div className="rounded-[12px] bg-[var(--paper)] p-4 shadow-[inset_0_0_0_1px_var(--line2)]">
       {label !== token.symbol && <div className="mb-1 text-[13px] text-[var(--muted)]">{label}</div>}
@@ -130,9 +149,9 @@ export function TokenBox({
       </div>
       <div className="mt-1 flex justify-between text-[12px] text-[var(--muted)]">
         <span>{dim ?? ""}</span>
-        {balance !== undefined && (
-          <button className="hover:text-[var(--ink)]" onClick={() => onChange?.(String(balance))} disabled={readOnly}>
-            Balance {fmt(balance)}
+        {have !== undefined && (
+          <button className="hover:text-[var(--ink)]" onClick={() => onChange?.(String(have))} disabled={readOnly}>
+            Balance {fmt(have)}
           </button>
         )}
       </div>

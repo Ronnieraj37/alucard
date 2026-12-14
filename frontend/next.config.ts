@@ -2,6 +2,9 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   devIndicators: { position: "bottom-left" },
+  // no generated AGENTS.md in the repository
+  agentRules: false,
+  experimental: { agentUpgrade: false },
   // NEXT_DIST_DIR lets a second dev server run beside the first (e.g. one pointed at a local fork)
   ...(process.env.NEXT_DIST_DIR ? { distDir: process.env.NEXT_DIST_DIR } : {}),
   // the hackathon deck described version 1

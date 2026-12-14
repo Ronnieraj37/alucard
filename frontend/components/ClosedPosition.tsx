@@ -6,9 +6,8 @@ import { useAccount } from "wagmi";
 import { Empty, PoolIcons, TokenIcon } from "@/components/ui";
 import { explorerTx } from "@/lib/chain";
 import { type Past, usePast } from "@/lib/history";
-import { fmt } from "@/lib/pools";
+import { dollars, fmt } from "@/lib/pools";
 
-const usd = (n: number) => `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const when = (t: number) => new Date(t * 1000).toLocaleString(undefined, { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" });
 
 /** A position that is gone: what closed it, and what its owner received. */
@@ -50,7 +49,7 @@ export default function ClosedPosition({ id }: { id: bigint }) {
                   <TokenIcon symbol={t.symbol} size={26} /> {fmt(n)} {t.symbol}
                 </li>
               ))}
-              {!p.got.length && p.usd && <li className="text-[24px] font-semibold tabular-nums leading-tight">about {usd(p.usd.received)}</li>}
+              {!p.got.length && p.usd && <li className="text-[24px] font-semibold tabular-nums leading-tight">about {dollars(p.usd.received)}</li>}
               {p.gotEth && (
                 <li className="flex items-center gap-2 text-[14px] text-[var(--ink2)]">
                   <TokenIcon symbol="ETH" /> any ETH from it went straight to the wallet
@@ -64,7 +63,7 @@ export default function ClosedPosition({ id }: { id: bigint }) {
           <dl className="flex flex-col gap-2 border-t border-[var(--line2)] pt-4 text-[13.5px]">
             {p.at && <Line k="When" v={when(p.at)} />}
             {p.rule && <Line k="What was set" v={p.rule} />}
-            {p.usd && <Line k="Taken for it" v={`${p.usd.gas < 0.005 ? "under $0.01" : usd(p.usd.gas)} for gas and ${usd(p.usd.fee)} our fee, from what it moved`} />}
+            {p.usd && <Line k="Taken for it" v={`${p.usd.gas < 0.005 ? "under $0.01" : dollars(p.usd.gas)} for gas and ${dollars(p.usd.fee)} our fee, from what it moved`} />}
           </dl>
         )}
 

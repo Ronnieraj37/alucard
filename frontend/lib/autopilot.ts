@@ -111,8 +111,6 @@ export function configOf(pool: Pool, r: Rules, range: [number, number], adv: Adv
   ]);
 }
 
-const follows = (r: Rules) => has(r.down, "follow") || has(r.up, "follow");
-
 /** The tokens a waiting rule holds (in the PoolManager, in the owner's name), which Autopilot must be able to bring back. */
 function waitTokens(pool: Pool, r: Rules): Token[] {
   if (r.plan?.where !== "wait") return [];
@@ -129,7 +127,7 @@ function waitTokens(pool: Pool, r: Rules): Token[] {
 /** Approvals a rule needs besides the one for its own position. */
 async function ruleApprovals(client: PublicClient, owner: `0x${string}`, pool: Pool, r: Rules): Promise<Step[]> {
   const steps: Step[] = [];
-  if (follows(r) && !(await client.readContract({ address: posm, abi: positionManagerAbi, functionName: "isApprovedForAll", args: [owner, pilot] })))
+  if ((has(r.down, "follow") || has(r.up, "follow")) && !(await client.readContract({ address: posm, abi: positionManagerAbi, functionName: "isApprovedForAll", args: [owner, pilot] })))
     steps.push({ label: "Let Alucard open the next range for you", why: "Re-ranging opens a new position in your name.", first: true, call: { to: posm, data: posmCall("setApprovalForAll", [pilot, true]), value: 0n } });
   for (const t of waitTokens(pool, r)) {
     const id = BigInt(t.address);
@@ -406,18 +404,18 @@ export async function remix(client: PublicClient, pool: Pool, range: [number, nu
   return { swap: null, ...mintable(sp, range, have0, have1, driftBps) };
 }
 
-/** Everything the wallet will be asked for, in order, so nobody is surprised. The same steps as open.ts takes. */
+/** Everything the wallet will be asked for, in order, so nobody is surprised. The same steps as open.ts takes;
+ * none of the calls built here is sent, so their deadline is 0. */
 export async function openAsks(client: PublicClient, o: OpenInput & { have0: bigint; have1: bigint }, batched: boolean): Promise<Ask[]> {
   if (batched) return [ASK.batch];
   const { owner, pool, mix, rules } = o;
   const asked = (steps: Step[]): Ask[] => steps.map(({ label, why, first }) => ({ label, why: why ?? "", first }));
-  const far = (await client.getBlock()).timestamp + 1200n; // only to build the calls: none of these is sent
   const park = rules ? await parkFor(client, pool, rules) : null;
   if (!mix.swap) {
     const { details } = await permit2Needs(client, owner, tokensNeeded(park ? [{ pool, ...mix }, park] : [{ pool, ...mix }]));
     // a transaction that carries ETH cannot also approve the new NFTs: those are signed for
     const nfts = rules && (pool.token0.native || park?.pool.token0.native) ? (park ? 2 : 1) : 0;
-    return [...asked(await beforeOpen(client, o, far)), ...(details.length ? [ASK.sign] : []), ...Array<Ask>(nfts).fill(ASK.signNft), rules ? ASK.openWithStrategy : ASK.open];
+    return [...asked(await beforeOpen(client, o, 0n)), ...(details.length ? [ASK.sign] : []), ...Array<Ask>(nfts).fill(ASK.signNft), rules ? ASK.openWithStrategy : ASK.open];
   }
   const needs = await swapOpenNeeds(client, owner, pool, o.have0, o.have1);
   const asks: Ask[] = [...asked(needs.steps), ...(needs.details.length ? [ASK.sign] : []), ASK.swapOpen];
@@ -425,7 +423,7 @@ export async function openAsks(client: PublicClient, o: OpenInput & { have0: big
   asks.push(...asked(await ruleApprovals(client, owner, pool, rules)));
   if (park) {
     const more = await permit2Needs(client, owner, tokensNeeded([park]));
-    asks.push(...asked([...more.steps, ...(await parkTopUp(client, owner, pool, park, far))]).filter((a) => !asks.some((b) => b.label === a.label)));
+    asks.push(...asked([...more.steps, ...(await parkTopUp(client, owner, pool, park, 0n))]).filter((a) => !asks.some((b) => b.label === a.label)));
     if (more.details.length) asks.push(ASK.sign);
     if (park.pool.token0.native) asks.push(ASK.second);
   }

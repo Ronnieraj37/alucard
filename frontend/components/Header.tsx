@@ -1,17 +1,15 @@
 "use client";
 
 import { Check, ChevronDown, Copy, Droplets, LogOut, Wallet } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { APP_NAME } from "@/lib/brand";
 import { Mark } from "@/components/Mark";
+import { useMenu } from "@/components/ui";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { type Abi } from "viem";
 import { useAccount, useDisconnect, useSwitchChain } from "wagmi";
 import { CHAIN_ID, CHAINS, type ChainId, SUPPORTED, setChain } from "@/lib/chain";
 import { useConnectWallet } from "@/lib/connect";
-import { faucetAbi } from "@/lib/generated/abis";
-import { CORE } from "@/lib/pools";
 import { useTx } from "@/lib/tx";
 
 const NAV = [
@@ -41,12 +39,6 @@ export default function Header() {
 
   // the landing page and the pitch deck have their own navigation
   if (path === "/") return null;
-
-  // One transaction: the faucet contract mints every test token to the caller.
-  const faucet = () =>
-    tx.run(async () => {
-      await tx.send("Get test tokens", { address: CORE.faucet, abi: faucetAbi as Abi, functionName: "drip", args: [] });
-    }, "Added 100 tWETH, 5 tWBTC, 500k tUSDC/tUSDT/tDAI, 20k tLINK");
 
   return (
     <header className="sticky top-0 z-30 px-2 pt-2 sm:px-3 sm:pt-3">
@@ -81,7 +73,7 @@ export default function Header() {
             }}
           />
           {isConnected && !wrongChain && (
-            <button className="btn btn-light !rounded-full max-sm:!hidden" disabled={tx.state.busy} onClick={faucet} title="Mint free test tokens: one transaction">
+            <button className="btn btn-light !rounded-full max-sm:!hidden" disabled={tx.state.busy} onClick={tx.faucet} title="Mint free test tokens: one transaction">
               <Droplets className="h-4 w-4" /> Faucet
             </button>
           )}
@@ -90,7 +82,7 @@ export default function Header() {
               <span className="hidden sm:inline">Switch to</span> {CHAINS[CHAIN_ID].short}
             </button>
           ) : isConnected ? (
-            <WalletMenu address={address!} onFaucet={faucet} busy={tx.state.busy} onDisconnect={() => disconnect()} />
+            <WalletMenu address={address!} onFaucet={tx.faucet} busy={tx.state.busy} onDisconnect={() => disconnect()} />
           ) : (
             <button className="btn btn-dark !rounded-full !py-2 max-sm:!px-3 max-sm:!text-[13px]" onClick={connectWallet}>
               Connect
@@ -101,24 +93,6 @@ export default function Header() {
       </div>
     </header>
   );
-}
-
-/** A menu under a header button: closes on a click elsewhere and on Escape. */
-function useMenu() {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const close = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && setOpen(false);
-    const key = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
-    window.addEventListener("mousedown", close);
-    window.addEventListener("keydown", key);
-    return () => {
-      window.removeEventListener("mousedown", close);
-      window.removeEventListener("keydown", key);
-    };
-  }, [open]);
-  return { open, setOpen, ref };
 }
 
 /** The connected wallet: its address, test tokens, and disconnecting (never by accident with the first tap). */

@@ -11,6 +11,7 @@ import type { AssistantReply, Turn } from "@/lib/assistant";
 import type { Pool } from "@/lib/pools";
 import type { Rules } from "@/lib/rules";
 
+const speech = (w = window as unknown as { SpeechRecognition?: SpeechCtor; webkitSpeechRecognition?: SpeechCtor }) => w.SpeechRecognition ?? w.webkitSpeechRecognition;
 type SpeechCtor = new () => {
   lang: string;
   interimResults: boolean;
@@ -63,8 +64,7 @@ export default function Assistant({
   const input = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
-    const w = window as unknown as { SpeechRecognition?: SpeechCtor; webkitSpeechRecognition?: SpeechCtor };
-    setCanSpeak(!!(w.SpeechRecognition ?? w.webkitSpeechRecognition));
+    setCanSpeak(!!speech());
     input.current?.focus();
   }, []);
   useEffect(() => {
@@ -133,8 +133,7 @@ export default function Assistant({
   }
 
   function speak() {
-    const w = window as unknown as { SpeechRecognition?: SpeechCtor; webkitSpeechRecognition?: SpeechCtor };
-    const C = w.SpeechRecognition ?? w.webkitSpeechRecognition;
+    const C = speech();
     if (!C) return;
     if (listening) return rec.current?.stop();
     const r = new C();

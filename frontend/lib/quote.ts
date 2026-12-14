@@ -70,12 +70,7 @@ export function hopsOf(q: Quote) {
 
 /** The swap itself, at no worse than `min`. The router needs an allowance for `tokenIn` (unless it is ETH). */
 export function swapCall(q: Quote, min: bigint, to: `0x${string}`, deadline: bigint): Call {
-  const value = q.tokenIn.native ? q.amountIn : 0n;
-  if (q.path.length === 1) {
-    const p = q.path[0];
-    const args = [q.amountIn, min, same(q.tokenIn, p.token0), p.key, "0x", to, deadline];
-    return { to: CORE.swapRouter, data: encodeFunctionData({ abi: routerAbi as Abi, functionName: "swapExactTokensForTokens", args }), value };
-  }
-  const args = [q.amountIn, min, q.tokenIn.address, hopsOf(q), to, deadline];
-  return { to: CORE.swapRouter, data: encodeFunctionData({ abi: routerAbi as Abi, functionName: "swapExactTokensForTokens", args }), value };
+  const [p] = q.path;
+  const way = q.path.length === 1 ? [same(q.tokenIn, p.token0), p.key, "0x"] : [q.tokenIn.address, hopsOf(q)];
+  return { to: CORE.swapRouter, data: encodeFunctionData({ abi: routerAbi as Abi, functionName: "swapExactTokensForTokens", args: [q.amountIn, min, ...way, to, deadline] }), value: q.tokenIn.native ? q.amountIn : 0n };
 }

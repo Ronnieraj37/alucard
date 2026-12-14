@@ -10,8 +10,8 @@ import { Empty, PoolIcons, TxLine } from "@/components/ui";
 import { autopilotAbi } from "@/lib/generated/abis";
 import { useFinished } from "@/lib/history";
 import { type Position, usePortfolio } from "@/lib/positions";
-import { CORE, fmt, maxUsable, minUsable, priceRange } from "@/lib/pools";
-import { type LaneId, atPrices, describeLane } from "@/lib/rules";
+import { CORE, fmt, isFull, priceRange } from "@/lib/pools";
+import { LANES, atPrices, describeLane } from "@/lib/rules";
 import { useConnectWallet } from "@/lib/connect";
 import { useTx } from "@/lib/tx";
 
@@ -177,7 +177,7 @@ const short = (n: number) => `$${n.toLocaleString("en-US", { maximumFractionDigi
 
 function Row({ p, as }: { p: Position; as: string | null }) {
   const r = p.rule;
-  const full = p.tickLower === minUsable(p.pool.key.tickSpacing) && p.tickUpper === maxUsable(p.pool.key.tickSpacing);
+  const full = isFull(p.pool, p.tickLower, p.tickUpper);
   const [lo, hi] = priceRange(p.pool, p.tickLower, p.tickUpper);
   const inRange = p.tick >= p.tickLower && p.tick < p.tickUpper;
   // one status, the one that matters most
@@ -192,7 +192,7 @@ function Row({ p, as }: { p: Position; as: string | null }) {
           : inRange
             ? { t: "In range", c: "sage" }
             : { t: "Out of range", c: "amber" };
-  const text = r && (["down", "up"] as LaneId[]).map((l) => describeLane(p.pool, l, r.rules[l], r.rules.plan)).filter(Boolean)[0];
+  const text = r && LANES.map((l) => describeLane(p.pool, l, r.rules[l], r.rules.plan)).find(Boolean);
   return (
     <Link href={`/pool/${p.id}${as ? `?as=${as}` : ""}`}>
       <div className="row">
@@ -201,7 +201,7 @@ function Row({ p, as }: { p: Position; as: string | null }) {
           <div className="text-[14px] font-medium text-[var(--ink)]">
             {p.pool.base.symbol} / {p.pool.quote.symbol} <span className="font-normal text-[var(--muted)]">{p.pool.key.fee / 10_000}%</span>
           </div>
-          <div className="truncate text-[12.5px] text-[var(--muted)]">{text ? atPrices(p.pool, text, [lo, hi]) : (full ? "Full range" : `${fmt(lo)} – ${fmt(hi)} ${p.pool.quote.symbol}`)}</div>
+          <div className="truncate text-[12.5px] text-[var(--muted)]">{text ? atPrices(p.pool, text, [lo, hi]) : full ? "Full range" : `${fmt(lo)} – ${fmt(hi)} ${p.pool.quote.symbol}`}</div>
         </div>
         {p.usd !== null && <span className="text-[13.5px] tabular-nums text-[var(--ink2)]">{short(p.usd)}</span>}
         <span className={`pill ${status.c}`}>{status.t}</span>

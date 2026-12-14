@@ -14,6 +14,7 @@ import { ACT, ADD_CENTERED, ADD_SAME, CHECK, COMBINE, LEG, type Leg, type Side, 
 export type { Side } from "./side";
 
 export type LaneId = "down" | "up"; // base price falls / rises
+export const LANES: LaneId[] = ["down", "up"];
 
 export type TriggerKind = "leave" | "price" | "otherPool" | "chainlink" | "timer" | "trail" | "fees" | "apr" | "card";
 export type Trigger = {
@@ -254,7 +255,7 @@ function encodeTrigger(c: Ctx, laneId: LaneId, t: Trigger): Cond {
   return { checker: CHECK.TIME, value: Math.max(1, Math.round((t.hours ?? 24) * 60)), checkPool: 0 };
 }
 
-function encodeLane(c: Ctx, lane: Lane, laneId: LaneId, slot: Slot): Side {
+function encodeLane(c: Ctx, lane: Lane, laneId: LaneId): Side {
   const s = offSide();
   if (!live(lane)) return s;
   const p = c.own;
@@ -331,8 +332,7 @@ function encodeLane(c: Ctx, lane: Lane, laneId: LaneId, slot: Slot): Side {
 function encodeLanes(c: Ctx, lanes: { down: Lane; up: Lane }): { lower: Side; upper: Side } {
   const out = { lower: offSide(), upper: offSide() };
   const slots = slotsOf(c.own, lanes, c.watch);
-  if (live(lanes.down)) out[slots.down] = encodeLane(c, lanes.down, "down", slots.down);
-  if (live(lanes.up)) out[slots.up] = encodeLane(c, lanes.up, "up", slots.up);
+  for (const l of LANES) if (live(lanes[l])) out[slots[l]] = encodeLane(c, lanes[l], l);
   return out;
 }
 
@@ -398,14 +398,6 @@ export function encodeRules(p: Pool, r: Rules, range: [number, number] = [0, 0])
   return out;
 }
 
-/** Encode the live leg's lanes for updateOrder: the position's rules, or the "come back" lanes while it is moved. */
-export function encodeLive(home: Pool, r: Rules, liveIsHome: boolean, range?: [number, number]): { lower: bigint; upper: bigint } {
-  r = materialize(home, r, range);
-  const c = liveIsHome ? homeCtx(home, r.plan) : awayCtx(home, r.plan!);
-  const sides = encodeLanes(c, liveIsHome ? r : r.plan!.back);
-  return { lower: encodeSide(sides.lower), upper: encodeSide(sides.upper) };
-}
-
 // ---------------------------------------------------------------- decode
 
 function decodeTrigger(c: Ctx, laneId: LaneId, checker: number, value: number, checkPool: number): Trigger {
@@ -433,7 +425,7 @@ function decodeTrigger(c: Ctx, laneId: LaneId, checker: number, value: number, c
   return { kind: "timer", hours: round2(value / 60) };
 }
 
-function decodeLane(c: Ctx, s: Side, upper: boolean, laneId: LaneId): Lane {
+function decodeLane(c: Ctx, s: Side, laneId: LaneId): Lane {
   const lane = emptyLane();
   if (s.checker === CHECK.OFF) return lane;
   const p = c.own;
@@ -504,8 +496,8 @@ function decodeLanes(c: Ctx, lower: Side, upper: Side): { down: Lane; up: Lane }
     loLane = byOrientation(false);
     upLane = byOrientation(true);
   }
-  r[loLane] = decodeLane(c, lower, false, loLane);
-  r[upLane] = decodeLane(c, upper, true, upLane);
+  r[loLane] = decodeLane(c, lower, loLane);
+  r[upLane] = decodeLane(c, upper, upLane);
   return r;
 }
 
@@ -518,7 +510,6 @@ export function decodeStrategy(home: Pool, livePool: number, lowerWord: bigint, 
   const upper = decodeSide(upperWord);
   if (!plan || plan.here.kind === LEG.NONE) return { rules: decodeLanes(homeCtx(home), lower, upper), liveIsHome: true };
   const liveIsHome = atHome ?? (plan.here.kind !== LEG.IDLE && livePool === home.index);
-  const homeLeg = liveIsHome ? plan.here : plan.there;
   const awayLeg = liveIsHome ? plan.there : plan.here;
   const parkPool = poolByIndex(awayLeg.poolIndex);
   const pb: PlanB = {
@@ -853,7 +844,7 @@ export const atPrices = (p: Pool, text: string, [lo, hi]: [number, number]) =>
 
 /** "Comes back when …" lines of a move. */
 export function describeBack(p: Pool, plan: PlanB): string[] {
-  return (["down", "up"] as LaneId[])
+  return LANES
     .filter((id) => live(plan.back[id]))
     .map((id) => `${describeWhen(p, id, plan.back[id])}: come back into the same range.`);
 }

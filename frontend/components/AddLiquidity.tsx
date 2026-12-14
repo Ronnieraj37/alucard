@@ -3,22 +3,25 @@
 import { useQuery } from "@tanstack/react-query";
 import { ArrowRightLeft, ChevronDown, CircleCheck, Droplets, Fuel, Pencil } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
-import { type Abi, type PublicClient } from "viem";
+import { useEffect, useState } from "react";
+import { type PublicClient } from "viem";
 import { useAccount, usePublicClient, useReadContract } from "wagmi";
 import StrategyEditor from "@/components/StrategyEditor";
 import { AskList, AskPreview, Menu, PoolIcons, TokenBox, TxLine } from "@/components/ui";
 import { openAsks, remix, runCostNow, smallestSensible, suggestMaxCost, usdOf } from "@/lib/autopilot";
 import { CHAIN_ID } from "@/lib/chain";
-import { faucetAbi, ruleBookAbi } from "@/lib/generated/abis";
+import { ruleBookAbi } from "@/lib/generated/abis";
 import { planMix } from "@/lib/mix";
 import { useOpenPosition } from "@/lib/open";
 import {
   CORE,
   MIN_POSITION_USD,
   POOLS,
+  type Pool,
+  dollars,
   floorTo,
   fmt,
+  isFull,
   liquidityFor,
   maxUsable,
   minUsable,
@@ -31,7 +34,7 @@ import {
   toRaw,
 } from "@/lib/pools";
 import { routeLabel } from "@/lib/quote";
-import { type Advanced, type LaneId, type Rules, DEFAULT_ADVANCED, TEMPLATES, allErrors, atPrices, backLaneOf, describeLane, emptyRules, has, isValid, laneTitle, validate, whenClause } from "@/lib/rules";
+import { type Advanced, type Rules, DEFAULT_ADVANCED, LANES, TEMPLATES, allErrors, atPrices, backLaneOf, describeLane, emptyRules, has, isValid, laneTitle, validate, whenClause } from "@/lib/rules";
 import { useConnectWallet } from "@/lib/connect";
 import { useTokenBalance, useTx } from "@/lib/tx";
 
@@ -65,7 +68,7 @@ export default function AddLiquidity() {
     if (tick !== undefined && preset) setTicks(rangeAround(pool, tick, preset === "full" ? "full" : Number(preset)));
   }, [tick === undefined, preset, poolIndex]); // eslint-disable-line react-hooks/exhaustive-deps
   const [tl, tu] = ticks ?? [0, 0];
-  const full = !!ticks && tl === minUsable(pool.key.tickSpacing) && tu === maxUsable(pool.key.tickSpacing);
+  const full = !!ticks && isFull(pool, tl, tu);
   const [lo, hi] = ticks ? priceRange(pool, tl, tu) : [0, 0];
 
   const setPrice = (which: "lo" | "hi", text: string) => {
@@ -135,7 +138,6 @@ export default function AddLiquidity() {
     enabled: entered && !!ticks && tl < tu && !!client,
     staleTime: 10_000,
     refetchInterval: 20_000,
-    placeholderData: (x) => x,
     queryFn: async () => {
       const mix = swaps ? await planMix(client, pool, [tl, tu], raw0, raw1) : await remix(client, pool, [tl, tu], raw0, raw1);
       const human = (raw: bigint, t: typeof pool.token0) => Number(raw) / 10 ** t.decimals;
@@ -153,18 +155,16 @@ export default function AddLiquidity() {
   });
   const m = entered ? plan.data : undefined;
   // ---------------- strategy (optional)
-  const [rulesOn, setRulesOn] = useState(false);
   const [rules, setRules] = useState<Rules>(emptyRules());
   const [advanced, setAdvanced] = useState<Advanced>(DEFAULT_ADVANCED);
   const [editor, setEditor] = useState(false);
   const hasRules = !!rules.down.trigger || !!rules.up.trigger;
   // the range can change after the strategy was set (a move coming back "into this range", say): check again
-  const ruleCheck = rulesOn && hasRules ? validate(pool, rules, [tl, tu]) : null;
+  const ruleCheck = hasRules ? validate(pool, rules, [tl, tu]) : null;
   const ruleProblem = ruleCheck && !isValid(ruleCheck) ? allErrors(ruleCheck)[0] : null;
   const [quick, setQuick] = useState<string | null>(null);
   useEffect(() => {
     setRules(emptyRules());
-    setRulesOn(false);
     setQuick(null);
   }, [poolIndex]);
   /** A one-tap strategy for this pair and range; null where it makes no sense (leaving a full range, say). */
@@ -175,19 +175,18 @@ export default function AddLiquidity() {
   const pickQuick = (id: string | null) => {
     setQuick(id);
     setRules((id && quickRules(id)) || emptyRules());
-    setRulesOn(!!id);
   };
 
   // ---------------- what its runs cost, and the limit the user signs
-  const cost = useQuery({ queryKey: ["run-cost", JSON.stringify(rules)], enabled: rulesOn && hasRules && !!client, staleTime: 30_000, queryFn: () => runCostNow(client, rules) });
+  const cost = useQuery({ queryKey: ["run-cost", JSON.stringify(rules)], enabled: hasRules && !!client, staleTime: 30_000, queryFn: () => runCostNow(client, rules) });
   const maxCost = advanced.maxCostUsd || suggestMaxCost(cost.data ?? 0);
-  const tooSmall = rulesOn && hasRules && !!m && m.usdUsed < MIN_POSITION_USD;
-  const thin = rulesOn && hasRules && !!m && !tooSmall && cost.data !== undefined && m.usdUsed < smallestSensible(cost.data);
+  const tooSmall = hasRules && !!m && m.usdUsed < MIN_POSITION_USD;
+  const thin = hasRules && !!m && !tooSmall && cost.data !== undefined && m.usdUsed < smallestSensible(cost.data);
 
   // ---------------- submit
   const tx = useTx();
   const { open, attach } = useOpenPosition(tx);
-  const withRules = rulesOn && hasRules ? rules : undefined;
+  const withRules = hasRules ? rules : undefined;
   // a position that is open while its strategy still waits for its confirmation, with what was chosen for it
   const [opened, setOpened] = useState<{ id: bigint; order: Parameters<typeof attach>[1] } | null>(null);
   const [finishing, setFinishing] = useState(false);
@@ -223,11 +222,10 @@ export default function AddLiquidity() {
             ? swaps
               ? "Finding the best swap…"
               : "One moment…"
-            : rulesOn
+            : hasRules
               ? "Open with this strategy"
               : "Open position";
   const broke = isConnected && balBase !== undefined && balQuote !== undefined && balBase === 0n && balQuote === 0n;
-  const drip = () => tx.run(() => tx.send("Get test tokens", { address: CORE.faucet, abi: faucetAbi as Abi, functionName: "drip", args: [] }), "Test tokens sent to your wallet");
 
   if (opened && (finishing || !tx.state.busy))
     return (
@@ -265,11 +263,7 @@ export default function AddLiquidity() {
         <div>
           <div className="label mb-2">Pair</div>
           <button className="flex w-full items-center gap-3 rounded-[12px] border border-[var(--line)] px-3 py-2.5 hover:border-[var(--ink)]" onClick={() => setPoolMenu(true)}>
-            <PoolIcons pool={pool} />
-            <span className="font-semibold">
-              {pool.base.symbol} / {pool.quote.symbol}
-            </span>
-            <span className="rounded bg-[var(--line2)] px-1.5 py-0.5 text-[12px] font-semibold">{pool.key.fee / 10_000}%</span>
+            {poolRow(pool)}
             <ChevronDown className="ml-auto h-4 w-4 text-[var(--muted)]" />
           </button>
           <div className="mt-1.5 text-[12px] text-[var(--muted)]">
@@ -309,22 +303,25 @@ export default function AddLiquidity() {
             <span className="text-[12px] text-[var(--muted)]">Optional</span>
           </div>
           <div className="flex flex-wrap gap-1.5">
-            <button className="chip tap" data-on={!rulesOn} onClick={() => pickQuick(null)}>
+            <button className="chip tap" data-on={!hasRules} onClick={() => pickQuick(null)}>
               Nothing
             </button>
-            {QUICK.map(([id, name]) => (
-              <button key={id} className="chip tap" data-on={rulesOn && quick === id} disabled={!quickRules(id)} title={quickRules(id) ? undefined : "Not for this range"} onClick={() => pickQuick(id)}>
-                {name}
-              </button>
-            ))}
-            <button className="chip tap" data-on={rulesOn && hasRules && quick === null} disabled={!ticks} onClick={() => setEditor(true)}>
+            {QUICK.map(([id, name]) => {
+              const fits = !!quickRules(id);
+              return (
+                <button key={id} className="chip tap" data-on={quick === id} disabled={!fits} title={fits ? undefined : "Not for this range"} onClick={() => pickQuick(id)}>
+                  {name}
+                </button>
+              );
+            })}
+            <button className="chip tap" data-on={hasRules && quick === null} disabled={!ticks} onClick={() => setEditor(true)}>
               <Pencil className="mr-1 inline h-3 w-3" />
-              {rulesOn && hasRules ? (quick ? "Change it" : "My own: edit") : "Build my own"}
+              {hasRules ? (quick ? "Change it" : "My own: edit") : "Build my own"}
             </button>
           </div>
-          {rulesOn && hasRules && (
+          {hasRules && (
             <div className="mt-2 flex flex-col gap-1 rounded-[12px] bg-[var(--line2)] p-3">
-              {(["down", "up"] as LaneId[]).map((lane) => {
+              {LANES.map((lane) => {
                 const text = describeLane(pool, lane, rules[lane], rules.plan);
                 const back = rules.plan && has(rules[lane], "move") ? rules.plan.back[backLaneOf(lane)] : null;
                 return text ? (
@@ -355,13 +352,13 @@ export default function AddLiquidity() {
           <div className="mb-0.5 flex items-center justify-between">
             <div className="label">Deposit</div>
             {(broke || short) && (
-              <button className="flex items-center gap-1 text-[12px] font-medium text-[var(--ink)] underline-offset-2 hover:underline" onClick={drip} disabled={tx.state.busy}>
+              <button className="flex items-center gap-1 text-[12px] font-medium text-[var(--ink)] underline-offset-2 hover:underline" onClick={tx.faucet} disabled={tx.state.busy}>
                 <Droplets className="h-3.5 w-3.5" /> Get test tokens
               </button>
             )}
           </div>
-          {only !== "quote" && <TokenBox label={pool.base.symbol} token={pool.base} value={texts.base} onChange={(t) => type("base", t)} balance={num(balBase, pool.base.decimals)} />}
-          {only !== "base" && <TokenBox label={pool.quote.symbol} token={pool.quote} value={texts.quote} onChange={(t) => type("quote", t)} balance={num(balQuote, pool.quote.decimals)} />}
+          {only !== "quote" && <TokenBox label={pool.base.symbol} token={pool.base} value={texts.base} onChange={(t) => type("base", t)} balance={balBase} />}
+          {only !== "base" && <TokenBox label={pool.quote.symbol} token={pool.quote} value={texts.quote} onChange={(t) => type("quote", t)} balance={balQuote} />}
           {only && <p className="px-1 text-[12px] text-[var(--muted)]">At today&apos;s price, this range holds only {only === "base" ? pool.base.symbol : pool.quote.symbol}.</p>}
           {lacks && (
             <p className="px-1 text-[12px] text-[var(--muted)]">
@@ -406,7 +403,7 @@ export default function AddLiquidity() {
 
         <button
           className="btn btn-dark w-full !rounded-[14px] !py-3.5 !text-[15px]"
-          disabled={isConnected && (!m || short || tx.state.busy || tooSmall || (rulesOn && (!hasRules || !!ruleProblem)))}
+          disabled={isConnected && (!m || short || tx.state.busy || tooSmall || !!ruleProblem)}
           onClick={isConnected ? submit : connectWallet}
         >
           {tx.state.busy ? (tx.state.list && tx.state.list.asks.length > 1 ? `Step ${tx.state.list.at + 1} of ${tx.state.list.asks.length}` : tx.state.message) : buttonText}
@@ -426,15 +423,7 @@ export default function AddLiquidity() {
             setOwn(false);
             setPoolMenu(false);
           }}
-          render={(p) => (
-            <>
-              <PoolIcons pool={p} />
-              <span className="font-semibold">
-                {p.base.symbol} / {p.quote.symbol}
-              </span>
-              <span className="rounded bg-[var(--line2)] px-1.5 py-0.5 text-[12px] font-semibold">{p.key.fee / 10_000}%</span>
-            </>
-          )}
+          render={poolRow}
         />
       )}
 
@@ -450,15 +439,11 @@ export default function AddLiquidity() {
           tick={tick}
           saveLabel="Use this strategy"
           range={full ? { full: true } : { loPct: (lo / price - 1) * 100, hiPct: (hi / price - 1) * 100 }}
-          onClose={() => {
-            setEditor(false);
-            if (!hasRules) setRulesOn(false);
-          }}
+          onClose={() => setEditor(false)}
           onSave={(r, a) => {
             setRules(r);
             setQuick(null);
             setAdvanced(a);
-            setRulesOn(true);
             setEditor(false);
           }}
         />
@@ -466,6 +451,16 @@ export default function AddLiquidity() {
     </div>
   );
 }
+
+const poolRow = (p: Pool) => (
+  <>
+    <PoolIcons pool={p} />
+    <span className="font-semibold">
+      {p.base.symbol} / {p.quote.symbol}
+    </span>
+    <span className="rounded bg-[var(--line2)] px-1.5 py-0.5 text-[12px] font-semibold">{p.key.fee / 10_000}%</span>
+  </>
+);
 
 function PriceBox({ label, value, quote, base, onCommit }: { label: string; value: number | string; quote: string; base: string; onCommit: (t: string) => void }) {
   const shown = typeof value === "number" ? (value >= 1000 ? value.toFixed(2) : String(Number(value.toPrecision(6)))) : value;
@@ -489,9 +484,8 @@ function PriceBox({ label, value, quote, base, onCommit }: { label: string; valu
 }
 
 /** Dollars, with enough digits to say something about a small cost. */
-const usd = (n: number) => (n === 0 ? "$0" : n < 0.005 ? `$${n.toPrecision(1)}` : `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
+const usd = (n: number) => (n === 0 ? "$0" : n < 0.005 ? `$${n.toPrecision(1)}` : dollars(n));
 
-const num = (raw: bigint | undefined, decimals: number) => (raw === undefined ? undefined : Number(raw) / 10 ** decimals);
 function trim(n: number) {
   if (!isFinite(n)) return "";
   if (n === 0) return "0";

@@ -47,7 +47,7 @@ import { useBytecode, useReadContract, useStorageAt } from "wagmi";
 import { CHAIN_ID, CHAINS, explorerAddress } from "@/lib/chain";
 import Assistant from "@/components/Assistant";
 import Backtest, { type BacktestRange } from "@/components/Backtest";
-import { Field, PoolIcons, Suffix } from "@/components/ui";
+import { Field, PoolIcons, Suffix, useMenu } from "@/components/ui";
 import { ruleBookAbi } from "@/lib/generated/abis";
 import { CORE, type Pool, fmt, poolByIndex, priceAtTick } from "@/lib/pools";
 import {
@@ -75,6 +75,7 @@ import {
   get,
   has,
   isValid,
+  LANES,
   laneTitle,
   newPlan,
   outside,
@@ -404,7 +405,7 @@ export default function StrategyEditor(p: StrategyEditorProps) {
               </div>
             ) : (
               <div className="flex flex-col gap-2 text-[13.5px] leading-relaxed text-[var(--ink2)]">
-                {(["down", "up"] as LaneId[]).map((lane) => (
+                {LANES.map((lane) => (
                   <Sentence key={lane} pool={pool} lane={lane} rules={rules} rangeLabel={p.rangeLabel} />
                 ))}
               </div>
@@ -448,7 +449,7 @@ export default function StrategyEditor(p: StrategyEditorProps) {
           </div>
           <div className="fl-split" aria-hidden="true" />
           <div className="fl-lanes">
-            {(["down", "up"] as LaneId[]).map((lane) => (
+            {LANES.map((lane) => (
               <Column key={lane} {...lanesProps(lane)} />
             ))}
           </div>
@@ -506,14 +507,7 @@ function Pop({
   iconOnly?: boolean;
   children: React.ReactNode;
 }) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const away = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && setOpen(false);
-    window.addEventListener("mousedown", away);
-    return () => window.removeEventListener("mousedown", away);
-  }, [open]);
+  const { open, setOpen, ref } = useMenu();
   return (
     <div ref={ref} className="relative">
       <button
@@ -539,14 +533,7 @@ function Pop({
 
 /** The template list in the top bar: a quiet button and a menu. */
 function TemplatesMenu({ items, current, onPick }: { items: { id: string; name: string; hint: string }[]; current: string; onPick: (id: string) => void }) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const away = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && setOpen(false);
-    window.addEventListener("mousedown", away);
-    return () => window.removeEventListener("mousedown", away);
-  }, [open]);
+  const { open, setOpen, ref } = useMenu();
   return (
     <div ref={ref} className="relative shrink-0">
       <button className="ed-ghost" onClick={() => setOpen((o) => !o)} aria-haspopup="menu" aria-expanded={open} aria-label="Templates" title="Templates">

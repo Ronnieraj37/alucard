@@ -39,14 +39,8 @@ export function mintable(sp: number, range: [number, number], have0: bigint, hav
   return { liquidity: BigInt(Math.max(0, Math.floor(L * (1 - 1e-9)))), max0: have0, max1: have1, use0: big(a0), use1: big(a1) };
 }
 
-/** The pool's price after a swap of `amountIn` (before its fee) through its current liquidity. */
-function after(s: State, pool: Pool, in0: boolean, amountIn: number): number {
-  const x = amountIn * (1 - pool.key.fee / 1e6);
-  return in0 ? 1 / (1 / s.sp + x / s.L) : s.sp + x / s.L;
-}
-
-/** The same, measured: what Uniswap pays for the next 1% of the swap is the price it ends at. A thin pool holds less away
- * from today's price, so the simple formula above is far off there. Amounts too small to measure keep the formula. */
+/** The pool's price after a swap, measured: what Uniswap pays for the next 1% of it is the price it ends at. A thin pool
+ * holds less away from today's price, so the formula is far off there; only amounts too small to measure use it. */
 async function priceAfter(client: PublicClient, s: State, pool: Pool, q: Quote): Promise<number> {
   const at = q.path.indexOf(pool);
   if (at < 0) return s.sp; // the swap does not touch this pool
@@ -56,8 +50,12 @@ async function priceAfter(client: PublicClient, s: State, pool: Pool, q: Quote):
   const in0 = tokenIn.address === pool.token0.address;
   const more = amountIn / 100n;
   const [a, b] = await Promise.all([quoteRoute(client, [pool], tokenIn, amountIn), quoteRoute(client, [pool], tokenIn, amountIn + more)]);
-  if (!a || !b || b.out - a.out < 100_000n || more < 100_000n) return after(s, pool, in0, Number(amountIn));
-  const rate = Number(b.out - a.out) / (Number(more) * (1 - pool.key.fee / 1e6));
+  const kept = 1 - pool.key.fee / 1e6; // of what goes in, after the pool's fee
+  if (!a || !b || b.out - a.out < 100_000n || more < 100_000n) {
+    const x = (Number(amountIn) * kept) / s.L;
+    return in0 ? 1 / (1 / s.sp + x) : s.sp + x;
+  }
+  const rate = Number(b.out - a.out) / (Number(more) * kept);
   return Math.sqrt(in0 ? rate : 1 / rate);
 }
 
@@ -101,11 +99,10 @@ export async function planMix(client: PublicClient, pool: Pool, range: [number, 
     q = better;
     sp = await priceAfter(client, s, pool, q);
   }
-  const [n0, n1] = in0 ? [have0 - q.amountIn, have1 + q.out] : [have0 + q.out, have1 - q.amountIn];
   // what the swap gives can be a little less than quoted: plan the mint with the least it may give
   const min = minOut(q.out, o.slippageBps);
   const least = q.out - (q.out * BigInt(Math.min(5, o.slippageBps))) / 10_000n;
-  const [m0, m1] = in0 ? [n0, n1 - (q.out - least)] : [n0 - (q.out - least), n1];
+  const [m0, m1] = in0 ? [have0 - q.amountIn, have1 + least] : [have0 + least, have1 - q.amountIn];
   const mint = mintable(sp, range, m0, m1, o.driftBps);
   return mint.liquidity > plain.liquidity ? { swap: { ...q, min }, ...mint } : plain;
 }

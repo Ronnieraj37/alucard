@@ -18,7 +18,6 @@ import { useConnectWallet } from "@/lib/connect";
 import { useTokenBalance, useTx } from "@/lib/tx";
 
 const tradable = (t: Token) => TOKENS.filter((x) => x.address !== t.address && routes(t, x).length > 0);
-const sym = (s: string) => s;
 
 export default function Swap() {
   const [mode, setMode] = useState<"swap" | "limit">("swap");
@@ -90,13 +89,13 @@ function MarketSwap() {
 
   return (
     <div className="card flex flex-col gap-1 p-2">
-      <TokenBox label="You pay" token={tokIn} value={amount} onChange={setAmount} balance={num(balIn, tokIn.decimals)} right={<TokenPill token={tokIn} onClick={() => setMenu("in")} />} />
+      <TokenBox label="You pay" token={tokIn} value={amount} onChange={setAmount} balance={balIn} right={<TokenPill token={tokIn} onClick={() => setMenu("in")} />} />
       <div className="relative z-10 -my-3 flex justify-center">
         <button className="grid h-9 w-9 place-items-center rounded-[12px] border-4 border-[#0b0d2a] bg-[var(--white2)] text-[var(--ink2)] transition-colors hover:bg-[var(--steel)] hover:text-white" onClick={flip}>
           <ArrowDown className="h-4 w-4" />
         </button>
       </div>
-      <TokenBox label="You receive" token={tokOut} value={out ? trim(out) : ""} readOnly balance={num(balOut, tokOut.decimals)} right={<TokenPill token={tokOut} onClick={() => setMenu("out")} />} />
+      <TokenBox label="You receive" token={tokOut} value={out ? trim(out) : ""} readOnly balance={balOut} right={<TokenPill token={tokOut} onClick={() => setMenu("out")} />} />
       {chosen && amt > 0 && (
         <div className="flex flex-col gap-1 px-3 py-2 text-[12px] text-[var(--muted)]">
           <div className="flex justify-between">
@@ -241,9 +240,7 @@ function LimitOrder() {
     <div className="card flex flex-col gap-2 p-2">
       <div className="rounded-[16px] bg-[var(--line2)] p-4">
         <div className="flex items-center justify-between text-[13px] text-[var(--muted)]">
-          <span>
-            When 1 {sym(sell.symbol)} is worth
-          </span>
+          <span>When 1 {sell.symbol} is worth</span>
           <button className="text-[var(--ink)] hover:underline" onClick={() => setPriceText(trim(market))}>
             Market {fmt(market)}
           </button>
@@ -260,7 +257,7 @@ function LimitOrder() {
           ))}
         </div>
       </div>
-      <TokenBox label="Sell" token={sell} value={amount} onChange={setAmount} balance={num(bal, sell.decimals)} right={<TokenPill token={sell} onClick={() => setMenu(true)} />} />
+      <TokenBox label="Sell" token={sell} value={amount} onChange={setAmount} balance={bal} right={<TokenPill token={sell} onClick={() => setMenu(true)} />} />
       <div className="relative z-10 -my-4 flex justify-center">
         <button className="grid h-9 w-9 place-items-center rounded-[12px] border-4 border-[#0b0d2a] bg-[var(--white2)] text-[var(--ink2)] transition-colors hover:bg-[var(--steel)] hover:text-white" onClick={() => { setSellBase(!sellBase); setPriceText(""); }}>
           <ArrowDown className="h-4 w-4" />
@@ -363,7 +360,6 @@ function MyLimitOrders() {
   );
 }
 
-const num = (raw: bigint | undefined, decimals: number) => (raw === undefined ? undefined : Number(raw) / 10 ** decimals);
 function trim(n: number) {
   if (!isFinite(n) || n === 0) return "";
   return n >= 1 ? String(Number(n.toPrecision(7))) : String(Number(n.toPrecision(5)));

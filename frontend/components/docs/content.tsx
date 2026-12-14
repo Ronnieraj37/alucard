@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowLeftRight, Bot, FlaskConical, KeyRound, Layers, ShieldCheck, Sparkles, Target, Wallet, Waypoints } from "lucide-react";
+import { ArrowLeftRight, Bot, FlaskConical, KeyRound, Layers, ShieldCheck, Target, Wallet, Waypoints } from "lucide-react";
 import Link from "next/link";
 import { DEPLOYMENTS } from "@/lib/deployments";
 import { POOLS } from "@/lib/pools";

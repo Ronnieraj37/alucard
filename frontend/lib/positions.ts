@@ -2,17 +2,16 @@
 
 // The user's Uniswap v4 positions: the NFTs in their wallet, whether they were opened here or not, and the rule on each.
 import { useQuery } from "@tanstack/react-query";
-import { type PublicClient, encodePacked, keccak256, encodeAbiParameters } from "viem";
+import { type PublicClient, encodeAbiParameters, encodePacked, keccak256, toFunctionSelector } from "viem";
 import { usePublicClient } from "wagmi";
 import { poolManagerAbi, positionManagerAbi } from "./abis-extra";
 import { CHAIN_ID, rpcUrl } from "./chain";
 import { errorName } from "./errors";
 import { autopilotAbi, pricesAbi, ruleBookAbi } from "./generated/abis";
 import { getLogsSince } from "./logs";
-import { CORE, type Pool, type Token, ZERO, amountsFor, makePool, poolByIndex, priceAtTick, rememberPool, sqrtFromX96, tokenByAddress } from "./pools";
+import { CORE, type Pool, TOKENS, type Token, ZERO, amountsFor, makePool, poolByIndex, priceAtTick, rememberPool, sqrtFromX96, tokenByAddress } from "./pools";
 import { type Advanced, type ChainPlan, type Lane, type LaneId, type Rules, decodeStrategy, legPools, markBackIn, slotsOf, withCondition } from "./rules";
 import { CHECK, LEG, decodeSide } from "./side";
-import { toFunctionSelector } from "viem";
 import { HUMAN_ERRORS } from "./human";
 
 /** Where a rule's money is now: in its position, waiting as plain tokens, or in the rule's second position. */
@@ -60,10 +59,7 @@ const pilot = { address: CORE.autopilot, abi: autopilotAbi } as const;
 const book = { address: CORE.ruleBook, abi: ruleBookAbi } as const;
 const posm = { address: CORE.positionManager, abi: positionManagerAbi } as const;
 
-const s24 = (x: bigint) => {
-  const v = Number(x & 0xffffffn);
-  return v >= 0x800000 ? v - 0x1000000 : v;
-};
+const s24 = (x: bigint) => Number(BigInt.asIntN(24, x));
 
 // the Autopilot's reasons (`whyNot`) that are not simply "its condition is not true"
 const SELECTOR = Object.fromEntries(autopilotAbi.filter((x) => x.type === "error").map((x) => [toFunctionSelector(`${x.name}(${(x.inputs as readonly { type: string }[]).map((i) => i.type).join(",")})`), x.name]));
@@ -104,12 +100,12 @@ const unique = (ids: bigint[]) => [...new Set(ids)].sort((a, b) => (b > a ? 1 : 
 // ------------------------------------------------------------------ one position
 
 type RawKey = { currency0: `0x${string}`; currency1: `0x${string}`; fee: number; tickSpacing: number; hooks: `0x${string}` };
+const poolId = (k: RawKey) =>
+  keccak256(encodeAbiParameters([{ type: "address" }, { type: "address" }, { type: "uint24" }, { type: "int24" }, { type: "address" }], [k.currency0, k.currency1, k.fee, k.tickSpacing, k.hooks]));
 let strangers = 0;
 /** The app's pool for a key: one of ours, one a rule already uses, or one met for the first time. */
 async function poolOf(client: PublicClient, key: RawKey): Promise<Pool | string> {
-  const id = keccak256(
-    encodeAbiParameters([{ type: "address" }, { type: "address" }, { type: "uint24" }, { type: "int24" }, { type: "address" }], [key.currency0, key.currency1, key.fee, key.tickSpacing, key.hooks]),
-  );
+  const id = poolId(key);
   const index = Number(await client.readContract({ ...book, functionName: "poolIndexOf", args: [id] }));
   const known = index ? poolByIndex(index) : met.get(id);
   if (known) return known;
@@ -125,10 +121,7 @@ const met = new Map<string, Pool>();
 
 /** A pool's price, from Uniswap's storage (it need not be in our list yet). */
 async function stateOf(client: PublicClient, pool: Pool): Promise<{ sp: number; tick: number }> {
-  const id = keccak256(
-    encodeAbiParameters([{ type: "address" }, { type: "address" }, { type: "uint24" }, { type: "int24" }, { type: "address" }], [pool.key.currency0, pool.key.currency1, pool.key.fee, pool.key.tickSpacing, pool.key.hooks]),
-  );
-  const slot = keccak256(encodePacked(["bytes32", "uint256"], [id, 6n])); // PoolManager._pools is slot 6
+  const slot = keccak256(encodePacked(["bytes32", "uint256"], [poolId(pool.key), 6n])); // PoolManager._pools is slot 6
   const word = BigInt(await client.readContract({ address: CORE.poolManager, abi: poolManagerAbi, functionName: "extsload", args: [slot] }));
   return { sp: sqrtFromX96(word & ((1n << 160n) - 1n)), tick: s24(word >> 160n) };
 }
@@ -164,7 +157,7 @@ export async function loadPosition(client: PublicClient, id: bigint, mustBe?: `0
   let rule: RuleInfo | null = null;
   if (hasRule) {
     const status: Status = !plan.away ? "home" : r.legs === 1 ? "waiting" : "parked";
-    const liveTick = { home: home.tick, waiting: home.tick, parked: home.tick };
+    let liveTick = home.tick;
     if (status === "waiting") [amounts, liveRange] = [[Number(plan.held0), Number(plan.held1)], null];
     if (r.legs === 2) await poolOfIndex(client, Number(plan.away ? r.pool : plan.otherPool));
     if (status === "parked") {
@@ -176,10 +169,10 @@ export async function loadPosition(client: PublicClient, id: bigint, mustBe?: `0
         stateOf(client, live),
       ]);
       liveRange = [s24(pinfo >> 8n), s24(pinfo >> 32n)];
-      liveTick.parked = st.tick;
+      liveTick = st.tick;
       amounts = amountsFor(st.sp, liveRange[0], liveRange[1], Number(pliq));
     }
-    rule = await ruleInfo(client, id, pool, live, [tickLower, tickUpper], r, plan, status, liveRange, liveTick[status]);
+    rule = await ruleInfo(client, id, pool, live, [tickLower, tickUpper], r, plan, status, liveRange, liveTick);
   }
   const value = await usd(client, [[live.token0, amounts[0]], [live.token1, amounts[1]]]);
   const bps =
@@ -233,13 +226,11 @@ async function ruleInfo(client: PublicClient, id: bigint, pool: Pool, live: Pool
 
   /** Its condition is true; would the run go through? */
   const block = async (lane: LaneId): Promise<string | null> => {
-    const w = whys[lane];
-    if (w === null)
-      return client
-        .simulateContract({ ...pilot, functionName: "run", args: [id, liveSide(info, lane), CORE.autopilot], account: r.owner as `0x${string}` })
-        .then(() => null)
-        .catch((e) => HUMAN_ERRORS[errorName(e) ?? ""] ?? null);
-    return null;
+    if (whys[lane] !== null) return null;
+    return client
+      .simulateContract({ ...pilot, functionName: "run", args: [id, liveSide(info, lane), CORE.autopilot], account: r.owner as `0x${string}` })
+      .then(() => null)
+      .catch((e) => HUMAN_ERRORS[errorName(e) ?? ""] ?? null);
   };
   const memo = async (lane: LaneId): Promise<SideMemo | null> => {
     const up = liveSide(info, lane);
@@ -294,7 +285,6 @@ export async function loadPortfolio(client: PublicClient, owner: `0x${string}`):
 
   // plain tokens that are the owner's but not in the wallet: left in the PoolManager by a rule that ended while it
   // waited (a live rule's are part of its position), and payouts their address refused
-  const { TOKENS } = await import("./pools");
   const inRules = new Map<string, number>();
   for (const p of positions)
     if (p.rule?.status === "waiting") for (const [t, a] of [[p.pool.token0, p.amount0], [p.pool.token1, p.amount1]] as const) inRules.set(t.address, (inRules.get(t.address) ?? 0) + a);

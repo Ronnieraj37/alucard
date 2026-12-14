@@ -15,6 +15,7 @@ import {
   MAX_HOLD_MINUTES,
   MAX_RUNS,
   TEMPLATES,
+  LANES,
   allErrors,
   defaultWidthPct,
   describeBack,
@@ -257,7 +258,7 @@ or {"ask": {"question": "...", "options": ["...", "..."]}}.`,
 }
 
 export function summarize(own: Pool, r: Rules): string[] {
-  const out = (["down", "up"] as LaneId[]).map((l) => describeLane(own, l, r[l], r.plan)).filter((x): x is string => !!x);
+  const out = LANES.map((l) => describeLane(own, l, r[l], r.plan)).filter((x): x is string => !!x);
   if (r.plan) out.push(...describeBack(own, r.plan));
   return out;
 }

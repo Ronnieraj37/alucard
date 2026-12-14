@@ -103,6 +103,8 @@ export const MIN_TICK = -887272;
 export const MAX_TICK = 887272;
 export const minUsable = (s: number) => Math.ceil(MIN_TICK / s) * s;
 export const maxUsable = (s: number) => Math.floor(MAX_TICK / s) * s;
+/** Whether a range is the whole price axis. */
+export const isFull = (p: Pool, lo: number, hi: number) => lo === minUsable(p.key.tickSpacing) && hi === maxUsable(p.key.tickSpacing);
 const LN = Math.log(1.0001);
 
 /** Price of the base token in quote tokens at a tick. */
@@ -179,5 +181,7 @@ export function fmt(n: number, digits = 5): string {
   if (abs >= 1) return n.toLocaleString("en-US", { maximumSignificantDigits: Math.max(digits, Math.ceil(Math.log10(abs)) + 2) });
   return n.toPrecision(Math.min(digits, 4)).replace(/\.?0+$/, "");
 }
+
+export const dollars = (n: number) => `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 export const toRaw = (amount: number, decimals: number) => BigInt(Math.floor(amount * 10 ** Math.min(decimals, 12))) * 10n ** BigInt(Math.max(0, decimals - 12));

@@ -8,7 +8,7 @@ import { Empty, TxLine } from "@/components/ui";
 import { autopilotAbi, scannerAbi } from "@/lib/generated/abis";
 import { CORE } from "@/lib/pools";
 import { liveLanes, liveSide, loadPosition } from "@/lib/positions";
-import { type LaneId, describeLane, describeWhen } from "@/lib/rules";
+import { LANES, describeLane, describeWhen } from "@/lib/rules";
 import { useTx } from "@/lib/tx";
 
 type Item = { id: bigint; upper: boolean; text: string; label: string };
@@ -34,7 +34,7 @@ export default function Keeper() {
           const p = await loadPosition(client, d.id);
           if (!p || !("pool" in p) || !p.rule) continue;
           const lanes = liveLanes(p.rule);
-          for (const lane of ["down", "up"] as LaneId[]) {
+          for (const lane of LANES) {
             if (!lanes[lane].trigger) continue;
             const upper = liveSide({ ...p.rule, pool: p.pool }, lane);
             const text = p.rule.status === "home" ? (describeLane(p.pool, lane, lanes[lane], p.rule.rules.plan) ?? "") : `${describeWhen(p.pool, lane, lanes[lane])}: come back`;

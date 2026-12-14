@@ -9,7 +9,7 @@ import { CONFIG } from "./autopilot";
 import { positionManagerAbi } from "./abis-extra";
 import { type PastLog, getLogsSince } from "./logs";
 import { CORE, type Pool, TOKENS, type Token, ZERO, poolByIndex } from "./pools";
-import { type LaneId, contractSide, decodeStrategy, describeLane, laneTitle } from "./rules";
+import { LANES, contractSide, decodeStrategy, describeLane, laneTitle } from "./rules";
 
 const RAN = parseAbiItem("event Ran(uint256 indexed id, address indexed owner, bool upper, uint8 actions, address payTo, uint256 value, uint256 fee, uint256 cost, uint256 live)");
 const RULE_SET = parseAbiItem("event RuleSet(uint256 indexed id, address indexed owner, uint24 indexed pool, bytes config)");
@@ -84,7 +84,7 @@ function wordsOf(pool: Pool | undefined, config: `0x${string}` | undefined, uppe
     const [c] = decodeAbiParameters(CONFIG, config);
     if (c.legs) return {}; // a rule that moves: which leg it ran on is not in the event
     const { rules } = decodeStrategy(pool, pool.index, c.lower, c.upper);
-    const lane = (["down", "up"] as LaneId[]).find((l) => contractSide(pool, l) === (upper ? "upper" : "lower"))!;
+    const lane = LANES.find((l) => contractSide(pool, l) === (upper ? "upper" : "lower"))!;
     return { title: laneTitle(pool, lane, rules[lane]), rule: describeLane(pool, lane, rules[lane], rules.plan) ?? undefined };
   } catch {
     return {};

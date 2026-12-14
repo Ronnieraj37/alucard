@@ -3,15 +3,15 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { withHeadroom } from "@/lib/gas";
 import { useCallback, useRef, useState } from "react";
-import { type Abi, maxUint256 } from "viem";
-import { useAccount, useBalance, useConfig, usePublicClient, useReadContract, useSendTransaction, useWriteContract } from "wagmi";
+import { encodeFunctionData } from "viem";
+import { useAccount, useBalance, useConfig, usePublicClient, useReadContract, useSendTransaction } from "wagmi";
 import { getCapabilities, sendCalls, waitForCallsStatus } from "wagmi/actions";
 import { type Ask, type Step } from "./autopilot";
 import { CHAIN_ID } from "./chain";
 import { errorName, firstLine } from "./errors";
-import { testTokenAbi } from "./generated/abis";
+import { faucetAbi, testTokenAbi } from "./generated/abis";
 import { HUMAN_ERRORS } from "./human";
-import { type Token } from "./pools";
+import { CORE, type Token } from "./pools";
 import { toast } from "@/components/Toasts";
 
 export type TxState = {
@@ -42,55 +42,14 @@ export function useTx() {
   const client = usePublicClient();
   const config = useConfig();
   const queries = useQueryClient();
-  const { writeContractAsync } = useWriteContract();
   const { sendTransactionAsync } = useSendTransaction();
   const { address, connector } = useAccount();
   const [state, setState] = useState<TxState>({ busy: false, message: null, error: null, hash: null });
   // a list on the page already says how each step goes: it gets one notice, at the end
   const listed = useRef<{ hash?: string } | null>(null);
 
-  const send = useCallback(
-    async (label: string, req: { address: `0x${string}`; abi: Abi; functionName: string; args?: readonly unknown[]; value?: bigint }) => {
-      setState((s) => ({ ...s, busy: true, message: `${label}: confirm in your wallet…`, error: null }));
-      // A run can take another path once the price moves, so an estimate made a moment before the block can fall short: add room. Only the gas
-      // used is paid. A failing estimate is thrown here, with the contract's reason, before the wallet opens.
-      const estimate = await client!.estimateContractGas({ ...(req as object), account: address } as never);
-      const hash = await writeContractAsync({ ...req, gas: withHeadroom(estimate), account: address, chainId: CHAIN_ID } as never);
-      setState((s) => ({ ...s, message: `${label}: waiting for the block…`, hash }));
-      const id = toast({ tone: "pending", title: `${label}: submitted`, body: "Waiting for the block…", hash });
-      const receipt = await client!.waitForTransactionReceipt({ hash, timeout: 600_000 }).catch(notYet);
-      if (receipt.status !== "success") {
-        toast({ id, tone: "error", title: `${label}: failed on-chain`, hash });
-        throw new Error(`${label} failed on-chain`);
-      }
-      toast({ id, tone: "ok", title: `${label}: confirmed`, hash });
-      return receipt;
-    },
-    [address, client, writeContractAsync],
-  );
-
-  /** Approve `spender` for `amount` of `token` if the allowance is not enough already. */
-  const ensureAllowance = useCallback(
-    async (token: Token, spender: `0x${string}`, amount: bigint) => {
-      if (token.native || amount === 0n || !address) return;
-      const allowance = await client!.readContract({
-        address: token.address,
-        abi: testTokenAbi,
-        functionName: "allowance",
-        args: [address, spender],
-      });
-      if (allowance >= amount) return;
-      await send(`Approve t${token.symbol}`, {
-        address: token.address,
-        abi: testTokenAbi as Abi,
-        functionName: "approve",
-        args: [spender, maxUint256],
-      });
-    },
-    [address, client, send],
-  );
-
-  /** One step (see lib/autopilot): simulated first, so a step that would fail never opens the wallet. */
+  /** One step (see lib/autopilot): simulated first, so a step that would fail never opens the wallet. A run can take another path
+   * once the price moves, so the gas limit gets room over that estimate; only the gas used is paid. */
   const sendStep = useCallback(
     async ({ label, why, call }: Step) => {
       setState((s) => ({ ...s, busy: true, message: `${label}: confirm in your wallet…`, error: null, list: arrive(s.list, { label, why: why ?? "" }) }));
@@ -103,7 +62,7 @@ export function useTx() {
       const ok = receipt.status === "success";
       if (listed.current && ok) listed.current.hash = hash;
       else toast({ id, tone: ok ? "ok" : "error", title: `${label}: ${ok ? "confirmed" : "failed on-chain"}`, hash });
-      if (receipt.status !== "success") throw new Error(`${label} failed on-chain`);
+      if (!ok) throw new Error(`${label} failed on-chain`);
       return receipt;
     },
     [address, client, sendTransactionAsync],
@@ -129,8 +88,9 @@ export function useTx() {
       const slow = setTimeout(() => setState((s) => ({ ...s, message: "Still waiting. Check the request in your wallet…" })), 45_000);
       const r = await waitForCallsStatus(config, { id, timeout: 600_000 }).catch(notYet).finally(() => clearTimeout(slow));
       const hash = r.receipts?.at(-1)?.transactionHash;
-      toast({ tone: r.status === "success" ? "ok" : "error", title: `${label}: ${r.status === "success" ? "confirmed" : "failed on-chain"}`, hash });
-      if (r.status !== "success") throw new Error(`${label} failed on-chain`);
+      const ok = r.status === "success";
+      toast({ tone: ok ? "ok" : "error", title: `${label}: ${ok ? "confirmed" : "failed on-chain"}`, hash });
+      if (!ok) throw new Error(`${label} failed on-chain`);
       return r.receipts ?? [];
     },
     [address, config],
@@ -169,7 +129,10 @@ export function useTx() {
     }
   }, [queries]);
 
-  return { state, send, sendStep, sendBatch, canBatch, plan, signing, say, ensureAllowance, run };
+  /** Test tokens: one transaction, the faucet contract mints every one of them to the caller. */
+  const faucet = () => run(() => sendStep({ label: "Get test tokens", call: { to: CORE.faucet, data: encodeFunctionData({ abi: faucetAbi, functionName: "drip" }), value: 0n } }), "Added 100 tWETH, 5 tWBTC, 500k tUSDC/tUSDT/tDAI, 20k tLINK");
+
+  return { state, sendStep, sendBatch, canBatch, plan, signing, say, run, faucet };
 }
 
 /** Turn wallet and revert errors into one short sentence. */

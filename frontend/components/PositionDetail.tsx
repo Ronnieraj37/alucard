@@ -14,11 +14,10 @@ import { CHAIN_ID } from "@/lib/chain";
 import { autopilotAbi } from "@/lib/generated/abis";
 import { deadline, useSign, withMaxCost } from "@/lib/open";
 import { type Position, type RuleInfo, type SideMemo, liveLanes, liveSide, usePosition } from "@/lib/positions";
-import { CORE, MIN_POSITION_USD, type Pool, fmt, maxUsable, minUsable, priceAtTick, priceRange } from "@/lib/pools";
-import { type Advanced, DEFAULT_ADVANCED, type Lane, type LaneId, type Rules, atPrices, describeBack, describeLane, describePlan, whenClause, describeWhen, emptyRules, laneTitle, legPools } from "@/lib/rules";
+import { CORE, MIN_POSITION_USD, type Pool, dollars, fmt, isFull, priceAtTick, priceRange } from "@/lib/pools";
+import { type Advanced, DEFAULT_ADVANCED, LANES, type Lane, type LaneId, type Rules, atPrices, describeBack, describeLane, describePlan, whenClause, describeWhen, emptyRules, laneTitle, legPools } from "@/lib/rules";
 import { useTx } from "@/lib/tx";
 
-const LANES = ["down", "up"] as LaneId[];
 const pilotCall = (functionName: string, args: readonly unknown[]) => ({ to: CORE.autopilot, data: encodeFunctionData({ abi: autopilotAbi as Abi, functionName, args }), value: 0n });
 
 export default function PositionDetail({ id }: { id: bigint }) {
@@ -39,7 +38,7 @@ export default function PositionDetail({ id }: { id: bigint }) {
   const r = p.rule;
   const away = !!r && r.status !== "home";
   const live = r?.livePool ?? p.pool;
-  const full = p.tickLower === minUsable(p.pool.key.tickSpacing) && p.tickUpper === maxUsable(p.pool.key.tickSpacing);
+  const full = isFull(p.pool, p.tickLower, p.tickUpper);
   const [lo, hi] = priceRange(p.pool, p.tickLower, p.tickUpper);
   const price = priceAtTick(p.pool, p.tick);
   const inRange = p.tick >= p.tickLower && p.tick < p.tickUpper;
@@ -198,8 +197,6 @@ export default function PositionDetail({ id }: { id: bigint }) {
     </Wrap>
   );
 }
-
-const dollars = (n: number) => `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 /** The live sides of the rule: what they do, whether they can run now, and why not. */
 function Sides({ p, r, busy, can, onRun, onPoke }: { p: Position; r: RuleInfo; busy: boolean; can: boolean; onRun: (l: LaneId) => void; onPoke: (l: LaneId) => void }) {
