@@ -4,6 +4,7 @@ import "./globals.css";
 import { APP_NAME, TAGLINE } from "@/lib/brand";
 import { Providers } from "./providers";
 import Header from "@/components/Header";
+import PageViews from "@/components/PageViews";
 
 const geist = Geist({ subsets: ["latin"], variable: "--font-geist" });
 const geistMono = Geist_Mono({ subsets: ["latin"], variable: "--font-geist-mono" });
@@ -22,6 +23,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <Header />
           <main>{children}</main>
         </Providers>
+        <PageViews />
       </body>
     </html>
   );

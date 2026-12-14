@@ -41,7 +41,7 @@ def order(lower: e.Side | None = None, upper: e.Side | None = None) -> dict:
 
 def req(**kw):
     r = {"pool": "test", "days": 60, "depositUsd": 10_000, "range": {"loPct": -5, "hiPct": 5}, "order": {}, "refTick": 0,
-         "keeperFeeBps": 10, "slippagePct": 1, "delaySec": 12, "keeperCostUsd": 0.01}
+         "keeperFeeBps": 5, "slippagePct": 1, "delaySec": 12, "gasUsdPerM": 2}
     r.update(kw)
     return r
 
@@ -179,9 +179,9 @@ def test_rerange_both_ways_follows_the_new_range():
     w = str(e.encode_word(d))
     ticks = [0] + list(range(0, 721, 60)) + [720] * 5 + list(range(720, 279, -60)) + [280] * 5
     t0 = 1_780_000_000
-    s = synthetic({"ts": [t0 + 120 * i for i in range(len(ticks))], "ticks": ticks}, t0)
+    s = synthetic({"ts": [t0 + 120 * i for i in range(len(ticks))], "ticks": ticks})
     r = e.run_series(s, None, {"order": {"lower": w, "upper": w}, "homeIndex": 1, "refTick": 0, "baseIs0": True, "ticks": [-600, 600],
-                               "start": float(s.ts[0]), "days": 10_000, "delaySec": 0, "keeperFeeBps": 10, "slippagePct": 5})
+                               "start": float(s.ts[0]), "days": 10_000, "delaySec": 0, "keeperFeeBps": 5, "slippagePct": 5})
     row = {float(t): i for i, t in enumerate(s.ts)}
     fired = [(ticks[row[ev["t"]]], ev["side"]) for ev in r["events"]]
     assert [x[1] for x in fired] == ["upper", "lower"], fired

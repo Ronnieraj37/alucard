@@ -20,3 +20,12 @@ gas_price = 1500000
 [lint]
 exclude_lints = ["screaming-snake-case-immutable", "screaming-snake-case-const"]
 lint_on_build = false
+
+# Long campaigns (before a release, or nightly): FOUNDRY_PROFILE=deep forge test
+[profile.deep.fuzz]
+runs = 10000
+
+[profile.deep.invariant]
+runs = 500
+depth = 100
+fail_on_revert = false

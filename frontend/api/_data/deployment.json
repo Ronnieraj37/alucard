@@ -1,168 +1,40 @@
 {
   "chains": {
-    "1301": {
-      "chainId": 1301,
-      "name": "unichain-sepolia",
-      "core": {
-        "chainId": 1301,
-        "conditionalOrders": "0xf07dAab59A25EcB63D8908E8d252A6E34441B198",
-        "daiMockFeed": "0x95f9ACE4b9480B3712DF0A56013568693dDFe36E",
-        "deployBlock": 69424033,
-        "permit2": "0x000000000022D473030F116dDEE9F6B43aC78BA3",
-        "poolManager": "0x00B036B58a818B1BC34d502D3fE730Db729e62AC",
-        "positionManager": "0xf969Aee60879C54bAAed9F3eD26147Db216Fd664",
-        "priceFeeds": "0xBfD7b0A1dfa03934dB3f9dFcC001439692B7bF70",
-        "ruleHook": "0x3B307713fC01c4DB28988947e40BDf925B8610c0",
-        "rules": "0x14410620eC37E22d3221291D28C09c239a9CA011",
-        "sharedPositions": "0xA57776e1E38d91B240Ddfd494af968dae60874ED",
-        "swapRouter": "0x9cD2b0a732dd5e023a5539921e0FD1c30E198Dba",
-        "usdcDepegCard": "0x4db67C3F76d6153631Bb0a52d2a09F51d4D8455b",
-        "faucet": "0x5BDF7BbA1EEb414A47761772c92F2c0F66F70746"
-      },
-      "tokens": {
-        "DAI": "0x018b59D2b831955371320812693D54e51E563223",
-        "LINK": "0xA10746e38636d122eE47F9fC5330ca7b0DbE78D2",
-        "USDC": "0xE6548fDD1a8eEe78012d0E3e8A1e0ACb7788AC40",
-        "USDT": "0xae24032c24438f3fd689C9b76d704fe036C88F5f",
-        "WBTC": "0xb62D0cDd1ac95b4C443674c5DE4CcB60838CF0C6",
-        "WETH": "0x196d4119944CD005AD917466B8e2e2Ec018FA547"
-      },
-      "pools": {
-        "DAI_USDC_100": {
-          "currency0": "0x018b59D2b831955371320812693D54e51E563223",
-          "currency1": "0xE6548fDD1a8eEe78012d0E3e8A1e0ACb7788AC40",
-          "fee": 100,
-          "hooks": "0x3B307713fC01c4DB28988947e40BDf925B8610c0",
-          "poolId": "0xf4d4c35a42a6cf30c82fcdeffb5a36b671cda78275c650fce516ff493dadf3b8",
-          "poolIndex": 6,
-          "tickSpacing": 1
-        },
-        "ETH_USDC_3000": {
-          "currency0": "0x0000000000000000000000000000000000000000",
-          "currency1": "0xE6548fDD1a8eEe78012d0E3e8A1e0ACb7788AC40",
-          "fee": 3000,
-          "hooks": "0x3B307713fC01c4DB28988947e40BDf925B8610c0",
-          "poolId": "0xb15f1cf3cdd567f3d63f1df83c7c5a60bf0405c30375c6c7c30dfe1ae4e3a94b",
-          "poolIndex": 8,
-          "tickSpacing": 60
-        },
-        "LINK_WETH_10000": {
-          "currency0": "0x196d4119944CD005AD917466B8e2e2Ec018FA547",
-          "currency1": "0xA10746e38636d122eE47F9fC5330ca7b0DbE78D2",
-          "fee": 10000,
-          "hooks": "0x3B307713fC01c4DB28988947e40BDf925B8610c0",
-          "poolId": "0xb278a130fed4c24b9a712aa67794289fb2907c191cec2b7ffe6e50273b2d9b13",
-          "poolIndex": 5,
-          "tickSpacing": 200
-        },
-        "USDC_USDT_100": {
-          "currency0": "0xae24032c24438f3fd689C9b76d704fe036C88F5f",
-          "currency1": "0xE6548fDD1a8eEe78012d0E3e8A1e0ACb7788AC40",
-          "fee": 100,
-          "hooks": "0x3B307713fC01c4DB28988947e40BDf925B8610c0",
-          "poolId": "0x57c2bceb4233fd48c4ec03cca23e6e3ef23f32664fb4b3644aa03f90ba27b987",
-          "poolIndex": 4,
-          "tickSpacing": 1
-        },
-        "WBTC_USDC_3000": {
-          "currency0": "0xb62D0cDd1ac95b4C443674c5DE4CcB60838CF0C6",
-          "currency1": "0xE6548fDD1a8eEe78012d0E3e8A1e0ACb7788AC40",
-          "fee": 3000,
-          "hooks": "0x3B307713fC01c4DB28988947e40BDf925B8610c0",
-          "poolId": "0xa0283c1832070a205f0d239e61ae000349b60bd1256d059f0f99f8e7cf09d74c",
-          "poolIndex": 2,
-          "tickSpacing": 60
-        },
-        "WETH_USDC_3000": {
-          "currency0": "0x196d4119944CD005AD917466B8e2e2Ec018FA547",
-          "currency1": "0xE6548fDD1a8eEe78012d0E3e8A1e0ACb7788AC40",
-          "fee": 3000,
-          "hooks": "0x3B307713fC01c4DB28988947e40BDf925B8610c0",
-          "poolId": "0x4f5b1273f2f92759d4bd5853812a90d5f3fade34adb34bd0a92f9db5ec3fb80b",
-          "poolIndex": 1,
-          "tickSpacing": 60
-        },
-        "WETH_USDC_500_NOHOOK": {
-          "currency0": "0x196d4119944CD005AD917466B8e2e2Ec018FA547",
-          "currency1": "0xE6548fDD1a8eEe78012d0E3e8A1e0ACb7788AC40",
-          "fee": 500,
-          "hooks": "0x0000000000000000000000000000000000000000",
-          "poolId": "0x4061072b217b920e64959b0eb26394c71cc72726059678a3f2f6f3add0463fc6",
-          "poolIndex": 7,
-          "tickSpacing": 10
-        },
-        "WETH_WBTC_500": {
-          "currency0": "0x196d4119944CD005AD917466B8e2e2Ec018FA547",
-          "currency1": "0xb62D0cDd1ac95b4C443674c5DE4CcB60838CF0C6",
-          "fee": 500,
-          "hooks": "0x3B307713fC01c4DB28988947e40BDf925B8610c0",
-          "poolId": "0x6abdb09192b60bd2a08176aaf985ed3db04f86b674a5ea28fa2e0ded59532347",
-          "poolIndex": 3,
-          "tickSpacing": 10
-        }
-      }
-    },
     "11155111": {
       "chainId": 11155111,
       "name": "sepolia",
       "core": {
-        "chainId": 11155111,
-        "conditionalOrders": "0x696A16088f60e6E68a170417B36723F71A7801A5",
-        "deployBlock": 12261329,
+        "autopilot": "0xB43fEf06B29bA4A99EC3FCe7c07dB7fF103F1021",
+        "deployBlock": 12333243,
         "permit2": "0x000000000022D473030F116dDEE9F6B43aC78BA3",
         "poolManager": "0xE03A1074c86CFeDd5C142C4F04F1a1536e203543",
         "positionManager": "0x429ba70129df741B2Ca2a85BC3A2a3328e5c09b4",
-        "priceFeeds": "0x7317D0c6587916B45DF6ccc33bD8A09cd08e6D63",
-        "ruleHook": "0xdD61B518BAAA3ae17a0f1A974344Ab2cF02510c0",
-        "rules": "0x3688c68A65DC28213A924226B49Cbf3fA7a2D0c0",
-        "sharedPositions": "0xb7a00E15D68befF559D34E16fb07446FDb941Abd",
+        "prices": "0x24FA4186CB5F53D0BD902ea4AF33E33c959cC9e7",
+        "ruleBook": "0xfb76c32D0A33a08ef8E058aB576aAA669f4a35ff",
+        "scanner": "0xa01bB46225073A8F537dc2b739123ea1D5CD0452",
         "swapRouter": "0xf13D190e9117920c703d79B5F33732e10049b115",
-        "usdcDepegCard": "0x7413758858d1eCEBa0925066b190C70027D0E118",
-        "usdtMockFeed": "0x15C8A66A00421D24e7172bf8Cc8CA4E674b8d6E4",
         "faucet": "0xE991cFD1A6EF2f42CdD2A1633a5605D5ea5d18fF"
       },
       "tokens": {
-        "DAI": "0x58e283AFE1Db9704EB73cFBB0032b8DEBeC9b719",
-        "LINK": "0xCe340f6faE8c61787f4Af123a97e344b53122510",
         "USDC": "0x5B7E3901456fEd7158D583FBaA9736fff611Fc5b",
         "USDT": "0x9289d26a4B38d3CBCc25471f1e69cbbc8d4a8121",
         "WBTC": "0x3630EEB9719BCabC532f049Ef663991f4E110E74",
         "WETH": "0x4119A4dab16764aD6056DD6C7f744F6cd8d9B4Ca"
       },
       "pools": {
-        "DAI_USDC_100": {
-          "currency0": "0x58e283AFE1Db9704EB73cFBB0032b8DEBeC9b719",
-          "currency1": "0x5B7E3901456fEd7158D583FBaA9736fff611Fc5b",
-          "fee": 100,
-          "hooks": "0xdD61B518BAAA3ae17a0f1A974344Ab2cF02510c0",
-          "poolId": "0x3a4de557df023ffcf5b0b81f43140accae7700255636bb9f92605aa0f0910697",
-          "poolIndex": 6,
-          "tickSpacing": 1
-        },
-        "ETH_USDC_3000": {
+        "ETH_USDC_500": {
           "currency0": "0x0000000000000000000000000000000000000000",
           "currency1": "0x5B7E3901456fEd7158D583FBaA9736fff611Fc5b",
-          "fee": 3000,
-          "hooks": "0xdD61B518BAAA3ae17a0f1A974344Ab2cF02510c0",
-          "poolId": "0x4e9d130e23fed0b323bc1a38f654d3e75ccdc9eb1132fdca6220229ee9fa0ca6",
-          "poolIndex": 8,
-          "tickSpacing": 60
-        },
-        "LINK_WETH_10000": {
-          "currency0": "0x4119A4dab16764aD6056DD6C7f744F6cd8d9B4Ca",
-          "currency1": "0xCe340f6faE8c61787f4Af123a97e344b53122510",
-          "fee": 10000,
-          "hooks": "0xdD61B518BAAA3ae17a0f1A974344Ab2cF02510c0",
-          "poolId": "0xca17e4d58f198a26d8fe9158dbf91380553865a34bcc09a8558d9f435e1c6b95",
+          "fee": 500,
+          "hooks": "0x0000000000000000000000000000000000000000",
           "poolIndex": 5,
-          "tickSpacing": 200
+          "tickSpacing": 10
         },
         "USDC_USDT_100": {
           "currency0": "0x5B7E3901456fEd7158D583FBaA9736fff611Fc5b",
           "currency1": "0x9289d26a4B38d3CBCc25471f1e69cbbc8d4a8121",
           "fee": 100,
-          "hooks": "0xdD61B518BAAA3ae17a0f1A974344Ab2cF02510c0",
-          "poolId": "0x2d026cc12af2f42a90738c071b6b4f27067365285e4c146e598c798276338904",
+          "hooks": "0x0000000000000000000000000000000000000000",
           "poolIndex": 4,
           "tickSpacing": 1
         },
@@ -170,37 +42,25 @@
           "currency0": "0x3630EEB9719BCabC532f049Ef663991f4E110E74",
           "currency1": "0x5B7E3901456fEd7158D583FBaA9736fff611Fc5b",
           "fee": 3000,
-          "hooks": "0xdD61B518BAAA3ae17a0f1A974344Ab2cF02510c0",
-          "poolId": "0xdc8f1757f869dd68be4b9a7d354db57aa93062845f5d63e8e1618770b970cbbd",
+          "hooks": "0x0000000000000000000000000000000000000000",
           "poolIndex": 2,
           "tickSpacing": 60
         },
-        "WETH_USDC_3000": {
-          "currency0": "0x4119A4dab16764aD6056DD6C7f744F6cd8d9B4Ca",
-          "currency1": "0x5B7E3901456fEd7158D583FBaA9736fff611Fc5b",
-          "fee": 3000,
-          "hooks": "0xdD61B518BAAA3ae17a0f1A974344Ab2cF02510c0",
-          "poolId": "0xdf9696618279adef03415364e116105f0326e052cc1431995b212b1091d153b1",
-          "poolIndex": 1,
-          "tickSpacing": 60
-        },
-        "WETH_USDC_500_NOHOOK": {
+        "WETH_USDC_500": {
           "currency0": "0x4119A4dab16764aD6056DD6C7f744F6cd8d9B4Ca",
           "currency1": "0x5B7E3901456fEd7158D583FBaA9736fff611Fc5b",
           "fee": 500,
           "hooks": "0x0000000000000000000000000000000000000000",
-          "poolId": "0xa1b023c23e6ed80dc2a0445b6beded93945f6f73dbabfee746fc437e1f997383",
-          "poolIndex": 7,
+          "poolIndex": 1,
           "tickSpacing": 10
         },
-        "WETH_WBTC_500": {
+        "WETH_WBTC_3000": {
           "currency0": "0x3630EEB9719BCabC532f049Ef663991f4E110E74",
           "currency1": "0x4119A4dab16764aD6056DD6C7f744F6cd8d9B4Ca",
-          "fee": 500,
-          "hooks": "0xdD61B518BAAA3ae17a0f1A974344Ab2cF02510c0",
-          "poolId": "0xdd100b775e8977a0b0eaa0acf53efb06febfbc02a3ee7584faba62c92cb20a35",
+          "fee": 3000,
+          "hooks": "0x0000000000000000000000000000000000000000",
           "poolIndex": 3,
-          "tickSpacing": 10
+          "tickSpacing": 60
         }
       }
     }

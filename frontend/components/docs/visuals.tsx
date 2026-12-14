@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { usePublicClient } from "wagmi";
-import { conditionalOrdersAbi } from "@/lib/generated/abis";
+import { autopilotAbi } from "@/lib/generated/abis";
 import { CORE, poolByIndex } from "@/lib/pools";
 
 // ---------------------------------------------------------------- range and sides (for users)
@@ -51,11 +51,11 @@ export function RangeSides() {
 export function Architecture() {
   const box = (x: number, y: number, w: number, title: string, sub: string, dark = false) => (
     <g>
-      <rect x={x} y={y} width={w} height="56" rx="10" fill={dark ? "var(--ink)" : "white"} stroke={dark ? "var(--ink)" : "var(--line)"} />
-      <text x={x + w / 2} y={y + 24} fontSize="13" fontWeight="600" fill={dark ? "white" : "var(--ink)"} textAnchor="middle">
+      <rect x={x} y={y} width={w} height="56" rx="10" fill={dark ? "var(--accent-lt)" : "var(--white)"} stroke={dark ? "var(--accent)" : "var(--line)"} />
+      <text x={x + w / 2} y={y + 24} fontSize="13" fontWeight="600" fill="var(--ink)" textAnchor="middle">
         {title}
       </text>
-      <text x={x + w / 2} y={y + 41} fontSize="10.5" fill={dark ? "rgba(255,255,255,0.65)" : "var(--muted)"} textAnchor="middle">
+      <text x={x + w / 2} y={y + 41} fontSize="10.5" fill="var(--muted)" textAnchor="middle">
         {sub}
       </text>
     </g>
@@ -70,34 +70,29 @@ export function Architecture() {
   );
   return (
     <figure className="my-6 overflow-x-auto rounded-[14px] border border-[var(--line)] bg-[var(--paper)] p-4">
-      <svg viewBox="0 0 720 330" className="min-w-[620px] w-full" role="img" aria-label="Architecture: LPs and keepers call ConditionalOrders, which asks Rules (and PriceFeeds) before acting; swappers call the router; both reach the Uniswap PoolManager, which calls RuleHook">
+      <svg viewBox="0 0 720 330" className="min-w-[620px] w-full" role="img" aria-label="Architecture: the owner subscribes a position at Uniswap's PositionManager, which tells Autopilot; keepers call Autopilot, which asks RuleBook and Prices, and acts through the PositionManager and PoolManager">
         <defs>
           <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
             <path d="M0,0 L10,5 L0,10 z" fill="var(--muted2)" />
           </marker>
         </defs>
-        {box(20, 20, 150, "LP (owner)", "create · update · cancel")}
-        {box(20, 130, 150, "Keeper (anyone)", "execute when ready")}
-        {box(20, 240, 150, "Swapper", "trades through a router")}
-        {box(270, 60, 190, "ConditionalOrders", "holds positions with a strategy", true)}
-        {box(270, 150, 190, "Rules", "conditions · checks · price math")}
-        {box(540, 260, 160, "PriceFeeds", "Chainlink list · 2-day notice")}
-        {arrow("M365 116 L365 148", "asks", 382, 136)}
-        {arrow("M460 190 C 500 200, 510 250, 538 280", "Chainlink", 486, 238)}
-        {box(270, 240, 190, "Router / Quoter", "Uniswap periphery")}
-        {box(540, 150, 160, "PoolManager", "Uniswap v4 core")}
-        {box(540, 20, 160, "RuleHook", "pool table · limit orders", true)}
-        {arrow("M170 48 C 220 48, 230 80, 268 84", "createOrder", 215, 56)}
-        {arrow("M170 158 C 220 158, 230 110, 268 104", "execute", 213, 152)}
-        {arrow("M170 268 L268 268", "swap", 220, 262)}
-        {arrow("M460 96 C 500 96, 510 165, 538 172", "modifyLiquidity · swap", 500, 118)}
-        {arrow("M460 268 C 500 268, 510 200, 538 192", "swap", 505, 250)}
-        {arrow("M620 150 L620 78", "before/afterSwap", 668, 118)}
+        {box(20, 20, 160, "Owner", "holds the position NFT")}
+        {box(20, 137, 160, "Keeper (anyone)", "asks Scanner, then runs")}
+        {box(280, 137, 170, "Autopilot", "keeps rules, runs them", true)}
+        {box(280, 254, 170, "RuleBook", "conditions · checks · math", true)}
+        {box(540, 254, 160, "Prices", "Chainlink feeds", true)}
+        {box(540, 20, 160, "PositionManager", "Uniswap v4 positions")}
+        {box(540, 137, 160, "PoolManager", "Uniswap v4 pools and swaps")}
+        {arrow("M180 48 L538 48", "approve · subscribe(rule) · unsubscribe", 360, 40)}
+        {arrow("M180 165 L278 165", "run", 229, 157)}
+        {arrow("M365 193 L365 252", "asks", 384, 226)}
+        {arrow("M450 282 L538 282", "price", 494, 274)}
+        {arrow("M430 137 C 450 100, 490 70, 538 64", "take out · put in", 425, 88)}
+        {arrow("M450 165 L538 165", "swap", 494, 157)}
+        {arrow("M620 76 L620 135", "", 0, 0)}
       </svg>
       <figcaption className="mt-1 text-[12px] text-[var(--muted)]">
-        The money stays in Uniswap v4 until the owner withdraws: ConditionalOrders holds the positions (and tokens held during a move) inside the PoolManager.
-        RuleHook runs only inside swaps of the pools that use it, to fill limit orders. Strategies use any pool of listed tokens, with or without it:
-        a pool's price counts only while it is near Chainlink's.
+        The owner keeps the position. Autopilot acts on it only during a run, through Uniswap&apos;s PositionManager, which checks the owner&apos;s approval every time.
       </figcaption>
     </figure>
   );
@@ -108,18 +103,18 @@ export function Architecture() {
 type F = { name: string; from: number; bits: number; color: string; desc: string };
 
 const SIDE: F[] = [
-  { name: "edge", from: 0, bits: 24, color: "#0a9a8b", desc: "int24. The position's boundary: tickLower in the lower side's slot, tickUpper in the upper side's. Moves when the order re-ranges." },
-  { name: "checker", from: 24, bits: 6, color: "#0b1f2a", desc: "Condition A: 0 off, 1 EDGE (price leaves the range), 2 TICK (a price level), 3 TIME (a timer), 4 TRAIL (trailing stop), 5 LINK (the pair's Chainlink price), 6 FEES (fees earned), 7 APR (fee rate below), 8 EXTERNAL (the position's own condition contract). Pool price conditions count only while the pool is near Chainlink." },
+  { name: "edge", from: 0, bits: 24, color: "#0a9a8b", desc: "int24. The position's boundary: tickLower in the lower side's slot, tickUpper in the upper side's. Moves when the rule follows the price." },
+  { name: "checker", from: 24, bits: 6, color: "#0b1f2a", desc: "Condition A: 0 off, 1 EDGE (price leaves the range), 2 TICK (a price level), 3 TIME (a timer), 4 TRAIL (trailing stop), 5 LINK (the pair's Chainlink price), 6 FEES (fees earned), 7 APR (fee rate below), 8 EXTERNAL (the owner's own condition contract). Pool price conditions count only while the pool is near Chainlink." },
   { name: "value", from: 30, bits: 24, color: "#6d5bd0", desc: "int24, condition A's number. EDGE: ticks past the edge. TICK: the trigger tick. TIME: minutes. TRAIL: ticks back from the best price seen. FEES: bps of the position. APR: bps a year." },
-  { name: "checkPool", from: 54, bits: 24, color: "#b5651d", desc: "uint24 pool condition A reads (TICK, TRAIL). 0 = the order's own pool." },
+  { name: "checkPool", from: 54, bits: 24, color: "#b5651d", desc: "uint24 pool condition A reads (TICK, TRAIL). 0 = the position's own pool." },
   { name: "checker2", from: 78, bits: 6, color: "#334155", desc: "Condition B, same kinds as A. 0 = no condition B." },
   { name: "value2", from: 84, bits: 24, color: "#8b7be0", desc: "int24, condition B's number." },
   { name: "checkPool2", from: 108, bits: 24, color: "#d08a4a", desc: "uint24 pool condition B reads." },
   { name: "combine", from: 132, bits: 2, color: "#0f766e", desc: "0 = A only, 1 = A and B, 2 = A or B." },
   { name: "holdMinutes", from: 134, bits: 16, color: "#9333ea", desc: "Only if it lasts: the condition must have been true this many minutes in a row (from armedAt, set by poke) before the step runs. 0 = at once; at most 1,440." },
-  { name: "lastRun", from: 150, bits: 24, color: "#a16207", desc: "Last run (or when the order started or entered this leg), minutes since 2026-01-01 (rounded up, valid until 2057). Timers count from here; a side runs at most once a minute after it." },
+  { name: "lastRun", from: 150, bits: 24, color: "#a16207", desc: "Last run (or when the rule started or entered this leg), minutes since 2026-01-01 (rounded up, valid until 2057). Timers count from here; a side runs at most once a minute after it." },
   { name: "best", from: 174, bits: 24, color: "#be185d", desc: "int24, the best tick (near Chainlink) a trailing stop has seen. Moved by poke." },
-  { name: "actions", from: 198, bits: 8, color: "#2563eb", desc: "Bit 0 keep fees in the order, bit 1 remove, bit 2 swap, bit 3 add, bit 4 move to the other leg. Run in that order. Bits 5-7 spare." },
+  { name: "actions", from: 198, bits: 8, color: "#2563eb", desc: "Bit 0 keep fees (reinvest), bit 1 remove, bit 2 swap, bit 3 add, bit 4 move to the other leg. Run in that order. Bits 5-7 spare." },
   { name: "removeBps", from: 206, bits: 14, color: "#15803d", desc: "How much liquidity to remove, 0-10,000 (= 0-100%)." },
   { name: "swapToToken1", from: 220, bits: 1, color: "#c026d3", desc: "Swap direction: true sells token0 for token1." },
   { name: "addMode", from: 221, bits: 3, color: "#0891b2", desc: "0 = add back to the same range, 1 = re-centre: a new range around the price, swapped to its mix (follow the price)." },
@@ -130,16 +125,23 @@ const SIDE: F[] = [
 ];
 
 const SLOT0: F[] = [
-  { name: "owner", from: 0, bits: 160, color: "#0b1f2a", desc: "address. Who can update and cancel, and who receives every payout." },
-  { name: "poolIndex", from: 160, bits: 24, color: "#0a9a8b", desc: "uint24 index in Rules' pool table: the pool the money is in now." },
-  { name: "expiry", from: 184, bits: 32, color: "#b5651d", desc: "uint32 unix time. After it, steps stop and anyone may cancel (tokens go to the owner)." },
-  { name: "keeperFeeBps", from: 216, bits: 8, color: "#2563eb", desc: "uint8, at most 100 (1%). The keeper's fee per run, in bps of what the run removed." },
-  { name: "maxSlippage", from: 224, bits: 8, color: "#dc2626", desc: "uint8, in steps of 10 ticks (~0.1%). Swaps stop this far past the price before them." },
-  { name: "spare", from: 232, bits: 24, color: "#cbd5e1", desc: "Unused." },
+  { name: "owner", from: 0, bits: 160, color: "#0b1f2a", desc: "address. Who set the rule; every payout goes here. A run needs the NFT to still be theirs." },
+  { name: "pool", from: 160, bits: 24, color: "#0a9a8b", desc: "uint24 index in RuleBook's pool table: the pool the money is in now." },
+  { name: "slippage", from: 184, bits: 8, color: "#dc2626", desc: "uint8, in steps of 10 ticks (~0.1%), at most 100 (~10%)." },
+  { name: "expiry", from: 192, bits: 32, color: "#b5651d", desc: "uint32 unix time after which nothing runs. 0 = never." },
+  { name: "feesSince", from: 224, bits: 32, color: "#2563eb", desc: "uint32 unix time the position's fees were last collected (for the fee rate condition)." },
 ];
 
-export function BitMap({ which }: { which: "side" | "slot0" }) {
-  const fields = which === "side" ? SIDE : SLOT0;
+const SLOT3: F[] = [
+  { name: "condition", from: 0, bits: 160, color: "#0b1f2a", desc: "address of the owner's own condition contract. 0 = none." },
+  { name: "armedLower", from: 160, bits: 32, color: "#9333ea", desc: "uint32 unix time the lower side's condition was first seen true (for “only if it lasts”). 0 = not now." },
+  { name: "armedUpper", from: 192, bits: 32, color: "#c026d3", desc: "The same for the upper side." },
+  { name: "maxCostCents", from: 224, bits: 24, color: "#15803d", desc: "uint24. The most a run may charge for gas, in US cents." },
+  { name: "legs", from: 248, bits: 8, color: "#ea580c", desc: "uint8. 0 = one position, 1 = waits in plain tokens, 2 = moves to a second position." },
+];
+
+export function BitMap({ which }: { which: "side" | "slot0" | "slot3" }) {
+  const fields = { side: SIDE, slot0: SLOT0, slot3: SLOT3 }[which];
   const total = 256;
   const [hover, setHover] = useState<F>(fields[1]);
   return (
@@ -245,15 +247,15 @@ export function Decoder() {
   const load = async () => {
     if (!client) return;
     try {
-      const order = await client.readContract({ address: CORE.conditionalOrders, abi: conditionalOrdersAbi, functionName: "getOrder", args: [BigInt(orderId)] });
+      const order = await client.readContract({ address: CORE.autopilot, abi: autopilotAbi, functionName: "ruleOf", args: [BigInt(orderId)] });
       if (order.owner === "0x0000000000000000000000000000000000000000") {
-        setNote(`Order #${orderId} is closed or does not exist.`);
+        setNote(`Position #${orderId} has no rule.`);
         return;
       }
-      setTexts({ lower: `0x${order.lowerState.toString(16)}`, upper: `0x${order.upperState.toString(16)}` });
-      setNote(`Live: order #${orderId} in ${poolByIndex(Number(order.poolIndex))?.label ?? `pool #${order.poolIndex}`}.`);
+      setTexts({ lower: `0x${order.lower.toString(16)}`, upper: `0x${order.upper.toString(16)}` });
+      setNote(`Live: position #${orderId} in ${poolByIndex(Number(order.pool))?.label ?? `pool #${order.pool}`}.`);
     } catch (e) {
-      setNote(`Could not read order #${orderId}: ${(e as Error).message.split("\n")[0]}`);
+      setNote(`Could not read position #${orderId}: ${(e as Error).message.split("\n")[0]}`);
     }
   };
 

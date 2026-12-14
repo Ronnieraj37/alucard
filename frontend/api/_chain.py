@@ -1,5 +1,5 @@
 """Reads the price history of our own testnet pools (Sepolia, Unichain Sepolia) from the chain: Chainlink rounds, the pool's liquidity, and the
-token list (PriceFeeds). Standard library only; every read is an eth_call (batched through Multicall3), so it works
+token list (Prices). Standard library only; every read is an eth_call (batched through Multicall3), so it works
 with any RPC, including free plans that limit eth_getLogs.
 
 RPC: per chain. Sepolia: RPC_URL, else NEXT_PUBLIC_RPC_URL, else a public node. Unichain Sepolia: UNICHAIN_RPC_URL,
@@ -20,8 +20,8 @@ PUBLIC_RPC = "https://ethereum-sepolia-rpc.publicnode.com"
 SEL_LATEST = "feaf968c"  # latestRoundData()
 SEL_ROUND = "9a6fc8f5"  # getRoundData(uint80)
 SEL_AGG3 = "82ad56cb"  # aggregate3((address,bool,bytes)[])
-SEL_FEEDS = "2fba4aa9"  # PriceFeeds.feeds(address)
-SEL_POOL_STATE = "26479bd6"  # Rules.poolState(uint24)
+SEL_FEEDS = "2fba4aa9"  # Prices.feeds(address)
+SEL_POOL_STATE = "26479bd6"  # RuleBook.poolState(uint24)
 PUBLIC = {11155111: "https://ethereum-sepolia-rpc.publicnode.com", 1301: "https://sepolia.unichain.org"}
 CHAIN = 11155111  # the chain this request reads (use())
 

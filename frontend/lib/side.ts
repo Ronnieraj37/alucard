@@ -1,5 +1,5 @@
-// One side of an order packed into the 256-bit word ConditionalOrders takes and stores. Mirrors
-// src/libraries/OrderState.sol bit for bit (test/EditorParity.t.sol checks it against the contract).
+// One side of a rule packed into the 256-bit word Autopilot takes and stores. Mirrors
+// src/libraries/OrderState.sol bit for bit (test/autopilot/Autopilot.parity.t.sol checks it against the contract).
 
 export type Side = {
   edge: number;

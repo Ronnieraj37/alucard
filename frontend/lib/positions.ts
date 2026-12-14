@@ -1,267 +1,324 @@
 "use client";
 
+// The user's Uniswap v4 positions: the NFTs in their wallet, whether they were opened here or not, and the rule on each.
 import { useQuery } from "@tanstack/react-query";
+import { type PublicClient, encodePacked, keccak256, encodeAbiParameters } from "viem";
 import { usePublicClient } from "wagmi";
-import { positionManagerAbi } from "./abis-extra";
-import { conditionalOrdersAbi, rulesAbi } from "./generated/abis";
-import { CORE, type Pool, POOLS, amountsFor, poolByIndex, priceAtTick, sqrtFromX96, tokenByAddress } from "./pools";
-import { type Advanced, type ChainPlan, type LaneId, type Lane, type Rules, decodeStrategy, legPools, markBackIn, slotsOf, withCondition } from "./rules";
+import { poolManagerAbi, positionManagerAbi } from "./abis-extra";
+import { CHAIN_ID, rpcUrl } from "./chain";
+import { errorName } from "./errors";
+import { autopilotAbi, pricesAbi, ruleBookAbi } from "./generated/abis";
+import { getLogsSince } from "./logs";
+import { CORE, type Pool, type Token, ZERO, amountsFor, makePool, poolByIndex, priceAtTick, rememberPool, sqrtFromX96, tokenByAddress } from "./pools";
+import { type Advanced, type ChainPlan, type Lane, type LaneId, type Rules, decodeStrategy, legPools, markBackIn, slotsOf, withCondition } from "./rules";
 import { CHECK, LEG, decodeSide } from "./side";
-import { getLogsSinceDeploy } from "./logs";
-import { explain } from "./tx";
+import { toFunctionSelector } from "viem";
+import { HUMAN_ERRORS } from "./human";
 
-/** Where a strategy's money is now: in its position, waiting (tokens held), or parked in another pool. */
+/** Where a rule's money is now: in its position, waiting as plain tokens, or in the rule's second position. */
 export type Status = "home" | "waiting" | "parked";
 
-export type RulePosition = {
-  kind: "rules";
-  id: bigint;
-  pool: Pool; // the position's own pool: its rules are written for this pool
-  tickLower: number; // the position's range (the last one, while the money is moved)
-  tickUpper: number;
-  tick: number; // the pool's current tick
-  status: Status;
-  livePool: Pool; // where the money is now (the parking pool while parked)
-  liveRange: [number, number] | null; // the range it is in now (null while waiting)
-  liveTick: number;
-  amount0: number; // human units, in livePool's tokens
-  amount1: number;
+/** What a trailing side remembers, and whether a poke would move it now. */
+export type SideMemo = { bestPrice: number; pokeable: boolean };
+
+export type RuleInfo = {
   rules: Rules;
-  liveIsHome: boolean;
   advanced: Advanced;
-  expiry: number;
-  /** For the live lanes (the position's lanes, or the ways back while the money is moved). */
+  expiry: number; // unix seconds, 0 = none
+  status: Status;
+  livePool: Pool;
+  liveRange: [number, number] | null; // null while waiting
+  liveTick: number;
+  parkId: bigint; // 0 = none
+  /** Per live lane (the position's, or the ways back while the money is away). */
   ready: Record<LaneId, boolean>;
-  /** Why a side whose condition is true cannot run right now (the contract's own reason), or null. */
-  blocked: Record<LaneId, string | null>;
-  /** When each live side last ran (or started), unix seconds. */
+  blocked: Record<LaneId, string | null>; // its condition is true, but the contract has another reason to wait
   lastRun: Record<LaneId, number>;
   memo: Record<LaneId, SideMemo | null>;
+  /** The NFT approval was taken away, or the NFT changed hands: nothing runs until the owner sets the rule again. */
+  broken: string | null;
 };
 
-/** What a trailing side remembers, and whether a poke would move it now. */
-export type SideMemo = { trails: boolean; bestPrice: number; pokeable: boolean; holdMinutes: number };
-
-export type PlainPosition = {
-  kind: "plain";
-  id: bigint; // PositionManager NFT id
+export type Position = {
+  id: bigint;
+  owner: `0x${string}`;
   pool: Pool;
   tickLower: number;
   tickUpper: number;
   tick: number;
-  amount0: number;
+  amount0: number; // where the money is now, in that pool's tokens
   amount1: number;
+  usd: number | null;
+  feesUsd: number | null;
+  subscriber: `0x${string}`;
+  rule: RuleInfo | null;
+};
+/** A position whose pool we cannot put a rule on (a token without a Chainlink price on our list, or a hook). */
+export type Other = { id: bigint; why: string };
+
+const pilot = { address: CORE.autopilot, abi: autopilotAbi } as const;
+const book = { address: CORE.ruleBook, abi: ruleBookAbi } as const;
+const posm = { address: CORE.positionManager, abi: positionManagerAbi } as const;
+
+const s24 = (x: bigint) => {
+  const v = Number(x & 0xffffffn);
+  return v >= 0x800000 ? v - 0x1000000 : v;
 };
 
-const c = { address: CORE.conditionalOrders, abi: conditionalOrdersAbi } as const;
-const r = { address: CORE.rules, abi: rulesAbi } as const;
-type Client = NonNullable<ReturnType<typeof usePublicClient>>;
-const ZERO = "0x0000000000000000000000000000000000000000";
+// the Autopilot's reasons (`whyNot`) that are not simply "its condition is not true"
+const SELECTOR = Object.fromEntries(autopilotAbi.filter((x) => x.type === "error").map((x) => [toFunctionSelector(`${x.name}(${(x.inputs as readonly { type: string }[]).map((i) => i.type).join(",")})`), x.name]));
 
-/** The live leg's lanes: the position's own, or the ways back while the money is moved. */
-export const liveLanes = (p: Pick<RulePosition, "rules" | "liveIsHome">): { down: Lane; up: Lane } => (p.liveIsHome ? p.rules : p.rules.plan!.back);
+// ------------------------------------------------------------------ which NFTs
+
+/** Every position NFT this wallet was ever sent (`loadPosition` checks who holds it now). */
+export async function receivedIds(client: PublicClient, owner: `0x${string}`): Promise<bigint[]> {
+  const rpc = rpcUrl();
+  const event = positionManagerAbi.find((x) => x.type === "event" && x.name === "Transfer")!;
+  if (/^http:\/\/(localhost|127\.0\.0\.1)/.test(rpc)) {
+    const logs = await client.getLogs({ address: CORE.positionManager, event, args: { to: owner }, fromBlock: BigInt(CORE.deployBlock) } as never);
+    return unique((logs as unknown as { args: { id: bigint } }[]).map((l) => l.args.id));
+  }
+  // an index answers for the whole history at once, where the node has one
+  if (rpc.includes("alchemy.com")) {
+    try {
+      const ids: bigint[] = [];
+      let pageKey: string | undefined;
+      do {
+        const params = { fromBlock: "0x0", toAddress: owner, contractAddresses: [CORE.positionManager], category: ["erc721"], withMetadata: false, ...(pageKey ? { pageKey } : {}) };
+        const r = (await client.request({ method: "alchemy_getAssetTransfers" as never, params: [params] as never })) as unknown as { transfers: { erc721TokenId?: string; tokenId?: string }[]; pageKey?: string };
+        ids.push(...r.transfers.map((t) => BigInt(t.erc721TokenId ?? t.tokenId ?? 0)));
+        pageKey = r.pageKey;
+      } while (pageKey && ids.length < 5_000);
+      return unique(ids.filter((x) => x > 0n));
+    } catch {
+      // fall through to the logs
+    }
+  }
+  // Uniswap v4's first Sepolia block; on a one-second chain a full scan takes too long, so only since our own deploy
+  const from = CHAIN_ID === 11155111 ? 7_258_000 : CORE.deployBlock;
+  const logs = await getLogsSince(BigInt(from), { address: CORE.positionManager, event, args: { to: owner } });
+  return unique((logs as { args: { id: bigint } }[]).map((l) => l.args.id));
+}
+const unique = (ids: bigint[]) => [...new Set(ids)].sort((a, b) => (b > a ? 1 : -1));
+
+// ------------------------------------------------------------------ one position
+
+type RawKey = { currency0: `0x${string}`; currency1: `0x${string}`; fee: number; tickSpacing: number; hooks: `0x${string}` };
+let strangers = 0;
+/** The app's pool for a key: one of ours, one a rule already uses, or one met for the first time. */
+async function poolOf(client: PublicClient, key: RawKey): Promise<Pool | string> {
+  const id = keccak256(
+    encodeAbiParameters([{ type: "address" }, { type: "address" }, { type: "uint24" }, { type: "int24" }, { type: "address" }], [key.currency0, key.currency1, key.fee, key.tickSpacing, key.hooks]),
+  );
+  const index = Number(await client.readContract({ ...book, functionName: "poolIndexOf", args: [id] }));
+  const known = index ? poolByIndex(index) : met.get(id);
+  if (known) return known;
+  if (!tokenByAddress(key.currency0) || !tokenByAddress(key.currency1)) return "One of its tokens has no Chainlink price on our list yet.";
+  if (key.hooks !== ZERO && !index && !(await client.readContract({ ...book, functionName: "hookAllowed", args: [key.hooks] }))) return "Its pool uses a hook that rules do not support yet.";
+  // a pool nobody used here yet joins the list when its first rule is set; until then it has a number of our own
+  const pool = makePool("", { ...key, poolIndex: index || 1_000_000 + ++strangers })!;
+  met.set(id, pool);
+  rememberPool(pool);
+  return pool;
+}
+const met = new Map<string, Pool>();
+
+/** A pool's price, from Uniswap's storage (it need not be in our list yet). */
+async function stateOf(client: PublicClient, pool: Pool): Promise<{ sp: number; tick: number }> {
+  const id = keccak256(
+    encodeAbiParameters([{ type: "address" }, { type: "address" }, { type: "uint24" }, { type: "int24" }, { type: "address" }], [pool.key.currency0, pool.key.currency1, pool.key.fee, pool.key.tickSpacing, pool.key.hooks]),
+  );
+  const slot = keccak256(encodePacked(["bytes32", "uint256"], [id, 6n])); // PoolManager._pools is slot 6
+  const word = BigInt(await client.readContract({ address: CORE.poolManager, abi: poolManagerAbi, functionName: "extsload", args: [slot] }));
+  return { sp: sqrtFromX96(word & ((1n << 160n) - 1n)), tick: s24(word >> 160n) };
+}
+
+async function usd(client: PublicClient, parts: [Token, number][]): Promise<number | null> {
+  const vs = await Promise.all(
+    parts.map(([t, raw]) => client.readContract({ address: CORE.prices, abi: pricesAbi, functionName: "usd", args: [t.address, BigInt(Math.floor(raw))] })),
+  );
+  return vs.every(([ok]) => ok) ? vs.reduce((s, [, v]) => s + Number(v) / 1e8, 0) : null;
+}
+
+const isPosition = (x: Position | Other | null): x is Position => !!x && "pool" in x;
+
+export async function loadPosition(client: PublicClient, id: bigint, mustBe?: `0x${string}`): Promise<Position | Other | null> {
+  const owner = await client.readContract({ ...posm, functionName: "ownerOf", args: [id] }).catch(() => null); // burned
+  if (!owner || (mustBe && owner.toLowerCase() !== mustBe.toLowerCase())) return null;
+  const [[key, info], liq, subscriber, r, plan] = await Promise.all([
+    client.readContract({ ...posm, functionName: "getPoolAndPositionInfo", args: [id] }),
+    client.readContract({ ...posm, functionName: "getPositionLiquidity", args: [id] }),
+    client.readContract({ ...posm, functionName: "subscriber", args: [id] }),
+    client.readContract({ ...pilot, functionName: "ruleOf", args: [id] }),
+    client.readContract({ ...pilot, functionName: "planOf", args: [id] }),
+  ]);
+  const hasRule = r.owner !== ZERO;
+  if (liq === 0n && !hasRule) return null; // emptied
+  const pool = await poolOf(client, key);
+  if (typeof pool === "string") return { id, why: pool };
+  const [tickLower, tickUpper] = [s24(info >> 8n), s24(info >> 32n)];
+  const home = await stateOf(client, pool);
+  const base = { id, owner, pool, tickLower, tickUpper, tick: home.tick, subscriber };
+
+  let [live, amounts, liveRange, liveId] = [pool, amountsFor(home.sp, tickLower, tickUpper, Number(liq)), [tickLower, tickUpper] as [number, number] | null, id];
+  let rule: RuleInfo | null = null;
+  if (hasRule) {
+    const status: Status = !plan.away ? "home" : r.legs === 1 ? "waiting" : "parked";
+    const liveTick = { home: home.tick, waiting: home.tick, parked: home.tick };
+    if (status === "waiting") [amounts, liveRange] = [[Number(plan.held0), Number(plan.held1)], null];
+    if (r.legs === 2) await poolOfIndex(client, Number(plan.away ? r.pool : plan.otherPool));
+    if (status === "parked") {
+      live = (await poolOfIndex(client, r.pool)) ?? pool;
+      liveId = plan.parkId;
+      const [[, pinfo], pliq, st] = await Promise.all([
+        client.readContract({ ...posm, functionName: "getPoolAndPositionInfo", args: [plan.parkId] }),
+        client.readContract({ ...posm, functionName: "getPositionLiquidity", args: [plan.parkId] }),
+        stateOf(client, live),
+      ]);
+      liveRange = [s24(pinfo >> 8n), s24(pinfo >> 32n)];
+      liveTick.parked = st.tick;
+      amounts = amountsFor(st.sp, liveRange[0], liveRange[1], Number(pliq));
+    }
+    rule = await ruleInfo(client, id, pool, live, [tickLower, tickUpper], r, plan, status, liveRange, liveTick[status]);
+  }
+  const value = await usd(client, [[live.token0, amounts[0]], [live.token1, amounts[1]]]);
+  const bps =
+    liveRange && live.index < 1_000_000
+      ? await client
+          .readContract({ ...book, functionName: "feeBps", args: [CORE.positionManager, liveId, live.index, liveRange[0], liveRange[1]] })
+          .then(Number)
+          .catch(() => null)
+      : null;
+  return {
+    ...base,
+    amount0: amounts[0] / 10 ** live.token0.decimals,
+    amount1: amounts[1] / 10 ** live.token1.decimals,
+    usd: value,
+    feesUsd: value !== null && bps !== null ? (value * bps) / 10_000 : null,
+    rule,
+  };
+}
+
+async function poolOfIndex(client: PublicClient, index: number): Promise<Pool | null> {
+  const known = poolByIndex(index);
+  if (known) return known;
+  const p = await poolOf(client, await client.readContract({ ...book, functionName: "poolKeyAt", args: [index] }));
+  return typeof p === "string" ? null : p;
+}
+
+type ChainRule = { owner: string; pool: number; slippage: number; expiry: number; lower: bigint; upper: bigint; condition: string; maxCostCents: number; legs: number };
+type ChainLegs = { parkId: bigint; otherLower: bigint; otherUpper: bigint; otherPool: number; away: boolean };
+
+async function ruleInfo(client: PublicClient, id: bigint, pool: Pool, live: Pool, range: [number, number], r: ChainRule, plan: ChainLegs, status: Status, liveRange: [number, number] | null, liveTick: number): Promise<RuleInfo> {
+  // the editor's decoder reads a plan as two legs: the position itself, and waiting or a range in another pool
+  const homeLeg = { poolIndex: pool.index, kind: LEG.RANGE, a: range[0], b: range[1] };
+  let chainPlan: ChainPlan | undefined;
+  if (r.legs) {
+    let half = 0;
+    if (r.legs === 2) {
+      const [, info] = await client.readContract({ ...posm, functionName: "getPoolAndPositionInfo", args: [plan.parkId] });
+      half = Math.round((s24(info >> 32n) - s24(info >> 8n)) / 2);
+    }
+    const other = r.legs === 1 ? { poolIndex: pool.index, kind: LEG.IDLE, a: 0, b: 0 } : { poolIndex: plan.away ? r.pool : plan.otherPool, kind: LEG.CENTERED, a: half, b: half };
+    const [here, there] = plan.away ? [other, homeLeg] : [homeLeg, other];
+    chainPlan = { here, there, thereLower: plan.otherLower, thereUpper: plan.otherUpper, held0: 0n, held1: 0n };
+  }
+  const { rules: decoded } = decodeStrategy(pool, r.pool, r.lower, r.upper, chainPlan, !plan.away);
+  const rules = withCondition(markBackIn(pool, decoded, range), r.condition);
+  const info = { rules, status, pool };
+  const [lower, upper] = [decodeSide(r.lower), decodeSide(r.upper)];
+  const lanes = liveLanes(info);
+  const why = async (lane: LaneId) => (lanes[lane].trigger ? (SELECTOR[await client.readContract({ ...pilot, functionName: "whyNot", args: [id, liveSide(info, lane)] })] ?? null) : "SideOff");
+  const whys = { down: await why("down"), up: await why("up") };
+
+  /** Its condition is true; would the run go through? */
+  const block = async (lane: LaneId): Promise<string | null> => {
+    const w = whys[lane];
+    if (w === null)
+      return client
+        .simulateContract({ ...pilot, functionName: "run", args: [id, liveSide(info, lane), CORE.autopilot], account: r.owner as `0x${string}` })
+        .then(() => null)
+        .catch((e) => HUMAN_ERRORS[errorName(e) ?? ""] ?? null);
+    return null;
+  };
+  const memo = async (lane: LaneId): Promise<SideMemo | null> => {
+    const up = liveSide(info, lane);
+    const s = up ? upper : lower;
+    if (!lanes[lane].trigger || !(s.checker === CHECK.TRAIL || (s.combine && s.checker2 === CHECK.TRAIL))) return null;
+    const pokeable = await client.simulateContract({ ...pilot, functionName: "poke", args: [id, up] }).then(() => true, () => false);
+    const watched = s.checker === CHECK.TRAIL ? s.checkPool : s.checkPool2;
+    return { bestPrice: priceAtTick(watched ? (poolByIndex(watched) ?? live) : live, s.best), pokeable };
+  };
+  const [bd, bu, md, mu] = await Promise.all([block("down"), block("up"), memo("down"), memo("up")]);
+  const ranAt = (lane: LaneId) => (liveSide(info, lane) ? upper : lower).lastRun;
+  const gone = [whys.down, whys.up].find((w) => w === "OwnerChanged" || w === "NotApproved" || w === "Expired");
+  return {
+    rules,
+    advanced: { maxCostUsd: r.maxCostCents / 100, slippagePct: r.slippage / 10, expiryDays: r.expiry ? Math.max(1, Math.round((r.expiry - Date.now() / 1000) / 86400)) : 0 },
+    expiry: r.expiry,
+    status,
+    livePool: live,
+    liveRange,
+    liveTick,
+    parkId: plan.parkId,
+    ready: { down: whys.down === null && !bd, up: whys.up === null && !bu },
+    blocked: { down: bd, up: bu },
+    lastRun: { down: ranAt("down"), up: ranAt("up") },
+    memo: { down: md, up: mu },
+    broken: gone ? HUMAN_ERRORS[gone] : null,
+  };
+}
+
+/** The live leg's lanes: the position's own, or the ways back while the money is away. */
+export const liveLanes = (p: { rules: Rules; status: Status }): { down: Lane; up: Lane } => (p.status === "home" ? p.rules : p.rules.plan!.back);
 
 /** Contract side a live lane runs on (true = upper). */
-export function liveSide(p: Pick<RulePosition, "rules" | "liveIsHome" | "pool">, lane: LaneId): boolean {
-  if (p.liveIsHome) return slotsOf(p.pool, p.rules)[lane] === "upper";
+export function liveSide(p: { rules: Rules; status: Status; pool: Pool }, lane: LaneId): boolean {
+  if (p.status === "home") return slotsOf(p.pool, p.rules)[lane] === "upper";
   const { away } = legPools(p.pool, p.rules.plan);
   return slotsOf(away, p.rules.plan!.back, p.pool)[lane] === "upper";
 }
 
-/** The pool a two-leg order was created in. A waiting leg names it; a parked order needs its OrderCreated event. */
-async function homePoolOf(id: bigint, livePool: number, plan: ChainPlan): Promise<number> {
-  if (plan.here.kind === LEG.NONE) return livePool;
-  if (plan.here.kind === LEG.IDLE) return Number(plan.here.poolIndex);
-  if (plan.there.kind === LEG.IDLE) return Number(plan.there.poolIndex);
-  // Two pool legs. The app parks in a range around the other pool's price (CENTERED), and "back into the same range"
-  // is a fixed range (RANGE): when exactly one leg is fixed, it is home, with no log scan.
-  if ((plan.here.kind === LEG.RANGE) !== (plan.there.kind === LEG.RANGE)) return Number((plan.here.kind === LEG.RANGE ? plan.here : plan.there).poolIndex);
-  const home = (await createdPools()).get(id);
-  return home ?? livePool;
+// ------------------------------------------------------------------ the wallet
+
+export type Held = { token: Token; amount: number; from: "poolManager" | "autopilot" };
+export type Portfolio = { positions: Position[]; others: Other[]; held: Held[] };
+
+export async function loadPortfolio(client: PublicClient, owner: `0x${string}`): Promise<Portfolio> {
+  const ids = await receivedIds(client, owner);
+  const all: (Position | Other | null)[] = [];
+  for (let i = 0; i < ids.length; i += 10) all.push(...(await Promise.all(ids.slice(i, i + 10).map((id) => loadPosition(client, id, owner)))));
+  const mine = all.filter(isPosition);
+  const second = new Set(mine.flatMap((p) => (p.rule?.parkId ? [p.rule.parkId] : []))); // shown with the rule that uses it
+  const positions = mine.filter((p) => !second.has(p.id));
+
+  // plain tokens that are the owner's but not in the wallet: left in the PoolManager by a rule that ended while it
+  // waited (a live rule's are part of its position), and payouts their address refused
+  const { TOKENS } = await import("./pools");
+  const inRules = new Map<string, number>();
+  for (const p of positions)
+    if (p.rule?.status === "waiting") for (const [t, a] of [[p.pool.token0, p.amount0], [p.pool.token1, p.amount1]] as const) inRules.set(t.address, (inRules.get(t.address) ?? 0) + a);
+  const held: Held[] = [];
+  await Promise.all(
+    TOKENS.map(async (token) => {
+      const [bal, owed] = await Promise.all([
+        client.readContract({ address: CORE.poolManager, abi: poolManagerAbi, functionName: "balanceOf", args: [owner, BigInt(token.address)] }),
+        client.readContract({ ...pilot, functionName: "owed", args: [owner, token.address] }),
+      ]);
+      const free = Number(bal) / 10 ** token.decimals - (inRules.get(token.address) ?? 0);
+      if (free > 1e-9) held.push({ token, amount: free, from: "poolManager" });
+      if (owed > 0n) held.push({ token, amount: Number(owed) / 10 ** token.decimals, from: "autopilot" });
+    }),
+  );
+  return { positions, others: all.filter((x): x is Other => !!x && "why" in x), held };
 }
 
-/** Every order's creation pool, from one scan of OrderCreated (shared by all orders on the page, cached per chain).
- * One scan per order would send hundreds of requests per order on a chain with one-second blocks. */
-let created: Promise<Map<bigint, number>> | null = null;
-function createdPools(): Promise<Map<bigint, number>> {
-  created ??= getLogsSinceDeploy({
-    address: CORE.conditionalOrders,
-    event: conditionalOrdersAbi.find((x) => x.type === "event" && x.name === "OrderCreated")!,
-  })
-    .then((logs) => new Map((logs as unknown as { args: { orderId: bigint; poolIndex: number } }[]).map((l) => [l.args.orderId, Number(l.args.poolIndex)])))
-    .catch((e) => {
-      created = null; // try again next time
-      throw e;
-    });
-  return created;
-}
-
-export async function loadRulePosition(client: Client, id: bigint): Promise<RulePosition | null> {
-  const [order, rawPlan, condition] = await Promise.all([
-    client.readContract({ ...c, functionName: "getOrder", args: [id] }),
-    client.readContract({ ...c, functionName: "getPlan", args: [id] }),
-    client.readContract({ ...c, functionName: "conditionOf", args: [id] }),
-  ]);
-  if (order.owner === ZERO) return null;
-  const plan = rawPlan as unknown as ChainPlan;
-  const livePool = poolByIndex(Number(order.poolIndex));
-  const pool = poolByIndex(await homePoolOf(id, Number(order.poolIndex), plan));
-  if (!pool || !livePool) return null;
-  const decoded = decodeStrategy(pool, livePool.index, order.lowerState, order.upperState, plan);
-  const liveIsHome = decoded.liveIsHome;
-  const lower = decodeSide(order.lowerState);
-  const upper = decodeSide(order.upperState);
-  const waiting = plan.here.kind === LEG.IDLE;
-  const status: Status = liveIsHome ? "home" : waiting ? "waiting" : "parked";
-  // the position's range: live, or the last one it had before the money moved
-  const homeLower = liveIsHome ? lower : decodeSide(plan.thereLower);
-  const homeUpper = liveIsHome ? upper : decodeSide(plan.thereUpper);
-  // a way back at the range's edge reads as "back in my range"
-  const rules = withCondition(markBackIn(pool, decoded.rules, [homeLower.edge, homeUpper.edge]), condition);
-
-  const [amounts, homeState, liveState, readyLower, readyUpper] = await Promise.all([
-    client.readContract({ ...r, functionName: "orderAmounts", args: [CORE.conditionalOrders, id] }),
-    client.readContract({ ...r, functionName: "poolState", args: [pool.index] }),
-    client.readContract({ ...r, functionName: "poolState", args: [livePool.index] }),
-    client.readContract({ ...r, functionName: "canExecute", args: [CORE.conditionalOrders, id, false] }),
-    client.readContract({ ...r, functionName: "canExecute", args: [CORE.conditionalOrders, id, true] }),
-  ]);
-  const base = { rules, liveIsHome, pool };
-  const lanes = liveLanes(base);
-  const memoOf = async (lane: LaneId): Promise<SideMemo | null> => {
-    const up = liveSide(base, lane);
-    const s = up ? upper : lower;
-    const trails = s.checker === CHECK.TRAIL || (s.combine !== 0 && s.checker2 === CHECK.TRAIL);
-    if (!trails || !lanes[lane].trigger) return null;
-    const pokeable = await client
-      .simulateContract({ ...c, functionName: "poke", args: [id, up] })
-      .then(() => true)
-      .catch(() => false);
-    const trailPool = s.checker === CHECK.TRAIL ? s.checkPool : s.checkPool2;
-    return { trails, holdMinutes: s.holdMinutes, bestPrice: priceAtTick(trailPool ? poolByIndex(trailPool) ?? livePool : livePool, s.best), pokeable };
-  };
-  const [memoDown, memoUp] = await Promise.all([memoOf("down"), memoOf("up")]);
-  const ready = (lane: LaneId) => !!lanes[lane].trigger && (liveSide(base, lane) ? readyUpper : readyLower);
-  // a side whose condition is true can still be refused (the price was pushed, a swap past the limit…): say why
-  const blockedOf = (lane: LaneId) =>
-    ready(lane)
-      ? client
-          .simulateContract({ ...c, functionName: "execute", args: [id, liveSide(base, lane)] })
-          .then(() => null)
-          .catch((e) => explain(e))
-      : Promise.resolve(null);
-  const [blockedDown, blockedUp] = await Promise.all([blockedOf("down"), blockedOf("up")]);
-  const runAt = (lane: LaneId) => (liveSide(base, lane) ? upper.lastRun : lower.lastRun);
-  return {
-    kind: "rules",
-    id,
-    pool,
-    tickLower: homeLower.edge,
-    tickUpper: homeUpper.edge,
-    tick: Number(homeState[1]),
-    status,
-    livePool,
-    liveRange: waiting ? null : [lower.edge, upper.edge],
-    liveTick: Number(liveState[1]),
-    amount0: Number(amounts[0]) / 10 ** livePool.token0.decimals,
-    amount1: Number(amounts[1]) / 10 ** livePool.token1.decimals,
-    rules,
-    liveIsHome,
-    advanced: {
-      keeperFeeBps: Number(order.keeperFeeBps),
-      slippagePct: Number(order.maxSlippage) / 10,
-      expiryDays: Math.max(1, Math.round((Number(order.expiry) - Date.now() / 1000) / 86400)),
-    },
-    expiry: Number(order.expiry),
-    ready: { down: ready("down") && !blockedDown, up: ready("up") && !blockedUp },
-    blocked: { down: blockedDown, up: blockedUp },
-    lastRun: { down: runAt("down"), up: runAt("up") },
-    memo: { down: memoDown, up: memoUp },
-  };
-}
-
-/** Plain Uniswap positions in our pools that this wallet holds (found from NFT transfer logs since our deploy). */
-async function loadPlain(client: Client, owner: `0x${string}`): Promise<PlainPosition[]> {
-  const logs = await getLogsSinceDeploy({
-    address: CORE.positionManager,
-    event: positionManagerAbi.find((x) => x.type === "event" && x.name === "Transfer")!,
-    args: { to: owner },
-  });
-  const ids = [...new Set((logs as { args: { id: bigint } }[]).map((l) => l.args.id))];
-  const out: PlainPosition[] = [];
-  for (const id of ids) {
-    const [holder, [key, info], liq] = await Promise.all([
-      client.readContract({ address: CORE.positionManager, abi: positionManagerAbi, functionName: "ownerOf", args: [id] }),
-      client.readContract({ address: CORE.positionManager, abi: positionManagerAbi, functionName: "getPoolAndPositionInfo", args: [id] }),
-      client.readContract({ address: CORE.positionManager, abi: positionManagerAbi, functionName: "getPositionLiquidity", args: [id] }),
-    ]);
-    if (holder.toLowerCase() !== owner.toLowerCase() || liq === 0n) continue;
-    const pool = POOLS.find(
-      (p) =>
-        p.key.currency0.toLowerCase() === key.currency0.toLowerCase() &&
-        p.key.currency1.toLowerCase() === key.currency1.toLowerCase() &&
-        p.key.fee === key.fee &&
-        p.key.hooks.toLowerCase() === key.hooks.toLowerCase(),
-    );
-    if (!pool) continue;
-    const s24 = (x: bigint) => {
-      const v = Number(x & 0xffffffn);
-      return v >= 0x800000 ? v - 0x1000000 : v;
-    };
-    const tickLower = s24(info >> 8n);
-    const tickUpper = s24(info >> 32n);
-    const [sqrtX96, tick] = await client.readContract({ ...r, functionName: "poolState", args: [pool.index] });
-    const [a0, a1] = amountsFor(sqrtFromX96(sqrtX96), tickLower, tickUpper, Number(liq));
-    out.push({
-      kind: "plain",
-      id,
-      pool,
-      tickLower,
-      tickUpper,
-      tick: Number(tick),
-      amount0: a0 / 10 ** pool.token0.decimals,
-      amount1: a1 / 10 ** pool.token1.decimals,
-    });
-  }
-  return out;
-}
-
-export function useMyPositions(owner?: `0x${string}`) {
+export function usePortfolio(owner?: `0x${string}`) {
   const client = usePublicClient();
-  return useQuery({
-    queryKey: ["positions", owner],
-    enabled: !!owner && !!client,
-    queryFn: async () => {
-      const ids = await client!.readContract({ ...c, functionName: "ordersOf", args: [owner!] });
-      const rules = (await Promise.all([...ids].reverse().map((id) => loadRulePosition(client!, id)))).filter(Boolean) as RulePosition[];
-      // payouts held for this wallet (if a transfer to it ever failed), in any token an order can hold
-      const held: { symbol: string; amount: number; currency: `0x${string}` }[] = [];
-      const seen = new Set<string>(rules.flatMap((x) => [x.pool.token0.address, x.pool.token1.address, x.livePool.token0.address, x.livePool.token1.address]));
-      const owed = await Promise.all([...seen].map((a) => client!.readContract({ ...c, functionName: "owed", args: [owner!, a as `0x${string}`] })));
-      [...seen].forEach((a, k) => {
-        if (owed[k] > 0n) {
-          const t = tokenByAddress(a);
-          held.push({ symbol: t.symbol, amount: Number(owed[k]) / 10 ** t.decimals, currency: t.address });
-        }
-      });
-      return { rules, held };
-    },
-  });
+  return useQuery({ queryKey: ["portfolio", owner], enabled: !!owner && !!client, queryFn: () => loadPortfolio(client as PublicClient, owner!), refetchInterval: 60_000 });
 }
 
-/** Plain Uniswap positions (no strategy). Found by scanning event logs, which is slow on a fast chain, so it loads on
- * its own and never holds up the positions that have a strategy. */
-export function usePlainPositions(owner?: `0x${string}`) {
+export function usePosition(id: bigint) {
   const client = usePublicClient();
-  return useQuery({
-    queryKey: ["plain-positions", owner],
-    enabled: !!owner && !!client,
-    queryFn: () => loadPlain(client!, owner!),
-    refetchInterval: 60_000,
-  });
-}
-
-export function useRulePosition(id: bigint) {
-  const client = usePublicClient();
-  return useQuery({ queryKey: ["position", String(id)], enabled: !!client, queryFn: () => loadRulePosition(client!, id) });
+  return useQuery({ queryKey: ["position", String(id)], enabled: !!client, queryFn: () => loadPosition(client as PublicClient, id), refetchInterval: 20_000 });
 }

@@ -1,19 +1,21 @@
 "use client";
 
-import { ChevronDown, Droplets, Pencil, Sparkles } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { ArrowRightLeft, ChevronDown, Droplets, Fuel, Pencil, Sparkles } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
-import { type Abi, encodeAbiParameters, encodePacked } from "viem";
+import { type Abi, type PublicClient, formatUnits } from "viem";
 import { useAccount, usePublicClient, useReadContract } from "wagmi";
-import RunsBy from "@/components/RunsBy";
 import StrategyEditor from "@/components/StrategyEditor";
 import { Menu, PoolIcons, TokenBox, TxLine } from "@/components/ui";
-import { ACTIONS, permit2Abi, positionManagerAbi } from "@/lib/abis-extra";
-import { conditionalOrdersAbi, faucetAbi, rulesAbi, sharedPositionsAbi } from "@/lib/generated/abis";
+import { runCostNow, smallestSensible, suggestMaxCost, usdOf } from "@/lib/autopilot";
+import { faucetAbi, ruleBookAbi } from "@/lib/generated/abis";
+import { planMix } from "@/lib/mix";
+import { useOpenPosition } from "@/lib/open";
 import {
   CORE,
+  MIN_POSITION_USD,
   POOLS,
-  amountsFor,
   floorTo,
   fmt,
   liquidityFor,
@@ -25,9 +27,10 @@ import {
   rangeAround,
   sqrtFromX96,
   tickAtPrice,
+  toRaw,
 } from "@/lib/pools";
-import { type Advanced, type LaneId, type Rules, DEFAULT_ADVANCED, allErrors, backLaneOf, createParams, describeLane, describeTrigger, emptyRules, has, isValid, laneTitle, validate } from "@/lib/rules";
-import { routeOf } from "@/lib/route";
+import { routeLabel } from "@/lib/quote";
+import { type Advanced, type LaneId, type Rules, DEFAULT_ADVANCED, allErrors, backLaneOf, describeLane, emptyRules, has, isValid, laneTitle, validate, whenClause } from "@/lib/rules";
 import { useTokenBalance, useTx } from "@/lib/tx";
 
 type Preset = "2" | "5" | "15" | "full";
@@ -35,12 +38,12 @@ type Preset = "2" | "5" | "15" | "full";
 export default function AddLiquidity() {
   const router = useRouter();
   const { address, isConnected } = useAccount();
-  const client = usePublicClient();
+  const client = usePublicClient() as PublicClient;
   const [poolIndex, setPoolIndex] = useState(POOLS[0].index);
   const pool = poolByIndex(poolIndex)!;
   const [poolMenu, setPoolMenu] = useState(false);
 
-  const { data: state } = useReadContract({ address: CORE.rules, abi: rulesAbi, functionName: "poolState", args: [poolIndex] });
+  const { data: state } = useReadContract({ address: CORE.ruleBook, abi: ruleBookAbi, functionName: "poolState", args: [poolIndex], query: { refetchInterval: 15_000 } });
   const tick = state ? Number(state[1]) : undefined;
   const sp = state ? sqrtFromX96(state[0]) : undefined;
   const price = tick !== undefined ? priceAtTick(pool, tick) : 0;
@@ -69,36 +72,48 @@ export default function AddLiquidity() {
     }
   };
 
-  // ---------------- amounts (type either one)
-  const [typed, setTyped] = useState<{ side: "base" | "quote"; text: string }>({ side: "base", text: "" });
-  const calc = useMemo(() => {
-    if (sp === undefined || !ticks) return null;
-    const v = parseFloat(typed.text);
-    if (!(v > 0)) return null;
-    const tok = typed.side === "base" ? pool.base : pool.quote;
-    const L = liquidityFor(sp, tl, tu, v * 10 ** tok.decimals, tok.address === pool.token0.address);
-    if (!isFinite(L)) return null;
-    const [a0, a1] = amountsFor(sp, tl, tu, L);
-    return { L, a0, a1 };
-  }, [sp, ticks, typed, pool, tl, tu]);
-  const human = (raw: number, decimals: number) => raw / 10 ** decimals;
-  const baseRaw = calc ? (pool.base.address === pool.token0.address ? calc.a0 : calc.a1) : 0;
-  const quoteRaw = calc ? (pool.quote.address === pool.token0.address ? calc.a0 : calc.a1) : 0;
-  const baseText = typed.side === "base" ? typed.text : calc ? trim(human(baseRaw, pool.base.decimals)) : "";
-  const quoteText = typed.side === "quote" ? typed.text : calc ? trim(human(quoteRaw, pool.quote.decimals)) : "";
-  // a range fully above/below the price only takes one token
-  const needsBase = sp === undefined || !ticks || isFinite(liquidityFor(sp, tl, tu, 1, pool.base.address === pool.token0.address));
-  const needsQuote = sp === undefined || !ticks || isFinite(liquidityFor(sp, tl, tu, 1, pool.quote.address === pool.token0.address));
-  useEffect(() => {
-    if (!needsBase && typed.side === "base") setTyped({ side: "quote", text: "" });
-    if (!needsQuote && typed.side === "quote") setTyped({ side: "base", text: "" });
-  }, [needsBase, needsQuote]); // eslint-disable-line react-hooks/exhaustive-deps
-
+  // ---------------- amounts: any of the two, in any mix. What does not fit the range is swapped first.
+  const [texts, setTexts] = useState({ base: "", quote: "" });
+  const [amtBase, amtQuote] = [parseFloat(texts.base) || 0, parseFloat(texts.quote) || 0];
+  const base0 = pool.base.address === pool.token0.address;
+  const [raw0, raw1] = base0
+    ? [toRaw(amtBase, pool.base.decimals), toRaw(amtQuote, pool.quote.decimals)]
+    : [toRaw(amtQuote, pool.quote.decimals), toRaw(amtBase, pool.base.decimals)];
   const balBase = useTokenBalance(pool.base);
   const balQuote = useTokenBalance(pool.quote);
-  const short =
-    calc &&
-    ((balBase !== undefined && BigInt(Math.ceil(baseRaw)) > balBase) || (balQuote !== undefined && BigInt(Math.ceil(quoteRaw)) > balQuote));
+  const entered = amtBase > 0 || amtQuote > 0;
+  const short = (balBase !== undefined && toRaw(amtBase, pool.base.decimals) > balBase) || (balQuote !== undefined && toRaw(amtQuote, pool.quote.decimals) > balQuote);
+
+  const plan = useQuery({
+    queryKey: ["mix", poolIndex, tl, tu, String(raw0), String(raw1)],
+    enabled: entered && !!ticks && tl < tu && !!client,
+    staleTime: 10_000,
+    refetchInterval: 20_000,
+    placeholderData: (x) => x,
+    queryFn: async () => {
+      const mix = await planMix(client, pool, [tl, tu], raw0, raw1);
+      const human = (raw: bigint, t: typeof pool.token0) => Number(raw) / 10 ** t.decimals;
+      const [usdIn, usdUsed] = await Promise.all(
+        [
+          [raw0, raw1],
+          [mix.use0, mix.use1],
+        ].map(async ([a, b]) => ((await usdOf(client, pool.token0, a)) ?? 0) + ((await usdOf(client, pool.token1, b)) ?? 0)),
+      );
+      const swap = mix.swap;
+      const swapCost = swap ? ((await usdOf(client, swap.tokenIn, swap.amountIn)) ?? 0) - ((await usdOf(client, swap.tokenOut, swap.out)) ?? 0) : 0;
+      const [u0, u1] = [human(mix.use0, pool.token0), human(mix.use1, pool.token1)];
+      return { mix, usdIn, usdUsed, swapCost, base: base0 ? u0 : u1, quote: base0 ? u1 : u0 };
+    },
+  });
+  const m = entered ? plan.data : undefined;
+  /** Fill in the other token so that no swap is needed, as Uniswap does. */
+  const match = (side: "base" | "quote") => {
+    if (sp === undefined || !ticks) return;
+    const [tok, other, amount] = side === "base" ? [pool.base, pool.quote, amtBase] : [pool.quote, pool.base, amtQuote];
+    const one = (t: typeof tok) => liquidityFor(sp, tl, tu, 10 ** t.decimals, t.address === pool.token0.address);
+    const need = (amount * one(tok)) / one(other);
+    if (isFinite(need)) setTexts(side === "base" ? { base: texts.base, quote: trim(need) } : { base: trim(need), quote: texts.quote });
+  };
 
   // ---------------- strategy (optional)
   const [rulesOn, setRulesOn] = useState(false);
@@ -107,101 +122,47 @@ export default function AddLiquidity() {
   const [editor, setEditor] = useState(false);
   const hasRules = !!rules.down.trigger || !!rules.up.trigger;
   // the range can change after the strategy was set (a move coming back "into this range", say): check again
-  const ruleCheck = rulesOn && hasRules && calc ? validate(pool, rules, [tl, tu]) : null;
+  const ruleCheck = rulesOn && hasRules ? validate(pool, rules, [tl, tu]) : null;
   const ruleProblem = ruleCheck && !isValid(ruleCheck) ? allErrors(ruleCheck)[0] : null;
   useEffect(() => {
     setRules(emptyRules());
   }, [poolIndex]);
 
-  // ---------------- who runs it: the hook inside a swap when it can, keepers otherwise (or when asked)
-  const [preferKeepers, setPreferKeepers] = useState(false);
-  const usd = calc && /^(USD|DAI)/.test(pool.quote.symbol) && price > 0 ? human(baseRaw, pool.base.decimals) * price + human(quoteRaw, pool.quote.decimals) : undefined;
-  const auto = routeOf(pool, rules, [tl, tu], tick, usd);
-  const route = auto.by === "hook" && preferKeepers ? ({ by: "keepers", why: "you chose keepers: they send the tokens to your wallet and take the keeper fee" } as const) : auto;
+  // ---------------- what its runs cost, and the limit the user signs
+  const cost = useQuery({ queryKey: ["run-cost", JSON.stringify(rules)], enabled: rulesOn && hasRules && !!client, staleTime: 30_000, queryFn: () => runCostNow(client, rules) });
+  const maxCost = advanced.maxCostUsd || suggestMaxCost(cost.data ?? 0);
+  const tooSmall = rulesOn && hasRules && !!m && m.usdUsed < MIN_POSITION_USD;
+  const thin = rulesOn && hasRules && !!m && !tooSmall && cost.data !== undefined && m.usdUsed < smallestSensible(cost.data);
 
   // ---------------- submit
   const tx = useTx();
+  const open = useOpenPosition(tx);
   const rangeLabel = full ? "Full range" : `${fmt(lo)} – ${fmt(hi)} ${pool.quote.symbol}`;
-  const amountsLabel = calc ? `${fmt(human(baseRaw, pool.base.decimals))} ${pool.base.symbol} + ${fmt(human(quoteRaw, pool.quote.decimals))} ${pool.quote.symbol}` : "";
-
-  const submit = () =>
-    tx.run(async () => {
-      if (!calc || !address) return;
-      const max0 = BigInt(Math.ceil(calc.a0 * 1.02)) + 1n;
-      const max1 = BigInt(Math.ceil(calc.a1 * 1.02)) + 1n;
-      const liquidity = BigInt(Math.floor(calc.L * 0.9999));
-      const value = pool.token0.native ? max0 : 0n;
-      if (rulesOn && hasRules && route.by === "hook") {
-        await tx.ensureAllowance(pool.token0, CORE.sharedPositions, max0);
-        await tx.ensureAllowance(pool.token1, CORE.sharedPositions, max1);
-        await tx.send("Add liquidity with a strategy", {
-          address: CORE.sharedPositions,
-          abi: sharedPositionsAbi as Abi,
-          functionName: "join",
-          args: [{ key: pool.key, tickLower: tl, tickUpper: tu, lowerLevel: route.lowerLevel, upperLevel: route.upperLevel, liquidity, amount0Max: max0, amount1Max: max1 }],
-          value,
-        });
-      } else if (rulesOn && hasRules) {
-        await tx.ensureAllowance(pool.token0, CORE.conditionalOrders, max0);
-        await tx.ensureAllowance(pool.token1, CORE.conditionalOrders, max1);
-        await tx.send("Add liquidity with a strategy", {
-          address: CORE.conditionalOrders,
-          abi: conditionalOrdersAbi as Abi,
-          functionName: "createOrder",
-          args: [createParams(pool, [tl, tu], { liquidity, amount0Max: max0, amount1Max: max1 }, advanced, rules)],
-          value,
-        });
-      } else {
-        // A normal Uniswap v4 position (an NFT in your wallet), through the PositionManager and Permit2.
-        for (const [tok, amt] of [
-          [pool.token0, max0],
-          [pool.token1, max1],
-        ] as const) {
-          if (tok.native) continue;
-          await tx.ensureAllowance(tok, CORE.permit2, amt);
-          const [allowed, expiration] = await client!.readContract({ address: CORE.permit2, abi: permit2Abi, functionName: "allowance", args: [address, tok.address, CORE.positionManager] });
-          if (allowed < amt || expiration < Date.now() / 1000 + 600) {
-            await tx.send(`Allow Uniswap to use t${tok.symbol}`, {
-              address: CORE.permit2,
-              abi: permit2Abi as Abi,
-              functionName: "approve",
-              args: [tok.address, CORE.positionManager, (1n << 160n) - 1n, 2 ** 47],
-            });
-          }
-        }
-        const actions = encodePacked(["uint8", "uint8", "uint8"], [ACTIONS.MINT_POSITION, ACTIONS.SETTLE_PAIR, ACTIONS.SWEEP]);
-        const keyType = { type: "tuple", components: [{ type: "address" }, { type: "address" }, { type: "uint24" }, { type: "int24" }, { type: "address" }] } as const;
-        const k = [pool.key.currency0, pool.key.currency1, pool.key.fee, pool.key.tickSpacing, pool.key.hooks] as const;
-        const params = [
-          encodeAbiParameters(
-            [keyType, { type: "int24" }, { type: "int24" }, { type: "uint256" }, { type: "uint128" }, { type: "uint128" }, { type: "address" }, { type: "bytes" }],
-            [k, tl, tu, liquidity, max0, max1, address, "0x"],
-          ),
-          encodeAbiParameters([{ type: "address" }, { type: "address" }], [pool.key.currency0, pool.key.currency1]),
-          encodeAbiParameters([{ type: "address" }, { type: "address" }], [pool.key.currency0, address]),
-        ];
-        await tx.send("Add liquidity", {
-          address: CORE.positionManager,
-          abi: positionManagerAbi as Abi,
-          functionName: "modifyLiquidities",
-          args: [encodeAbiParameters([{ type: "bytes" }, { type: "bytes[]" }], [actions, params]), BigInt(Math.floor(Date.now() / 1000) + 600)],
-          value,
-        });
-      }
-      router.push("/pool");
-    }, "Position added");
+  const amountsLabel = m ? `${fmt(m.base)} ${pool.base.symbol} + ${fmt(m.quote)} ${pool.quote.symbol}` : "";
+  const swapped = (a: bigint, b: bigint) => {
+    const [t0, t1] = [formatUnits(a, pool.token0.decimals), formatUnits(b, pool.token1.decimals)];
+    setTexts(base0 ? { base: t0, quote: t1 } : { base: t1, quote: t0 });
+  };
+  const submit = async () => {
+    const ok = await tx.run(() => open({ pool, range: [tl, tu], have0: raw0, have1: raw1, rules: rulesOn && hasRules ? rules : undefined, adv: advanced, onSwapped: swapped }), "Position opened");
+    if (ok) router.push("/pool");
+  };
 
   const buttonText = !isConnected
     ? "Connect wallet"
-    : !calc
+    : !entered
       ? "Enter an amount"
       : short
         ? "Not enough balance"
         : rulesOn && !hasRules
           ? "Set a strategy, or turn it off"
-          : rulesOn
-            ? "Add liquidity with this strategy"
-            : "Add liquidity";
+          : tooSmall
+            ? `A strategy needs $${MIN_POSITION_USD} or more`
+            : !m
+              ? "Finding the best way in…"
+              : rulesOn
+                ? "Open with this strategy"
+                : "Open position";
   const broke = isConnected && balBase !== undefined && balQuote !== undefined && balBase === 0n && balQuote === 0n;
   const drip = () => tx.run(() => tx.send("Get test tokens", { address: CORE.faucet, abi: faucetAbi as Abi, functionName: "drip", args: [] }), "Test tokens sent to your wallet");
 
@@ -274,20 +235,24 @@ export default function AddLiquidity() {
                 <div className="mt-1.5 flex flex-col gap-1">
                   {(["down", "up"] as LaneId[]).map((lane) => {
                     const text = describeLane(pool, lane, rules[lane], rules.plan);
-                    const back = rules.plan && has(rules[lane], "move") ? rules.plan.back[backLaneOf(lane)].trigger : null;
+                    const back = rules.plan && has(rules[lane], "move") ? rules.plan.back[backLaneOf(lane)] : null;
                     return text ? (
                       <div key={lane} className="text-[13px] text-[var(--ink2)]">
                         <span className={`font-semibold ${lane === "up" ? "text-[var(--sage)]" : "text-[var(--rose)]"}`}>{laneTitle(pool, lane, rules[lane])}: </span>
                         {text}
-                        {back && ` It comes back when ${describeTrigger(pool, backLaneOf(lane), back)}.`}
+                        {back?.trigger && ` It comes back when ${whenClause(pool, backLaneOf(lane), back)}.`}
                       </div>
                     ) : null;
                   })}
-                  {ruleProblem ? <div className="text-[12px] text-[var(--amber)]">⚠ {ruleProblem}</div> : <RunsBy route={route} quote={pool.quote.symbol} className="mt-1" />}
-                  {!ruleProblem && auto.by === "hook" && (
-                    <button className="self-start text-[12px] text-[var(--muted)] underline decoration-[var(--line)] underline-offset-4 hover:text-[var(--ink)]" onClick={() => setPreferKeepers((v) => !v)}>
-                      {preferKeepers ? "Run inside swaps instead" : "Use keepers instead"}
-                    </button>
+                  {ruleProblem ? (
+                    <div className="text-[12px] text-[var(--amber)]">⚠ {ruleProblem}</div>
+                  ) : (
+                    <div className="mt-1 flex items-start gap-1.5 text-[12.5px] leading-relaxed text-[var(--muted)]">
+                      <Fuel className="mt-[3px] h-3.5 w-3.5 shrink-0" />
+                      <span>
+                        You keep the position in your wallet. A run costs its gas, {cost.data === undefined ? "…" : `about ${usd(cost.data)} today`} and never over {usd(maxCost)}, plus 0.05% of what it moves ($20 at most).
+                      </span>
+                    </div>
                   )}
                 </div>
               )}
@@ -321,21 +286,49 @@ export default function AddLiquidity() {
               </button>
             )}
           </div>
-          {needsBase ? (
-            <TokenBox label={pool.base.symbol} token={pool.base} value={baseText} onChange={(t) => setTyped({ side: "base", text: t })} balance={num(balBase, pool.base.decimals)} />
-          ) : (
-            <NotNeeded symbol={pool.base.symbol} />
+          <TokenBox label={pool.base.symbol} token={pool.base} value={texts.base} onChange={(t) => setTexts((x) => ({ ...x, base: t }))} balance={num(balBase, pool.base.decimals)} />
+          <TokenBox label={pool.quote.symbol} token={pool.quote} value={texts.quote} onChange={(t) => setTexts((x) => ({ ...x, quote: t }))} balance={num(balQuote, pool.quote.decimals)} />
+          <div className="flex items-center justify-between gap-3 px-1 text-[12px] text-[var(--muted)]">
+            <span>Put in either token, or both in any mix.</span>
+            {entered && (amtBase > 0) !== (amtQuote > 0) && !full && (
+              <button className="shrink-0 underline decoration-[var(--line)] underline-offset-4 hover:text-[var(--ink)]" onClick={() => match(amtBase > 0 ? "base" : "quote")}>
+                Match without swapping
+              </button>
+            )}
+          </div>
+          {m && !short && (
+            <div className="mt-1 flex flex-col gap-1.5 rounded-[14px] bg-[var(--line2)] p-3 text-[12.5px] text-[var(--ink2)]" data-testid="plan">
+              {m.mix.swap && (
+                <div className="flex items-start gap-2">
+                  <ArrowRightLeft className="mt-[3px] h-3.5 w-3.5 shrink-0 text-[var(--muted)]" />
+                  <span>
+                    First swaps {fmt(Number(m.mix.swap.amountIn) / 10 ** m.mix.swap.tokenIn.decimals)} {m.mix.swap.tokenIn.symbol} for {fmt(Number(m.mix.swap.out) / 10 ** m.mix.swap.tokenOut.decimals)} {m.mix.swap.tokenOut.symbol}
+                    <span className="text-[var(--muted)]">
+                      {" "}
+                      · best of our routes: {routeLabel(m.mix.swap)} · costs {usd(Math.max(0, m.swapCost))}
+                    </span>
+                  </span>
+                </div>
+              )}
+              <div className="flex items-start gap-2">
+                <Droplets className="mt-[3px] h-3.5 w-3.5 shrink-0 text-[var(--muted)]" />
+                <span>
+                  {m.mix.swap ? "Then puts" : "Puts"} {amountsLabel} into the range, {usd(m.usdUsed)}.
+                  {m.usdIn - Math.max(0, m.swapCost) - m.usdUsed > 0.01 && <span className="text-[var(--muted)]"> About {usd(m.usdIn - Math.max(0, m.swapCost) - m.usdUsed)} stays in your wallet.</span>}
+                </span>
+              </div>
+            </div>
           )}
-          {needsQuote ? (
-            <TokenBox label={pool.quote.symbol} token={pool.quote} value={quoteText} onChange={(t) => setTyped({ side: "quote", text: t })} balance={num(balQuote, pool.quote.decimals)} />
-          ) : (
-            <NotNeeded symbol={pool.quote.symbol} />
+          {thin && (
+            <p className="px-1 text-[12px] text-[var(--amber)]">
+              For a position this small, gas is a large part of what a run moves. Keepers may wait for a cheaper moment; {usd(smallestSensible(cost.data!))} or more runs reliably.
+            </p>
           )}
         </div>
 
         <button
           className="btn btn-dark w-full !rounded-[14px] !py-3.5 !text-[15px]"
-          disabled={!isConnected || !calc || !!short || tx.state.busy || (rulesOn && (!hasRules || !!ruleProblem))}
+          disabled={!isConnected || !m || short || tx.state.busy || tooSmall || (rulesOn && (!hasRules || !!ruleProblem))}
           onClick={submit}
         >
           {tx.state.busy ? tx.state.message : buttonText}
@@ -350,7 +343,7 @@ export default function AddLiquidity() {
           onPick={(p) => {
             setPoolIndex(p.index);
             setPreset("5");
-            setTyped({ side: "base", text: "" });
+            setTexts({ base: "", quote: "" });
             setPoolMenu(false);
           }}
           render={(p) => (
@@ -414,9 +407,8 @@ function PriceBox({ label, value, quote, base, onCommit }: { label: string; valu
   );
 }
 
-function NotNeeded({ symbol }: { symbol: string }) {
-  return <div className="rounded-[16px] bg-[var(--line2)] p-4 text-[13px] text-[var(--muted)]">No {symbol} needed: the whole range is on one side of the current price.</div>;
-}
+/** Dollars, with enough digits to say something about a small cost. */
+const usd = (n: number) => (n === 0 ? "$0" : n < 0.005 ? `$${n.toPrecision(1)}` : `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
 
 const num = (raw: bigint | undefined, decimals: number) => (raw === undefined ? undefined : Number(raw) / 10 ** decimals);
 function trim(n: number) {

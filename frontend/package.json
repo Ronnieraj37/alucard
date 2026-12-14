@@ -7,12 +7,14 @@
     "dev": "next dev -p 3000",
     "build": "next build",
     "start": "next start",
+    "bot": "tsx scripts/bot/bot.ts",
     "typecheck": "tsc --noEmit",
     "dev:api": ".venv/bin/python api/backtest.py",
     "setup:api": "python3 -m venv .venv && .venv/bin/pip install -r requirements.txt"
   },
   "dependencies": {
     "@tanstack/react-query": "5.90.21",
+    "@vercel/analytics": "2.0.1",
     "framer-motion": "^12.38.0",
     "lucide-react": "1.8.0",
     "next": "16.1.6",

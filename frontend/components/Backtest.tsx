@@ -5,7 +5,7 @@ import { CHAIN_ID, CHAINS } from "@/lib/chain";
 import { ArrowLeft, Info, Loader2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { usePublicClient } from "wagmi";
-import { rulesAbi } from "@/lib/generated/abis";
+import { ruleBookAbi } from "@/lib/generated/abis";
 import { CORE, type Pool, fmt, maxUsable, minUsable, poolByIndex, tickAtPrice } from "@/lib/pools";
 import { type Advanced, type LaneId, type Rules, describeBack, describeLane, encodeRules, laneTitle, sharedToken } from "@/lib/rules";
 
@@ -127,7 +127,7 @@ export default function Backtest({
       // The engine runs the exact order the contract would get (encodeRules), made at today's price. It moves the
       // order's price levels to the backtest window: a level x% from today's price stays x% from the window's start.
       const read = async (index: number) =>
-        Number((await client!.readContract({ address: CORE.rules, abi: rulesAbi, functionName: "poolState", args: [index] }))[1]);
+        Number((await client!.readContract({ address: CORE.ruleBook, abi: ruleBookAbi, functionName: "poolState", args: [index] }))[1]);
       const refTick = client ? await read(pool.index) : 0;
       const s = pool.key.tickSpacing;
       const at = (pct: number) => tickAtPrice(pool, price * (1 + pct / 100));
@@ -161,7 +161,8 @@ export default function Backtest({
         chainId: CHAIN_ID,
         spacing: pool.key.tickSpacing, // one-sided widths are in spacings: the replay keeps their width in price
         baseIs0: pool.baseIs0,
-        keeperFeeBps: advanced.keeperFeeBps,
+        keeperFeeBps: 5, // the protocol's 0.05% of what a run moves
+        gasUsdPerM: 2, // gas of a run: 1 gwei with ETH at $2,000, a normal day on Ethereum
         slippagePct: advanced.slippagePct,
         delaySec: 12,
         ...(allWindows ? { mode: "windows", windowDays: 30, everyDays: 7 } : {}),
@@ -357,7 +358,7 @@ function SingleResult({ r }: { r: Single }) {
         <Tile
           label="Steps run"
           value={`${r.rules.runs}×`}
-          sub={`${r.rules.moves ? `${r.rules.moves} ${r.rules.moves === 1 ? "move" : "moves"} to another pool · ` : ""}fees ${usd(r.rules.fees)} · keepers ${usd(r.rules.keeperPaid)}${r.rules.closed ? " · closed" : r.rules.away ? " · still moved at the end" : ""}`}
+          sub={`${r.rules.moves ? `${r.rules.moves} ${r.rules.moves === 1 ? "move" : "moves"} · ` : ""}fees ${usd(r.rules.fees)} · running cost ${usd(r.rules.keeperPaid)}${r.rules.closed ? " · closed" : r.rules.away ? " · still moved at the end" : ""}`}
         />
       </div>
 

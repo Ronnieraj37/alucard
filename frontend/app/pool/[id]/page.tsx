@@ -1,10 +1,9 @@
 import { notFound } from "next/navigation";
 import PositionDetail from "@/components/PositionDetail";
-import SharedDetail from "@/components/SharedDetail";
 
-// 12 = a strategy run by keepers, s12 = one the hook runs inside swaps
+/** A Uniswap v4 position, by the number of its NFT. */
 export default async function Page({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  if (!/^s?\d{1,30}$/.test(id)) notFound();
-  return id.startsWith("s") ? <SharedDetail id={BigInt(id.slice(1))} /> : <PositionDetail id={BigInt(id)} />;
+  if (!/^\d{1,30}$/.test(id)) notFound();
+  return <PositionDetail id={BigInt(id)} />;
 }

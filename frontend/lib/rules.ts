@@ -59,14 +59,16 @@ export type PlanB = {
   where: "wait" | "park"; // wait: hold one token, no pool; park: a position in another pool
   parkPool?: number; // park: any Alucard pool that shares a token with this one
   parkWidthPct?: number; // park: the range there, ±% around its price when the money arrives
-  returnTo: "same" | "recentre"; // back into the same range, or one of the same width centred on the price
+  
   back: { down: Lane; up: Lane }; // when to come back (about this pool's base price); each lane only moves back
 };
 
 export type Rules = { down: Lane; up: Lane; plan?: PlanB };
 
-export type Advanced = { keeperFeeBps: number; slippagePct: number; expiryDays: number };
-export const DEFAULT_ADVANCED: Advanced = { keeperFeeBps: 10, slippagePct: 1, expiryDays: 30 };
+/** What an owner may tune. `maxCostUsd` is the most one run may charge for its gas (0 = choose it for me, from today's gas
+ * price, see suggestMaxCost); `expiryDays` 0 = the rule stays until they remove it. */
+export type Advanced = { maxCostUsd: number; slippagePct: number; expiryDays: number };
+export const DEFAULT_ADVANCED: Advanced = { maxCostUsd: 0, slippagePct: 1, expiryDays: 0 };
 
 export const ACTION_ORDER: ActionKind[] = ["collect", "withdraw", "convert", "readd", "follow", "move"];
 export const emptyLane = (): Lane => ({ trigger: null, actions: [], repeat: false });
@@ -84,8 +86,8 @@ export const defaultWidthPct = (q: Pool) => (STABLE.includes(q.base.symbol) && S
 export const newPlan = (exit: LaneId, home?: Pool): PlanB => {
   const q = home ? defaultPark(home) : undefined;
   const plan: PlanB = q
-    ? { where: "park", parkPool: q.index, parkWidthPct: defaultWidthPct(q), returnTo: "same", back: { down: moveLane(null), up: moveLane(null) } }
-    : { where: "wait", returnTo: "same", back: { down: moveLane(null), up: moveLane(null) } };
+    ? { where: "park", parkPool: q.index, parkWidthPct: defaultWidthPct(q), back: { down: moveLane(null), up: moveLane(null) } }
+    : { where: "wait", back: { down: moveLane(null), up: moveLane(null) } };
   plan.back[backLaneOf(exit)] = moveLane({ kind: "price", backIn: true });
   return plan;
 };
@@ -383,9 +385,7 @@ export function encodeRules(p: Pool, r: Rules, range: [number, number] = [0, 0])
   const out = { lower: encodeSide(sides.lower), upper: encodeSide(sides.upper), home: noLeg(), away: noLeg(), awayLower: 0n, awayUpper: 0n, sides };
   if (!r.plan) return out;
   const plan = r.plan;
-  const s = p.key.tickSpacing;
-  const half = alignUp((range[1] - range[0]) / 2, s);
-  out.home = plan.returnTo === "same" ? { poolIndex: 0, kind: LEG.RANGE, a: range[0], b: range[1] } : { poolIndex: 0, kind: LEG.CENTERED, a: half, b: half };
+  out.home = { poolIndex: 0, kind: LEG.RANGE, a: range[0], b: range[1] };
   const { away } = legPools(p, plan);
   if (plan.where === "wait") out.away = { poolIndex: p.index, kind: LEG.IDLE, a: 0, b: 0 };
   else {
@@ -513,17 +513,16 @@ function decodeLanes(c: Ctx, lower: Side, upper: Side): { down: Lane; up: Lane }
 export type ChainPlan = { here: Leg; there: Leg; thereLower: bigint; thereUpper: bigint; held0: bigint; held1: bigint };
 
 /** A strategy from what the contract stores. `home` is the position's own pool (where the order was created). */
-export function decodeStrategy(home: Pool, livePool: number, lowerWord: bigint, upperWord: bigint, plan?: ChainPlan): { rules: Rules; liveIsHome: boolean } {
+export function decodeStrategy(home: Pool, livePool: number, lowerWord: bigint, upperWord: bigint, plan?: ChainPlan, atHome?: boolean): { rules: Rules; liveIsHome: boolean } {
   const lower = decodeSide(lowerWord);
   const upper = decodeSide(upperWord);
   if (!plan || plan.here.kind === LEG.NONE) return { rules: decodeLanes(homeCtx(home), lower, upper), liveIsHome: true };
-  const liveIsHome = plan.here.kind !== LEG.IDLE && livePool === home.index;
+  const liveIsHome = atHome ?? (plan.here.kind !== LEG.IDLE && livePool === home.index);
   const homeLeg = liveIsHome ? plan.here : plan.there;
   const awayLeg = liveIsHome ? plan.there : plan.here;
   const parkPool = poolByIndex(awayLeg.poolIndex);
   const pb: PlanB = {
     where: awayLeg.kind === LEG.IDLE ? "wait" : "park",
-    returnTo: homeLeg.kind === LEG.RANGE ? "same" : "recentre",
     back: { down: emptyLane(), up: emptyLane() },
   };
   if (pb.where === "park" && parkPool) {
@@ -608,6 +607,8 @@ function laneErrors(c: Ctx, id: LaneId, lane: Lane): string[] {
   if (has(lane, "convert") && !w) e.push("“Convert” needs a “Withdraw” step before it: there is nothing to convert otherwise.");
   if (has(lane, "convert") && (has(lane, "readd") || follows)) e.push("“Convert” cannot be followed by putting the tokens back in.");
   if (follows && (w || has(lane, "readd"))) e.push("“Follow the price” already moves everything: remove the other steps.");
+  // collecting sends the fees out; with nothing withdrawn, nothing is left to put back, and every run would fail
+  if (has(lane, "collect") && has(lane, "readd") && !w) e.push("“Compound” needs something to put back: with “Send fees out” and no “Withdraw”, nothing is left. Withdraw some, or keep the fees.");
   return e;
 }
 
@@ -638,8 +639,6 @@ export function validate(p: Pool, r: Rules, range?: [number, number], opts: { pl
   if (r.plan) {
     const plan = r.plan;
     if (!opts.planLocked && !has(r.down, "move") && !has(r.up, "move")) out.plan.push("Nothing moves the money: add a “Move” step to a side.");
-    if (range && plan.returnTo === "recentre" && alignUp((range[1] - range[0]) / 2, p.key.tickSpacing) > MAX_TRAIL_TICKS)
-      out.plan.push("This range is too wide to re-centre: come back into the same range instead.");
     if (plan.where === "park") {
       const q = plan.parkPool ? poolByIndex(plan.parkPool) : undefined;
       if (!q) out.plan.push("Choose the pool to move into.");
@@ -678,16 +677,27 @@ export function validate(p: Pool, r: Rules, range?: [number, number], opts: { pl
         out.advice.push(`${fmt(bu)} is below the range: right after falling out, ${p.base.symbol} can still be above it and the money would come straight back. Use the range's low edge or higher.`);
       if (has(r.up, "move") && bd !== null && bd > prices[1])
         out.advice.push(`${fmt(bd)} is above the range: right after rising out, ${p.base.symbol} can still be below it and the money would come straight back. Use the range's high edge or lower.`);
+      // the way back is always into the same range: if the price is still outside it, a “leaves my range” side moves the
+      // money out again, and every round trip costs two swaps
+      const inRange = (l: Lane, exit: LaneId) => {
+        const ok = (t?: Trigger | null) =>
+          (t?.kind === "price" || (t?.kind === "chainlink" && !t.poolIndex)) && (exit === "down" ? t.price! >= prices[0] * 0.9999 : t.price! <= prices[1] * 1.0001);
+        return l.trigger2 && l.combine === "or" ? ok(l.trigger) && ok(l.trigger2) : ok(l.trigger) || ok(l.trigger2);
+      };
+      for (const exit of ["down", "up"] as const) {
+        if (!has(r[exit], "move") || r[exit].trigger?.kind !== "leave") continue;
+        const back = backLaneOf(exit);
+        if (live(plan.back[exit]) || (live(plan.back[back]) && !inRange(plan.back[back], exit))) {
+          const b = p.base.symbol;
+          out.advice.push(
+            `After a ${exit === "down" ? "fall" : "rise"} out of the range, the money could come back while ${b} is still outside it, and leave again. Let it come back only when ${b} ${exit === "down" ? "rises" : "falls"}, with “${b} is back in my range” as one of the conditions (joined by “and”).`,
+          );
+        }
+      }
     }
   }
-  // A re-centring side moves the range, but the way back was fixed from the original range when the strategy was
-  // saved: "the same range" and "back in my range" would mean a range the position has already left behind.
-  if (r.plan && (has(r.down, "follow") || has(r.up, "follow"))) {
-    if (r.plan.returnTo === "same")
-      out.plan.push("The other side re-centres the range, but “the same range” is your range as it is now, fixed when you save. After a re-centre the money would come back into an old range. Come back into “a range around the price” instead.");
-    if (r.plan.back.down.trigger?.backIn || r.plan.back.up.trigger?.backIn)
-      out.plan.push("The other side re-centres the range, but “back in my range” is a fixed price taken from your range as it is now. After a re-centre it can already be true, and the money would come straight back. Use a price, a turn from the low or high, or a timer.");
-  }
+  // both legs of a move are fixed positions, so the range cannot follow the price as well
+  if (r.plan && (has(r.down, "follow") || has(r.up, "follow"))) out.plan.push("A strategy either moves the money away and back, or follows the price: not both.");
   return out;
 }
 
@@ -794,6 +804,9 @@ export function describeWhen(p: Pool, id: LaneId, lane: Lane): string {
   return when;
 }
 
+/** The same inside a sentence: "it comes back when …". */
+export const whenClause = (p: Pool, id: LaneId, lane: Lane): string => describeWhen(p, id, lane).replace(/^When /, "").replace(/^Every /, "every ");
+
 /** Where a move takes the money, e.g. "into USDT / USDC · 0.01% (±0.2%)" or "hold USDC". */
 export function describePlan(p: Pool, plan: PlanB, to?: "base" | "quote"): string {
   if (plan.where === "wait") return to ? `hold ${to === "base" ? p.base.symbol : p.quote.symbol}` : "hold the tokens as they are";
@@ -836,10 +849,9 @@ export function describeLane(p: Pool, id: LaneId, lane: Lane, plan?: PlanB): str
 
 /** "Comes back when …" lines of a move. */
 export function describeBack(p: Pool, plan: PlanB): string[] {
-  const into = plan.returnTo === "same" ? "the same range" : "a range of the same width around the price";
   return (["down", "up"] as LaneId[])
     .filter((id) => live(plan.back[id]))
-    .map((id) => `${describeWhen(p, id, plan.back[id])}: come back into ${into}.`);
+    .map((id) => `${describeWhen(p, id, plan.back[id])}: come back into the same range.`);
 }
 
 // ---------------------------------------------------------------- templates
@@ -859,7 +871,7 @@ export const TEMPLATES: Template[] = [
   {
     id: "exitRange",
     name: "Exit when out of range",
-    hint: "Withdraw everything when the price leaves the range, either way. Runs inside swaps, no keeper fee",
+    hint: "Withdraw everything when the price leaves the range, either way. Both tokens go to your wallet",
     build: (_p, _price, [a, b]) =>
       a === b || b - a > 1_700_000 // a full range is never left
         ? null
@@ -868,7 +880,7 @@ export const TEMPLATES: Template[] = [
   {
     id: "takeProfit",
     name: "Take profit",
-    hint: "Withdraw when the price rises out of range. Runs inside swaps",
+    hint: "Withdraw when the price rises out of range, in both tokens",
     build: () => ({ down: emptyLane(), up: { trigger: leave(), actions: exitTo(null), repeat: false } }),
   },
   {
@@ -881,21 +893,20 @@ export const TEMPLATES: Template[] = [
       return {
         down: { trigger: leave(), actions: [{ kind: "move" }], repeat: false },
         up: emptyLane(),
-        plan: { where: "park", parkPool: q.index, parkWidthPct: defaultWidthPct(q), returnTo: "same", back: { down: emptyLane(), up: moveLane({ kind: "price", backIn: true, bufferPct: 1 }) } },
+        plan: { where: "park", parkPool: q.index, parkWidthPct: defaultWidthPct(q), back: { down: emptyLane(), up: moveLane({ kind: "price", backIn: true, bufferPct: 1 }) } },
       };
     },
   },
   {
     id: "waitReenter",
-    name: "Hold a token, come back on a turn",
-    hint: "Out of range: hold one token; come back centred on the price after a 10% turn",
+    name: "Hold the stable token, come back on a turn",
+    hint: "Below the range: hold the stable token; come back once the price has risen 10% from its low and is back in your range",
     build: () => ({
       down: { trigger: leave(), actions: [{ kind: "move", to: "quote" }], repeat: false },
-      up: { trigger: leave(), actions: [{ kind: "move", to: "base" }], repeat: false },
+      up: emptyLane(),
       plan: {
         where: "wait",
-        returnTo: "recentre",
-        back: { down: moveLane({ kind: "trail", trailPct: 10 }), up: moveLane({ kind: "trail", trailPct: 10 }) },
+        back: { down: emptyLane(), up: { ...moveLane({ kind: "price", backIn: true }), trigger2: { kind: "trail", trailPct: 10 }, combine: "and" } },
       },
     }),
   },
@@ -998,53 +1009,4 @@ export function defaultTrigger(kind: TriggerKind, p: Pool, lane: LaneId, price: 
     case "card":
       return { kind };
   }
-}
-
-
-// ---------------------------------------------------------------- contract calls
-
-const expiryOf = (adv: Advanced) => Math.floor(Date.now() / 1000) + Math.max(1, Math.round(adv.expiryDays)) * 86400;
-/** maxSlippage is kept in steps of 0.1% (uint8): 0.1% to 25.5%. */
-const slippageOf = (adv: Advanced) => Math.min(255, Math.max(1, Math.round(adv.slippagePct * 10)));
-
-/** The argument of ConditionalOrders.createOrder. */
-export function createParams(
-  p: Pool,
-  range: [number, number],
-  amounts: { liquidity: bigint; amount0Max: bigint; amount1Max: bigint },
-  adv: Advanced,
-  r: Rules,
-) {
-  const enc = encodeRules(p, r, range);
-  return {
-    key: p.key,
-    tickLower: range[0],
-    tickUpper: range[1],
-    ...amounts,
-    expiry: expiryOf(adv),
-    keeperFeeBps: Math.min(100, Math.max(0, Math.round(adv.keeperFeeBps))),
-    maxSlippage: slippageOf(adv),
-    lower: enc.lower,
-    upper: enc.upper,
-    home: enc.home,
-    away: enc.away,
-    awayLower: enc.awayLower,
-    awayUpper: enc.awayUpper,
-    condition: conditionOf(r) ?? ZERO_ADDRESS,
-  };
-}
-
-const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000" as const;
-
-/** The argument of ConditionalOrders.updateOrder: new rules for the live leg. */
-export function updateParams(home: Pool, r: Rules, liveIsHome: boolean, adv: Advanced, range?: [number, number]) {
-  const enc = encodeLive(home, r, liveIsHome, range);
-  return {
-    expiry: expiryOf(adv),
-    keeperFeeBps: Math.min(100, Math.max(0, Math.round(adv.keeperFeeBps))),
-    maxSlippage: slippageOf(adv),
-    lower: enc.lower,
-    upper: enc.upper,
-    condition: conditionOf(r) ?? ZERO_ADDRESS,
-  };
 }

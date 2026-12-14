@@ -1,6 +1,6 @@
 "use client";
 
-// The home page. Short on purpose: what Alucard is, what its hook does inside a swap, and where to go next.
+// The home page. Short on purpose: what Alucard is, how it works, and where to go next.
 // The full story (the problem, why v4, the backtest numbers, the trust model) lives in Docs and the pitch slides.
 import { motion, useScroll, useTransform, type MotionStyle } from "framer-motion";
 import { ArrowRight } from "lucide-react";
@@ -86,24 +86,24 @@ function Hero() {
   );
 }
 
-/** One swap, drawn: the price falls through two levels, and each one is done as it is crossed. */
-function SwapPicture() {
+/** A falling price, drawn: at each level, the position does what its owner decided. */
+function PricePicture() {
   return (
-    <div className="lo-panel lo-swap" role="img" aria-label="One swap moves the price down through two levels. A limit order is filled at the first, a shared exit of 500 LPs is withdrawn at the second.">
+    <div className="lo-panel lo-swap" role="img" aria-label="The price falls through two levels. At the first, the edge of the range, the money moves into a stablecoin pool. At the second, a stop, everything is sold for USDC.">
       <svg className="lo-swap-line" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
         <path d="M0 10 C 22 8, 34 34, 50 44 S 78 80, 100 90" />
       </svg>
-      <span className="lo-swap-tag">One swap</span>
+      <span className="lo-swap-tag">ETH falls</span>
       <div className="lo-level l1">
         <span>
-          <b>Limit order</b>
-          <i>filled</i>
+          <b>Out of my range</b>
+          <i>wait in USDT/USDC</i>
         </span>
       </div>
       <div className="lo-level l2">
         <span>
-          <b>500 LPs&rsquo; exit</b>
-          <i>withdrawn together</i>
+          <b>My stop</b>
+          <i>sell for USDC</i>
         </span>
       </div>
     </div>
@@ -112,14 +112,14 @@ function SwapPicture() {
 
 const WHO = [
   {
-    who: "The hook, inside the swap",
-    what: "Limit orders and shared exits. They happen in the very swap that crosses your price, with no bot to wait for. Withdrawing one LP or 500 costs the same gas.",
-    paid: "No keeper fee inside a swap",
+    who: "You keep the position",
+    what: "It is an ordinary Uniswap NFT in your own wallet. Add a strategy to one you already have, or open a new one with either token. Take the strategy off whenever you like.",
+    paid: "Nothing to deposit with us",
   },
   {
-    who: "Keepers, between swaps",
-    what: "Everything with a decision in it: move to another pool, wait, come back, re-range. Anyone can run a step once your condition is true.",
-    paid: "Paid the fee you set, 0.1% by default",
+    who: "Anyone can run it",
+    what: "Our keeper checks every strategy every few seconds. It has no special rights: anyone can run a step that is due, and the contract checks it again against Chainlink.",
+    paid: "Costs its gas and 0.05% of what it moves, $20 at most",
   },
 ];
 
@@ -131,14 +131,14 @@ function HowItWorks() {
           <div>
             <p className="lo-eyebrow">How it works</p>
             <h2 className="lo-h2">
-              A swap moves the price. <em>The hook acts on it.</em>
+              The price moves. <em>Your position answers.</em>
             </h2>
             <p className="lo-about-p">
-              Our Uniswap v4 hook runs inside every swap in its pools, so a price exit does not have to wait for a bot: it is withdrawn as the price gets there,
-              checked against Chainlink.
+              Stop a loss, take profit in steps, follow the price, reinvest your fees, or move into another pool and come back. You decide once; it happens on-chain
+              when the time comes.
             </p>
           </div>
-          <SwapPicture />
+          <PricePicture />
         </div>
         <div className="lo-who">
           {WHO.map((w) => (
@@ -150,8 +150,7 @@ function HowItWorks() {
           ))}
         </div>
         <p className="lo-fine">
-          Up to three groups per swap; the next swap continues. Very small ones wait for anyone to finish them.{" "}
-          <Link href="/docs#shared-exits">Read the details</Link>
+          For positions worth $10 or more in pools of tokens with a Chainlink price. <Link href="/docs#existing">Is mine supported?</Link>
         </p>
       </div>
     </section>
@@ -164,13 +163,10 @@ function Footer() {
       <span className="flex items-center gap-2 text-[var(--ink)]">
         <Mark size={20} /> Alucard
       </span>
-      <span>Testnet only · Sepolia and Unichain Sepolia</span>
+      <span>Testnet only</span>
       <span className="flex gap-5">
         <Link href="/docs" className="hover:text-[var(--ink)]">
           Docs
-        </Link>
-        <Link href="/slides" className="hover:text-[var(--ink)]">
-          Pitch
         </Link>
         <a href="https://github.com/Ronnieraj37/alucard" target="_blank" rel="noreferrer" className="hover:text-[var(--ink)]">
           GitHub

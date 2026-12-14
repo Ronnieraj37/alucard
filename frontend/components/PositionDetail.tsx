@@ -1,24 +1,31 @@
 "use client";
 
-import { ArrowLeft, Clock, Pencil, Play, RefreshCw, Sparkles, Waypoints } from "lucide-react";
+import { ArrowLeft, Clock, Fuel, Pencil, Play, RefreshCw, ShieldAlert, Sparkles, Waypoints } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { type Abi } from "viem";
-import { useAccount } from "wagmi";
-import RunsBy from "@/components/RunsBy";
+import { type Abi, type PublicClient, encodeFunctionData } from "viem";
+import { useAccount, usePublicClient } from "wagmi";
 import StrategyEditor from "@/components/StrategyEditor";
 import { Empty, PoolIcons, TxLine } from "@/components/ui";
-import { conditionalOrdersAbi } from "@/lib/generated/abis";
-import { type RulePosition, type SideMemo, liveLanes, liveSide, useRulePosition } from "@/lib/positions";
-import { CORE, type Pool, fmt, maxUsable, minUsable, priceAtTick, priceRange } from "@/lib/pools";
-import { type Advanced, type Lane, type LaneId, type Rules, describeBack, describeLane, describePlan, describeWhen, laneTitle, updateParams } from "@/lib/rules";
+import { type Step, attachCalls, closeCall, endCall } from "@/lib/autopilot";
+import { CHAIN_ID } from "@/lib/chain";
+import { autopilotAbi } from "@/lib/generated/abis";
+import { deadline, useSign, withMaxCost } from "@/lib/open";
+import { type Position, type RuleInfo, type SideMemo, liveLanes, liveSide, usePosition } from "@/lib/positions";
+import { CORE, MIN_POSITION_USD, type Pool, fmt, maxUsable, minUsable, priceAtTick, priceRange } from "@/lib/pools";
+import { type Advanced, DEFAULT_ADVANCED, type Lane, type LaneId, type Rules, describeBack, describeLane, describePlan, whenClause, describeWhen, emptyRules, laneTitle, legPools } from "@/lib/rules";
 import { useTx } from "@/lib/tx";
+
+const LANES = ["down", "up"] as LaneId[];
+const pilotCall = (functionName: string, args: readonly unknown[]) => ({ to: CORE.autopilot, data: encodeFunctionData({ abi: autopilotAbi as Abi, functionName, args }), value: 0n });
 
 export default function PositionDetail({ id }: { id: bigint }) {
   const router = useRouter();
   const { address } = useAccount();
-  const q = useRulePosition(id);
+  const client = usePublicClient() as PublicClient;
+  const sign = useSign();
+  const q = usePosition(id);
   const tx = useTx();
   const [editor, setEditor] = useState(false);
   const p = q.data;
@@ -26,37 +33,49 @@ export default function PositionDetail({ id }: { id: bigint }) {
   if (q.isLoading) return <Wrap><Empty text="Loading…" /></Wrap>;
   if (q.isError) return <Wrap><Empty text="Couldn't load this position. Check your connection and try again." /></Wrap>;
   if (!p) return <Wrap><Empty text="This position is closed or does not exist." /></Wrap>;
+  if (!("pool" in p)) return <Wrap><Empty text={`Position #${p.id}: ${p.why}`} /></Wrap>;
 
-  const c = { address: CORE.conditionalOrders, abi: conditionalOrdersAbi as Abi };
+  const r = p.rule;
+  const away = !!r && r.status !== "home";
+  const live = r?.livePool ?? p.pool;
   const full = p.tickLower === minUsable(p.pool.key.tickSpacing) && p.tickUpper === maxUsable(p.pool.key.tickSpacing);
   const [lo, hi] = priceRange(p.pool, p.tickLower, p.tickUpper);
   const price = priceAtTick(p.pool, p.tick);
   const inRange = p.tick >= p.tickLower && p.tick < p.tickUpper;
   const rangeLabel = full ? "Full range" : `${fmt(lo)} – ${fmt(hi)} ${p.pool.quote.symbol}`;
-  const owner = !!address;
-  const lanes = liveLanes(p);
+  const mine = !!address && address.toLowerCase() === p.owner.toLowerCase();
+  const small = p.usd !== null && p.usd < MIN_POSITION_USD;
 
-  const run = (lane: LaneId) =>
+  /** All of them in one confirmation where the wallet can, one after the other otherwise. */
+  const sendAll = async (label: string, steps: Step[]) => {
+    if (steps.length > 1 && (await tx.canBatch())) return tx.sendBatch(label, steps);
+    for (const s of steps) await tx.sendStep(s);
+  };
+  const act = (label: string, step: Step, done: string) =>
     tx.run(async () => {
-      await tx.send("Run this step", { ...c, functionName: "execute", args: [p.id, liveSide(p, lane)] });
-      q.refetch();
-    }, "Done");
-  const poke = (lane: LaneId) =>
-    tx.run(async () => {
-      await tx.send("Update", { ...c, functionName: "poke", args: [p.id, liveSide(p, lane)] });
-      q.refetch();
-    }, "Updated");
-  const close = () =>
-    tx.run(async () => {
-      await tx.send("Withdraw everything", { ...c, functionName: "cancel", args: [p.id] });
-      router.push("/pool");
-    }, "Withdrawn to your wallet");
+      await tx.sendStep({ ...step, label });
+    }, done);
+  const run = (lane: LaneId) => act("Run this step", { label: "", call: pilotCall("run", [p.id, liveSide({ ...r!, pool: p.pool }, lane), address]) }, "Done");
+  const poke = (lane: LaneId) => act("Update", { label: "", call: pilotCall("poke", [p.id, liveSide({ ...r!, pool: p.pool }, lane)]) }, "Updated");
+  const end = () => act("Take the strategy off", { label: "", call: endCall(p.id) }, "Strategy removed. The position is as it was.");
   const save = (rules: Rules, adv: Advanced) =>
     tx.run(async () => {
-      await tx.send("Save strategy", { ...c, functionName: "updateOrder", args: [p.id, updateParams(p.pool, rules, p.liveIsHome, adv, [p.tickLower, p.tickUpper])] });
+      // a second position that still fits is used again
+      const same = r?.rules.plan?.where === "park" && rules.plan?.where === "park" && r.rules.plan.parkPool === rules.plan.parkPool && r.rules.plan.parkWidthPct === rules.plan.parkWidthPct;
+      const input = { id: p.id, pool: p.pool, range: [p.tickLower, p.tickUpper] as [number, number], rules, adv: await withMaxCost(client, adv, rules), owner: address!, chainId: CHAIN_ID, subscriber: p.subscriber, parkId: same ? r!.parkId : undefined };
+      const batch = await tx.canBatch();
+      const steps = await attachCalls(client, input, await deadline(client), sign, batch);
+      await sendAll(r ? "Change the strategy" : "Add the strategy", steps);
       setEditor(false);
-      q.refetch();
     }, "Strategy saved");
+  const close = () =>
+    tx.run(async () => {
+      const parts = [{ id: p.id, pool: p.pool }, ...(r?.parkId && r.rules.plan?.parkPool ? [{ id: r.parkId, pool: legPools(p.pool, r.rules.plan).away }] : [])];
+      const steps: Step[] = [{ label: "Withdraw everything", call: closeCall(parts, address!, await deadline(client)) }];
+      if (r?.status === "waiting") steps.push({ label: "Take the waiting tokens out", call: pilotCall("cashOut", [[BigInt(p.pool.token0.address), BigInt(p.pool.token1.address)], address]) });
+      await sendAll("Withdraw everything", steps);
+      router.push("/pool");
+    }, "Withdrawn to your wallet");
 
   return (
     <Wrap>
@@ -69,24 +88,30 @@ export default function PositionDetail({ id }: { id: bigint }) {
           {p.pool.base.symbol} / {p.pool.quote.symbol}
         </h1>
         <span className="rounded bg-[var(--line2)] px-1.5 py-0.5 text-[11px] font-semibold">{p.pool.key.fee / 10_000}%</span>
-        <StatusBadge p={p} inRange={inRange} />
-        <span className="text-[12px] text-[var(--muted)]">#{String(p.id)}</span>
+        <StatusBadge r={r} inRange={inRange} />
+        <span className="text-[12px] text-[var(--muted)]">Uniswap #{String(p.id)}</span>
       </div>
 
-      <p className="-mt-1 text-[14px] text-[var(--ink2)]">{statusLine(p, inRange, lanes)}</p>
+      <p className="-mt-1 text-[14px] text-[var(--ink2)]">{statusLine(p, inRange)}</p>
 
       {/* the position at a glance: one strip */}
       <div className="card grid gap-3 p-4 sm:grid-cols-3">
         <div>
-          <div className="label mb-0.5">{p.status === "home" ? "Liquidity" : p.status === "waiting" ? "Held while moved" : `In ${p.livePool.base.symbol}/${p.livePool.quote.symbol}`}</div>
+          <div className="label mb-0.5">{!away ? "Liquidity" : r.status === "waiting" ? "Waiting" : `In ${live.base.symbol}/${live.quote.symbol}`}</div>
           <div className="text-[14px]">
-            {fmt(p.amount0)} {p.livePool.token0.symbol} + {fmt(p.amount1)} {p.livePool.token1.symbol}
+            {fmt(p.amount0)} {live.token0.symbol} + {fmt(p.amount1)} {live.token1.symbol}
           </div>
-          {p.status === "parked" && p.liveRange && <ParkedRange pool={p.livePool} range={p.liveRange} tick={p.liveTick} />}
+          {p.usd !== null && (
+            <div className="mt-0.5 text-[12px] text-[var(--muted)]">
+              {dollars(p.usd)}
+              {p.feesUsd !== null && p.feesUsd >= 0.01 ? ` · ${dollars(p.feesUsd)} of fees to collect` : ""}
+            </div>
+          )}
+          {r?.status === "parked" && r.liveRange && <ParkedRange pool={live} range={r.liveRange} tick={r.liveTick} />}
         </div>
         <div>
-          <div className="label mb-0.5">{p.status === "home" ? "Range" : "Range when it comes back"}</div>
-          <div className="text-[14px]">{p.status !== "home" && p.rules.plan?.returnTo === "recentre" ? "Centred on the price, same width" : rangeLabel}</div>
+          <div className="label mb-0.5">{away ? "Range when it comes back" : "Range"}</div>
+          <div className="text-[14px]">{rangeLabel}</div>
         </div>
         <div>
           <div className="label mb-0.5">Now</div>
@@ -96,56 +121,52 @@ export default function PositionDetail({ id }: { id: bigint }) {
         </div>
       </div>
 
+      {r?.broken && (
+        <div className="flex items-start gap-2 rounded-[12px] bg-[var(--amber-lt)] px-4 py-3 text-[13px] text-[var(--amber)]" role="status">
+          <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" /> {r.broken}
+        </div>
+      )}
+
       <div className="card p-4">
-        <div className="mb-3 flex items-center gap-2">
+        <div className="mb-3 flex flex-wrap items-center gap-2">
           <Sparkles className="h-4 w-4" />
-          <div className="font-semibold">{p.liveIsHome ? "Strategy" : "Moved: coming back"}</div>
-          <span className="text-[12px] text-[var(--muted)]">· expires {new Date(p.expiry * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}</span>
-          {owner && <button className="btn btn-light ml-auto !py-1.5" onClick={() => setEditor(true)}>
-            <Pencil className="h-3.5 w-3.5" /> {p.liveIsHome ? "Edit strategy" : "Edit when it comes back"}
-          </button>}
+          <div className="font-semibold">{away ? "Away: coming back" : "Strategy"}</div>
+          {!!r?.expiry && <span className="text-[12px] text-[var(--muted)]">· expires {new Date(r.expiry * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}</span>}
+          {mine && r && !away && (
+            <button className="btn btn-light ml-auto !py-1.5" onClick={() => setEditor(true)}>
+              <Pencil className="h-3.5 w-3.5" /> Edit
+            </button>
+          )}
+          {mine && r && (
+            <button className={`btn btn-light !py-1.5 ${away ? "ml-auto" : ""}`} disabled={tx.state.busy} onClick={end} title={away ? "The money stays where it is now, in your name" : "The position stays exactly as it is"}>
+              Take it off
+            </button>
+          )}
         </div>
-        <div className="flex flex-col divide-y divide-[var(--line2)]">
-          {(["down", "up"] as LaneId[]).map((lane) => {
-            const L = lanes[lane];
-            const text = p.liveIsHome
-              ? describeLane(p.pool, lane, L, p.rules.plan)
-              : L.trigger
-                ? `${describeWhen(p.pool, lane, L)}: come back into ${p.rules.plan!.returnTo === "same" ? "the same range" : "a new range around the price"}.`
-                : null;
-            return (
-              <div key={lane} className="flex items-center gap-3 py-2.5 text-[13px] first:pt-0">
-                <div className="flex-1">
-                  <span className={`mb-1 inline-block rounded-full px-2 py-0.5 text-[11.5px] font-semibold ${lane === "up" ? "bg-[var(--sage-lt)] text-[var(--sage)]" : "bg-[var(--rose-lt)] text-[var(--rose)]"}`}>{laneTitle(p.pool, lane, L)}</span>
-                  <div />
-                  {text ?? <span className="text-[var(--muted)]">Nothing happens.</span>}
-                  {p.memo[lane] && <MemoLine m={p.memo[lane]!} pool={p.pool} lane={lane} />}
-                  {L.trigger && (p.lastRun?.[lane] ?? 0) > 0 && (
-                    <div className="mt-1 flex items-center gap-1 text-[11px] text-[var(--muted)]">
-                      <Clock className="h-3 w-3" /> {p.status === "home" ? "Last ran or set" : "Moved"} {ago(p.lastRun[lane])}
-                    </div>
-                  )}
-                  {p.blocked?.[lane] && <div className="mt-1 text-[12px] text-[var(--amber)]">Its condition is true, but it cannot run yet: {p.blocked[lane]}</div>}
-                </div>
-                {p.memo[lane]?.pokeable && !p.ready[lane] && (
-                  <button className="btn btn-light shrink-0" disabled={!owner || tx.state.busy} onClick={() => poke(lane)} title="Anyone can do this; it moves no tokens. Keepers do it too.">
-                    <RefreshCw className="h-3.5 w-3.5" /> {lane === "down" ? "Update high" : "Update low"}
-                  </button>
-                )}
-                {p.ready[lane] && (
-                  <button className="btn btn-dark shrink-0" disabled={!owner || tx.state.busy} onClick={() => run(lane)} title="Keepers run it on their own; anyone can, once its condition is true">
-                    <Play className="h-3.5 w-3.5" /> Run now
-                  </button>
-                )}
-              </div>
-            );
-          })}
-          {p.rules.plan && <PlanLines p={p} />}
-        </div>
-        <RunsBy route={{ by: "keepers", why: "they take the keeper fee when they run it" }} className="mt-3 border-t border-[var(--line2)] pt-3" />
+        {!r && (
+          <div className="flex flex-col items-start gap-3">
+            <p className="text-[13px] text-[var(--ink2)]">
+              No strategy yet. Say what should happen while you are away: a stop-loss, taking profit, following the price, reinvesting fees. The position stays in your wallet; you only let Alucard carry out what you set.
+            </p>
+            {small ? (
+              <p className="text-[12.5px] text-[var(--amber)]">Strategies need a position of ${MIN_POSITION_USD} or more.</p>
+            ) : (
+              <button className="btn btn-dark" disabled={!mine} onClick={() => setEditor(true)}>
+                <Sparkles className="h-3.5 w-3.5" /> Add a strategy
+              </button>
+            )}
+          </div>
+        )}
+        {r && <Sides p={p} r={r} busy={tx.state.busy} can={!!address} onRun={run} onPoke={poke} />}
+        {r && (
+          <div className="mt-3 flex items-start gap-1.5 border-t border-[var(--line2)] pt-3 text-[12.5px] leading-relaxed text-[var(--muted)]">
+            <Fuel className="mt-[3px] h-3.5 w-3.5 shrink-0" />
+            <span>A run costs its gas, never over {dollars(r.advanced.maxCostUsd)}, plus 0.05% of what it moves ($20 at most). Both are taken from what it moves.</span>
+          </div>
+        )}
       </div>
 
-      {owner ? (
+      {mine ? (
         <div className="flex items-center gap-3">
           <button className="btn btn-danger" disabled={tx.state.busy} onClick={close}>
             Withdraw everything
@@ -153,7 +174,7 @@ export default function PositionDetail({ id }: { id: bigint }) {
           <TxLine state={tx.state} />
         </div>
       ) : (
-        <p className="text-[12px] text-[var(--muted)]">Read-only: only the owner can edit or withdraw. Anyone can run a step that is ready.</p>
+        <p className="text-[12px] text-[var(--muted)]">Read-only: only its owner can change or withdraw it. Anyone can run a step that is ready.</p>
       )}
 
       {editor && (
@@ -161,12 +182,12 @@ export default function PositionDetail({ id }: { id: bigint }) {
           pool={p.pool}
           price={price}
           rangeLabel={rangeLabel}
-          amountsLabel={`${fmt(p.amount0)} ${p.livePool.token0.symbol} + ${fmt(p.amount1)} ${p.livePool.token1.symbol}`}
-          initialRules={p.rules}
-          initialAdvanced={p.advanced}
+          amountsLabel={`${fmt(p.amount0)} ${live.token0.symbol} + ${fmt(p.amount1)} ${live.token1.symbol}`}
+          initialRules={r?.rules ?? emptyRules()}
+          initialAdvanced={r?.advanced ?? DEFAULT_ADVANCED}
           ticks={[p.tickLower, p.tickUpper]}
-          existing={{ liveIsHome: p.liveIsHome }}
-          saveLabel={tx.state.busy ? "Saving…" : "Save strategy"}
+          tick={p.tick}
+          saveLabel={tx.state.busy ? "Saving…" : r ? "Save strategy" : "Add this strategy"}
           range={full ? { full: true } : { loPct: (lo / price - 1) * 100, hiPct: (hi / price - 1) * 100 }}
           busy={tx.state.busy}
           onClose={() => setEditor(false)}
@@ -177,9 +198,51 @@ export default function PositionDetail({ id }: { id: bigint }) {
   );
 }
 
-function StatusBadge({ p, inRange }: { p: RulePosition; inRange: boolean }) {
-  if (p.status === "waiting") return <span className="text-[12px] font-semibold text-[var(--blue)]">● Moved: holding tokens</span>;
-  if (p.status === "parked") return <span className="text-[12px] font-semibold text-[var(--blue)]">● Moved to {p.livePool.label}</span>;
+const dollars = (n: number) => `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+/** The live sides of the rule: what they do, whether they can run now, and why not. */
+function Sides({ p, r, busy, can, onRun, onPoke }: { p: Position; r: RuleInfo; busy: boolean; can: boolean; onRun: (l: LaneId) => void; onPoke: (l: LaneId) => void }) {
+  const lanes = liveLanes(r);
+  return (
+    <div className="flex flex-col divide-y divide-[var(--line2)]">
+      {LANES.map((lane) => {
+        const L = lanes[lane];
+        const text = r.status === "home" ? describeLane(p.pool, lane, L, r.rules.plan) : L.trigger ? `${describeWhen(p.pool, lane, L)}: come back into the same range.` : null;
+        return (
+          <div key={lane} className="flex items-center gap-3 py-2.5 text-[13px] first:pt-0">
+            <div className="flex-1">
+              <span className={`mb-1 inline-block rounded-full px-2 py-0.5 text-[11.5px] font-semibold ${lane === "up" ? "bg-[var(--sage-lt)] text-[var(--sage)]" : "bg-[var(--rose-lt)] text-[var(--rose)]"}`}>{laneTitle(p.pool, lane, L)}</span>
+              <div />
+              {text ?? <span className="text-[var(--muted)]">Nothing happens.</span>}
+              {r.memo[lane] && <MemoLine m={r.memo[lane]!} pool={p.pool} lane={lane} />}
+              {L.trigger && r.lastRun[lane] > 0 && (
+                <div className="mt-1 flex items-center gap-1 text-[11px] text-[var(--muted)]">
+                  <Clock className="h-3 w-3" /> {r.status === "home" ? "Last ran or set" : "Moved"} {ago(r.lastRun[lane])}
+                </div>
+              )}
+              {r.blocked[lane] && <div className="mt-1 text-[12px] text-[var(--amber)]">Its condition is true, but it cannot run yet: {r.blocked[lane]}</div>}
+            </div>
+            {r.memo[lane]?.pokeable && !r.ready[lane] && (
+              <button className="btn btn-light shrink-0" disabled={!can || busy} onClick={() => onPoke(lane)} title="Keepers do it on their own; anyone can. It moves no tokens.">
+                <RefreshCw className="h-3.5 w-3.5" /> {lane === "down" ? "Update high" : "Update low"}
+              </button>
+            )}
+            {r.ready[lane] && (
+              <button className="btn btn-dark shrink-0" disabled={!can || busy} onClick={() => onRun(lane)} title="Keepers run it on their own; anyone can, once its condition is true">
+                <Play className="h-3.5 w-3.5" /> Run now
+              </button>
+            )}
+          </div>
+        );
+      })}
+      {r.rules.plan && <PlanLines p={p} r={r} />}
+    </div>
+  );
+}
+
+function StatusBadge({ r, inRange }: { r: RuleInfo | null; inRange: boolean }) {
+  if (r?.status === "waiting") return <span className="text-[12px] font-semibold text-[var(--blue)]">● Waiting in tokens</span>;
+  if (r?.status === "parked") return <span className="text-[12px] font-semibold text-[var(--blue)]">● In {r.livePool.label}</span>;
   return <span className={`text-[12px] font-semibold ${inRange ? "text-[var(--sage)]" : "text-[var(--amber)]"}`}>{inRange ? "● In range" : "● Out of range"}</span>;
 }
 
@@ -194,11 +257,15 @@ function ParkedRange({ pool, range, tick }: { pool: Pool; range: [number, number
 }
 
 /** The move in words, under the live sides. */
-function PlanLines({ p }: { p: RulePosition }) {
-  const plan = p.rules.plan!;
-  const lines = p.liveIsHome
-    ? [`${plan.where === "wait" ? "While moved, it holds" : "A move puts the money"} ${describePlan(p.pool, plan).replace(/^hold /, "")}.`, ...describeBack(p.pool, plan)]
-    : (["down", "up"] as LaneId[]).filter((l) => p.rules[l].trigger).map((l) => `Back in the position: ${describeLane(p.pool, l, p.rules[l], plan)}`);
+function PlanLines({ p, r }: { p: Position; r: RuleInfo }) {
+  const plan = r.rules.plan!;
+  const lines =
+    r.status === "home"
+      ? [
+          plan.where === "wait" ? "While away, the money waits inside Uniswap, in your name." : `A move puts the money ${describePlan(p.pool, plan)}, your position #${r.parkId}.`,
+          ...describeBack(p.pool, plan),
+        ]
+      : LANES.filter((l) => r.rules[l].trigger).map((l) => `Back in the position: ${describeLane(p.pool, l, r.rules[l], plan)}`);
   return (
     <div className="flex gap-2 pt-2.5 text-[12px] text-[var(--muted)]">
       <Waypoints className="mt-0.5 h-3.5 w-3.5 shrink-0" />
@@ -212,7 +279,6 @@ function PlanLines({ p }: { p: RulePosition }) {
 }
 
 function MemoLine({ m, pool, lane }: { m: SideMemo; pool: Pool; lane: LaneId }) {
-  if (!m.trails) return null;
   return (
     <div className="mt-1 text-[12px] text-[var(--muted)]">
       {lane === "down" ? "Highest" : "Lowest"} {pool.base.symbol} price remembered: {fmt(m.bestPrice)} {pool.quote.symbol}.
@@ -233,13 +299,15 @@ function ago(t: number) {
 }
 
 /** One sentence: where the money is and what it is watching for. */
-function statusLine(p: RulePosition, inRange: boolean, lanes: { down: Lane; up: Lane }): string {
-  const watch = (["down", "up"] as LaneId[])
-    .filter((l) => lanes[l].trigger)
-    .map((l) => describeWhen(p.pool, l, lanes[l]).replace(/^When /, "").replace(/^Every /, "every "));
+function statusLine(p: Position, inRange: boolean): string {
+  const r = p.rule;
+  const here = inRange ? "In range, earning fees." : "Out of range: not earning fees.";
+  if (!r) return here;
+  const lanes: { down: Lane; up: Lane } = liveLanes(r);
+  const watch = LANES.filter((l) => lanes[l].trigger).map((l) => whenClause(p.pool, l, lanes[l]));
   const watching = watch.length ? ` Watching: ${watch.join(", or ")}.` : "";
-  if (p.ready.down || p.ready.up) return "A step is ready: any keeper can run it now (it pays the keeper fee).";
-  if (p.status === "waiting") return `Moved: holding tokens until it comes back.${watching}`;
-  if (p.status === "parked") return `Moved to ${p.livePool.base.symbol}/${p.livePool.quote.symbol}, earning fees there.${watching}`;
-  return `${inRange ? "In range, earning fees." : "Out of range: not earning fees."}${watching}`;
+  if (r.ready.down || r.ready.up) return "A step is ready: keepers run it within moments, and anyone can.";
+  if (r.status === "waiting") return `Waiting in plain tokens until it comes back.${watching}`;
+  if (r.status === "parked") return `Moved to ${r.livePool.base.symbol}/${r.livePool.quote.symbol}, earning fees there.${watching}`;
+  return `${here}${watching}`;
 }

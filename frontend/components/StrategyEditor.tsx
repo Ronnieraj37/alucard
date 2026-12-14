@@ -47,9 +47,8 @@ import { useBytecode, useReadContract, useStorageAt } from "wagmi";
 import { CHAIN_ID, CHAINS, explorerAddress } from "@/lib/chain";
 import Assistant from "@/components/Assistant";
 import Backtest, { type BacktestRange } from "@/components/Backtest";
-import RunsBy from "@/components/RunsBy";
 import { Field, PoolIcons, Suffix } from "@/components/ui";
-import { rulesAbi } from "@/lib/generated/abis";
+import { ruleBookAbi } from "@/lib/generated/abis";
 import { CORE, type Pool, fmt, poolByIndex, priceAtTick } from "@/lib/pools";
 import {
   type Action,
@@ -70,6 +69,7 @@ import {
   describeAction,
   describeLane,
   describeTrigger,
+  whenClause,
   materialize,
   emptyLane,
   get,
@@ -85,7 +85,6 @@ import {
   watchedBy,
   withAction,
 } from "@/lib/rules";
-import { routeOf } from "@/lib/route";
 
 // ---------------------------------------------------------------- what a card is
 
@@ -408,7 +407,6 @@ export default function StrategyEditor(p: StrategyEditorProps) {
                 {(["down", "up"] as LaneId[]).map((lane) => (
                   <Sentence key={lane} pool={pool} lane={lane} rules={rules} rangeLabel={p.rangeLabel} />
                 ))}
-                {!p.existing && p.ticks && <RunsBy route={routeOf(pool, rules, p.ticks, p.tick)} quote={pool.quote.symbol} />}
               </div>
             )}
           </Pop>
@@ -713,7 +711,7 @@ function Column(c: ColumnProps) {
     cards.push({
       id: { lane, part: "back" },
       kicker: "Come back when",
-      title: B.trigger ? describeTrigger(pool, backId, B.trigger) : "Choose when",
+      title: B.trigger ? cap(whenClause(pool, backId, B)) : "Choose when",
       note: backAt(pool, rules, backId, c.ticks),
       icon: RotateCcw,
       tone: "move",
@@ -724,22 +722,12 @@ function Column(c: ColumnProps) {
     cards.push({
       id: { lane, part: "into" },
       kicker: "Back into",
-      title: plan.returnTo === "same" ? "The same range" : "A new range around the price",
-      sub: plan.returnTo === "same" ? c.rangeLabel : "Same width as now, centred on the price then",
+      title: "Your position, same range",
+      sub: c.rangeLabel,
       icon: Undo2,
       tone: "move",
-      editable: !c.planLocked,
-      body: (
-        <Choices
-          disabled={c.planLocked}
-          items={[
-            { id: "same", title: "The same range", hint: c.rangeLabel },
-            { id: "recentre", title: "A new range around the price", hint: "Same width, centred on the price when it comes back" },
-          ]}
-          value={plan.returnTo}
-          onChange={(x) => c.setPlan((pl) => ({ ...pl, returnTo: x as "same" | "recentre" }))}
-        />
-      ),
+      editable: false,
+      body: null,
     });
   }
   if (L.trigger && L.repeat && !move) {
@@ -1137,25 +1125,30 @@ function BackFields({
   tick?: number;
 }) {
   const B = plan.back[lane];
-  const set = (t: Trigger | null) => setPlan((pl) => ({ ...pl, back: { ...pl.back, [lane]: { ...pl.back[lane], trigger: t, actions: [{ kind: "move" }], repeat: true } } }));
+  // it always comes back into the same range, so a turn or a wait counts only once the price is in that range again
+  const inside: Trigger = B.trigger?.backIn ? B.trigger : { kind: "price", backIn: true };
+  const also = B.trigger?.backIn ? (B.trigger2 ?? null) : null;
+  const set = (t: Trigger, t2: Trigger | null = null) =>
+    setPlan((pl) => ({ ...pl, back: { ...pl.back, [lane]: { ...pl.back[lane], trigger: t, trigger2: t2, combine: t2 ? "and" : undefined, actions: [{ kind: "move" }], repeat: true } } }));
   const b = pool.base.symbol;
   const rising = lane === "up";
-  const kinds: { id: string; title: string; hint: string; t: () => Trigger }[] = [
-    { id: "backIn", title: `${b} is back in my range`, hint: "Optionally a margin inside it, so a price hovering at the edge does not bounce it back", t: () => ({ kind: "price", backIn: true }) },
-    { id: "trail", title: rising ? `${b} turns up a % from its low` : `${b} turns down a % from its high`, hint: "Waits for the turn", t: () => ({ kind: "trail", trailPct: 5 }) },
-    { id: "timer", title: "After a time", hint: "Waits, then comes back", t: () => ({ kind: "timer", hours: 24 }) },
-    { id: "price", title: `${b} ${rising ? "rises above" : "drops below"} a price`, hint: "A price you choose", t: () => ({ kind: "price", price: outside(pool, price, ticks, lane, 5) }) },
+  const kinds: { id: string; title: string; hint: string; pick: () => void }[] = [
+    { id: "backIn", title: `${b} is back in my range`, hint: "Optionally a margin inside it, so a price hovering at the edge does not bounce it back", pick: () => set(inside) },
+    { id: "trail", title: `Back in my range, and ${rising ? "up a % from its low" : "down a % from its high"}`, hint: "Waits for the turn too", pick: () => set(inside, { kind: "trail", trailPct: 5 }) },
+    { id: "timer", title: "Back in my range, and after a time", hint: "Waits at least this long", pick: () => set(inside, { kind: "timer", hours: 24 }) },
+    { id: "price", title: `${b} ${rising ? "rises above" : "drops below"} a price`, hint: "A price you choose", pick: () => set({ kind: "price", price: outside(pool, price, ticks, lane, 5) }) },
   ];
-  const current = B.trigger?.backIn ? "backIn" : (B.trigger?.kind ?? "");
+  const current = B.trigger?.backIn ? (also?.kind ?? "backIn") : (B.trigger?.kind ?? "");
   return (
     <>
-      <Choices items={kinds} value={current} onChange={(id) => set(kinds.find((k) => k.id === id)!.t())} disabled={locked} />
+      <Choices items={kinds} value={current} onChange={(id) => kinds.find((k) => k.id === id)!.pick()} disabled={locked} />
       {B.trigger?.backIn && (
         <Field label="Margin inside the range">
-          <Chips values={[0, 0.5, 1, 2]} current={B.trigger.bufferPct ?? 0} label={(x) => (x ? `${x}%` : "At the edge")} onPick={(x) => set({ kind: "price", backIn: true, bufferPct: x || undefined })} />
+          <Chips values={[0, 0.5, 1, 2]} current={B.trigger.bufferPct ?? 0} label={(x) => (x ? `${x}%` : "At the edge")} onPick={(x) => set({ kind: "price", backIn: true, bufferPct: x || undefined }, also)} />
         </Field>
       )}
-      {B.trigger && !B.trigger.backIn && <TriggerFields pool={pool} price={price} lane={lane} t={B.trigger} onChange={(nt) => set(nt)} />}
+      {also && <TriggerFields pool={pool} price={price} lane={lane} t={also} onChange={(nt) => set(inside, nt)} />}
+      {B.trigger && !B.trigger.backIn && <TriggerFields pool={pool} price={price} lane={lane} t={B.trigger} onChange={(nt) => set(nt, B.trigger2 ?? null)} />}
       {locked && <p className="text-[12px] text-[var(--muted)]">This can be changed while the money is moved.</p>}
     </>
   );
@@ -1187,14 +1180,14 @@ function CardFields({ pool, lane, t, onChange }: { pool: Pool; lane: LaneId; t: 
     address: addr,
     abi: CONDITION_ABI,
     functionName: "isMet",
-    args: [CORE.conditionalOrders, 0n, contractSide(pool, lane) === "upper"],
+    args: [CORE.autopilot, 0n, contractSide(pool, lane) === "upper"],
     query: { enabled: hasCode, retry: false },
   });
   const impl = useStorageAt({ address: addr, slot: IMPL_SLOT, query: { enabled: hasCode } });
   const proxy = !!impl.data && !/^0x0*$/.test(impl.data);
 
   const status: { tone: "muted" | "bad" | "ok"; text: string } | null = !raw
-    ? { tone: "muted", text: "Paste the address of a contract with isMet(address vault, uint256 orderId, bool upper) returns (bool)." }
+    ? { tone: "muted", text: "Paste the address of a contract with isMet(address autopilot, uint256 positionId, bool upper) returns (bool)." }
     : !addr
       ? { tone: "bad", text: "That is not an address: 0x followed by 40 hex characters." }
       : code.isLoading
@@ -1227,11 +1220,6 @@ function CardFields({ pool, lane, t, onChange }: { pool: Pool; lane: LaneId; t: 
           This is an upgradeable proxy: whoever controls it can change what it answers later.
         </p>
       )}
-      {!raw && CORE.usdcDepegCard && (
-        <button className="self-start text-[12.5px] text-[var(--ink2)] underline underline-offset-4" onClick={() => onChange({ ...t, contract: CORE.usdcDepegCard })}>
-          Try the example: yes while USDC is below $0.99
-        </button>
-      )}
       <p className="text-[12px] leading-relaxed text-[var(--muted)]">
         It only decides when this side runs; it cannot touch your money, and every guard still applies. One contract per position (it is told which side
         asks). The backtest cannot replay it.
@@ -1244,7 +1232,7 @@ function CardFields({ pool, lane, t, onChange }: { pool: Pool; lane: LaneId; t: 
 function TriggerFields({ pool, price, lane, t, onChange }: { pool: Pool; price: number; lane: LaneId; t: Trigger; onChange: (t: Trigger) => void }) {
   const num = (s: string) => (s === "" ? NaN : Number(s));
   const w = watchedBy(pool, t);
-  const { data: wState } = useReadContract({ address: CORE.rules, abi: rulesAbi, functionName: "poolState", args: [w.index] });
+  const { data: wState } = useReadContract({ address: CORE.ruleBook, abi: ruleBookAbi, functionName: "poolState", args: [w.index] });
   const wPrice = wState ? priceAtTick(w, Number(wState[1])) : price;
 
   const from = wPrice;
@@ -1320,7 +1308,7 @@ function Sentence({ pool, lane, rules, rangeLabel }: { pool: Pool; lane: LaneId;
   const L = rules[lane];
   const text = describeLane(pool, lane, L, rules.plan);
   const back = rules.plan && has(L, "move") ? rules.plan.back[backLaneOf(lane)] : null;
-  const into = rules.plan?.returnTo === "same" ? `the same range (${rangeLabel})` : "a new range around the price";
+  const into = `the same range (${rangeLabel})`;
   return (
     <p>
       <span className={`font-semibold ${lane === "up" ? "text-[var(--sage)]" : "text-[var(--rose)]"}`}>{laneTitle(pool, lane, L)}: </span>
@@ -1328,27 +1316,26 @@ function Sentence({ pool, lane, rules, rangeLabel }: { pool: Pool; lane: LaneId;
       {back?.trigger && (
         <span>
           {" "}
-          It comes back into {into} when {lowerFirst(describeTrigger(pool, backLaneOf(lane), back.trigger))}.
+          It comes back into {into} when {whenClause(pool, backLaneOf(lane), back)}.
         </span>
       )}
     </p>
   );
 }
 
-const lowerFirst = (s: string) => (/^[A-Z][a-z]/.test(s) ? s[0].toLowerCase() + s.slice(1) : s);
 
 /** Settings, as fields (the top bar shows them in a small panel). */
 function AdvancedFields({ value, onChange }: { value: Advanced; onChange: (a: Advanced) => void }) {
   return (
     <div className="flex flex-col gap-3">
-      <Field label="Keeper fee per run" hint="Paid to whoever runs a step, from what it moves">
-        <Suffix value={value.keeperFeeBps / 100} suffix="%" onChange={(x) => onChange({ ...value, keeperFeeBps: Math.min(100, Math.round(Number(x) * 100)) })} />
+      <Field label="Most a run may cost in gas" hint="You pay a run's real gas, never more than this. 0 = set it for me">
+        <Suffix value={value.maxCostUsd} suffix="$" onChange={(x) => onChange({ ...value, maxCostUsd: Math.max(0, Number(x)) })} />
       </Field>
-      <Field label="Swap slippage limit" hint="How far a swap may move the price">
-        <Suffix value={value.slippagePct} suffix="%" onChange={(x) => onChange({ ...value, slippagePct: Number(x) })} />
+      <Field label="Swap slippage limit" hint="How far past the price a swap may go (up to 10%). Past it, the run waits">
+        <Suffix value={value.slippagePct} suffix="%" onChange={(x) => onChange({ ...value, slippagePct: Math.min(10, Math.max(0.1, Number(x))) })} />
       </Field>
-      <Field label="Strategy expires after" hint="Then anyone can close it; the money still goes to you">
-        <Suffix value={value.expiryDays} suffix="days" onChange={(x) => onChange({ ...value, expiryDays: Math.max(1, Number(x)) })} />
+      <Field label="Rule expires after" hint="Then it stops running; the position stays yours. 0 = never">
+        <Suffix value={value.expiryDays} suffix="days" onChange={(x) => onChange({ ...value, expiryDays: Math.max(0, Number(x)) })} />
       </Field>
       <p className="text-[12px] text-[var(--muted)]">
         Prices count only near Chainlink, and no step sells into a push.{" "}

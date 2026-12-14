@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowLeftRight, Bot, FlaskConical, Layers, LineChart, ShieldCheck, Sparkles, Target, Waypoints } from "lucide-react";
+import { ArrowLeftRight, Bot, FlaskConical, KeyRound, Layers, ShieldCheck, Sparkles, Target, Wallet, Waypoints } from "lucide-react";
 import Link from "next/link";
 import { DEPLOYMENTS } from "@/lib/deployments";
 import { POOLS } from "@/lib/pools";
@@ -13,6 +13,21 @@ const A = ({ a, explorer }: { a: string; explorer: string }) => (
   </a>
 );
 
+const Rows = ({ rows }: { rows: [string, string][] }) => (
+  <table>
+    <tbody>
+      {rows.map(([f, d]) => (
+        <tr key={f}>
+          <td>
+            <code>{f}</code>
+          </td>
+          <td>{d}</td>
+        </tr>
+      ))}
+    </tbody>
+  </table>
+);
+
 export type DocSection = { id: string; title: string; group: "guide" | "dev"; keywords: string; render: () => React.ReactNode };
 
 export const SECTIONS: DocSection[] = [
@@ -21,38 +36,19 @@ export const SECTIONS: DocSection[] = [
     id: "overview",
     title: "What Alucard does",
     group: "guide",
-    keywords: "intro overview hook uniswap v4 strategy automate move pool",
+    keywords: "intro overview uniswap v4 strategy automate move pool nft wallet",
     render: () => (
-      <Section id="overview" title="What Alucard does" lead="A Uniswap liquidity position has no settings. Alucard gives it some: your own rules, run on-chain, with the money staying in Uniswap v4.">
+      <Section id="overview" title="What Alucard does" lead="Your Uniswap position stays in your wallet. You tell it what to do when the price moves, and it gets done.">
         <h3>The problem</h3>
         <p>
-          On Uniswap you pick a price range and your money sits there. While the price is inside the range you earn fees. When it leaves the range, two
-          things happen at once: you stop earning, and the pool has already swapped your whole position into the token that fell (below the range you hold
-          only ETH, above it only USDC). Nothing changes until you notice and act yourself, at any hour. It is common: about 4 in 10 positions in Uniswap
-          v3&apos;s largest ETH/USDC pool were out of range in 2022, when{" "}
-          <a href="https://crocswap.medium.com/impermanent-loss-and-jit-liquidity-in-the-uniswap-eth-usdc-0-3-pool-8fc58c755d7" target="_blank" rel="noreferrer">
-            CrocSwap
-          </a>{" "}
-          counted them, and about 30% of concentrated-liquidity capital sat out of range over 26 weeks of 2026 (
-          <a href="https://www.theblock.co/news/defi/2026-07-16-dune-research-finds-85-of-concentrated-defi-liquidity-is-underutilized-with-150m-in-annual-fees-foregone-408591" target="_blank" rel="noreferrer">
-            Dune, via The Block
-          </a>
-          ).
+          On Uniswap you pick a price range and your money sits there. While the price is inside the range you earn fees. When it leaves, you stop earning,
+          and your position has turned into the token that fell. Nothing changes until you notice and act yourself, at any hour.
         </p>
+        <h3>The idea</h3>
         <p>
-          <strong>Why is it so common?</strong> In the Uniswap app a position has two buttons: add and remove. There is nothing to set and nothing to
-          trigger, so nothing happens unless you are watching. Automation exists as presets (Revert and Krystal exit, re-range and compound; KyberSwap Smart
-          Exit exits on price and time conditions). What none of them do is move your position into another pool and back by your own rule, fire on your
-          own condition contract, or replay the whole strategy as it will run. Uniswap v4 makes that practical: one <code>PoolManager</code> holds every
-          pool, so a move out and back settles in one transaction, and a salt on every position lets one vault keep each order apart.
+          You attach a <strong>strategy</strong> to the position: “when this happens, do that”. When the condition comes true, the steps run on-chain. It
+          works for positions you open here and for ones you already have.
         </p>
-        <p>
-          Some apps add a stop-loss, a limit order or auto-compounding: a few fixed buttons. Alucard lets you write the plan you actually want, as a{" "}
-          <strong>strategy</strong> on the position: your own conditions and your own steps. When a condition comes true, any keeper runs the steps on-chain.
-          Alucard does not pick a strategy for you or claim one beats holding; it gives you the parts, lets you replay them on real history, and runs what
-          you build.
-        </p>
-        <h3>What you can tell it</h3>
         <table>
           <thead>
             <tr>
@@ -62,37 +58,28 @@ export const SECTIONS: DocSection[] = [
           </thead>
           <tbody>
             <tr><td>ETH falls out of my range</td><td>Move the money into the USDT/USDC pool, and bring it back once ETH is back in my range.</td></tr>
-            <tr><td>It leaves my range (either way)</td><td>Re-centre a new range around the price.</td></tr>
-            <tr><td>The fee APR falls below 10%</td><td>Withdraw everything. Fee rates swing, so the threshold is yours.</td></tr>
+            <tr><td>It leaves my range (either way)</td><td>Follow it: open a new range around the price.</td></tr>
             <tr><td>ETH rises 10%</td><td>Withdraw 25% to my wallet, again every 5% higher, four times.</td></tr>
-            <tr><td>ETH falls 8% from its best price</td><td>Withdraw everything and swap to USDC (a trailing stop).</td></tr>
-            <tr><td>A day has passed</td><td>Put the fees back into the position (compound).</td></tr>
-            <tr><td>It leaves my range, and stays out for 30 minutes</td><td>Withdraw and hold USDC (“only if it lasts” ignores a quick wick).</td></tr>
+            <tr><td>ETH falls 8% from its best price</td><td>Withdraw everything and sell it for USDC (a trailing stop).</td></tr>
+            <tr><td>It leaves my range, and stays out for 30 minutes</td><td>Withdraw (a quick wick does not count).</td></tr>
           </tbody>
         </table>
-        <p>
-          Each is built in a minute from cards, or by typing the sentence to the assistant. A position can have one plan for when the price falls and another
-          for when it rises, at the same time. See <a href="#strategies">Strategies</a> for every combination and what is refused.
-        </p>
         <Cards
           items={[
-            { icon: Sparkles, title: "Strategies on your liquidity", text: "Exit, swap, compound, follow the price, take profit in steps. Your conditions, your steps.", href: "#strategies" },
-            { icon: Waypoints, title: "Move to another pool and back", text: "Move the whole position into any other pool sharing a token, or hold one token, and come back by your own rule.", href: "#strategies" },
-            { icon: Target, title: "Limit orders", text: "Sell at a price you choose. Filled inside other people’s swaps.", href: "#limit-orders" },
-            { icon: FlaskConical, title: "Backtests", text: "Replay real swap history with your strategy, exactly as the contract would run it.", href: "#backtest" },
-            { icon: Bot, title: "Anyone can run a step", text: "No company in the middle. Whoever runs a step is paid the keeper fee you set, out of what the step moves.", href: "#keepers" },
+            { icon: Wallet, title: "You keep the position", text: "It is an ordinary Uniswap NFT in your own wallet, before, during and after.", href: "#custody" },
+            { icon: KeyRound, title: "Works with what you have", text: "Add a strategy to any Uniswap v4 position in a supported pool, whenever you like.", href: "#existing" },
+            { icon: Waypoints, title: "Move to another pool and back", text: "Earn in a stablecoin pool while ETH is out of range, and come back by your own rule.", href: "#strategies" },
+            { icon: FlaskConical, title: "Backtests", text: "Replay real swap history with your strategy before you use it.", href: "#backtest" },
+            { icon: Bot, title: "Anyone can run a step", text: "No company in the middle: whoever runs a step that is due gets its gas paid, and a margin.", href: "#keepers" },
+            { icon: Target, title: "Limit orders", text: "Sell at a price you choose, and earn pool fees while it fills.", href: "#limit-orders" },
           ]}
         />
-        <Callout kind="warn" title="Testnet">
-          Alucard runs on two testnets, Ethereum Sepolia and Unichain Sepolia (pick one in the header), with test tokens (tWETH, tUSDC…) that anyone can mint. They have no value.
+        <Callout kind="note">
+          Alucard does not pick strategies or claim that one beats holding. It gives you the parts, lets you test them on history, and runs what you build.
         </Callout>
-        <Dev>
-          <p>
-            Five contracts. <code>RuleHook</code> is the Uniswap v4 hook (afterInitialize, beforeSwap, afterSwap): it fills limit orders inside swaps and tells <code>SharedPositions</code> what each swap crossed, which withdraws shared positions there and then. <code>ConditionalOrders</code> holds positions that have a strategy, inside the PoolManager (owner = the contract, salt =
-            order id). <code>Rules</code> holds the pool table (any pool of listed tokens) and does conditions, the Chainlink check, validation and price math. <code>PriceFeeds</code> is the Chainlink token list. Each stays
-            under the 24 KB size limit. Source: <code>src/</code>, tests: <code>test/</code> (244 Foundry tests).
-          </p>
-        </Dev>
+        <Callout kind="warn" title="Testnet">
+          Alucard runs on test networks with test tokens that have no value. The contracts have not been audited yet.
+        </Callout>
       </Section>
     ),
   },
@@ -106,172 +93,116 @@ export const SECTIONS: DocSection[] = [
         <Steps
           items={[
             <>
-              <strong>Connect a wallet</strong> (MetaMask or any browser wallet) with <Kbd>Connect</Kbd>. Pick the network in the header: Sepolia or Unichain Sepolia. If the wallet is on another one, the app offers to switch; if it is on either
-              of ours, the app follows it.
+              <strong>Connect a wallet</strong> with <Kbd>Connect</Kbd>. The app offers to switch network if needed.
             </>,
             <>
-              <strong>Get testnet ETH</strong> for gas from any public faucet for that network (Unichain Sepolia ETH can also be bridged from Sepolia). Gas costs a tiny fraction of a cent.
+              <strong>Get testnet ETH</strong> for gas from any public faucet for that network.
             </>,
             <>
-              <strong>Get test tokens</strong> with <Kbd>Faucet</Kbd> in the header (or <Kbd>Get test tokens</Kbd> on a new position): one transaction gives 100 tWETH, 5 tWBTC, 500,000 tUSDC, tUSDT and tDAI, and
-              20,000 tLINK.
+              <strong>Get test tokens</strong> with <Kbd>Faucet</Kbd> in the header: one transaction gives you some of each.
             </>,
             <>
-              <strong>Try it</strong>: <Link href="/swap">swap</Link>, place a <Link href="/swap">limit order</Link>, or <Link href="/pool/new">add liquidity</Link> with a
-              strategy.
+              <strong>Open a position</strong> under <Link href="/pool/new">New position</Link>, or add a strategy to one you have under <Link href="/pool">Pool</Link>.
             </>,
           ]}
         />
-        <Dev>
-          <p>
-            The faucet is <code>TestFaucet.drip()</code> (addresses for each network under <a href="#addresses">Addresses</a>). It calls <code>mint(msg.sender, amount)</code> on each open-mint{" "}
-            <code>TestToken</code>, so it works with any wallet (no batching support needed).
-          </p>
-        </Dev>
-      </Section>
-    ),
-  },
-  {
-    id: "swap",
-    title: "Swapping",
-    group: "guide",
-    keywords: "swap trade quote route slippage",
-    render: () => (
-      <Section id="swap" title="Swapping" lead="Trade between test tokens in Alucard’s pools.">
-        <p>
-          Type an amount and the app asks Uniswap’s quoter for the best price across the pools of that pair. When a pair has more than one pool you can pick
-          the route; swaps in pools that use Alucard’s hook also fill limit orders and move the prices strategies watch. Swaps accept up to 0.5% slippage.
-        </p>
-        <Shot src="/shots/swap.jpg" alt="The swap page" />
-        <Dev>
-          <p>
-            Quotes: Uniswap v4 <code>V4Quoter.quoteExactInputSingle</code> via <code>eth_call</code> (the quoter is not a view function). Swaps: hookmate
-            router <code>swapExactTokensForTokens(amountIn, amountOutMin, zeroForOne, poolKey, hookData, receiver, deadline)</code> (see <a href="#addresses">Addresses</a>).
-          </p>
-        </Dev>
-      </Section>
-    ),
-  },
-  {
-    id: "limit-orders",
-    title: "Limit orders",
-    group: "guide",
-    keywords: "limit order sell price bucket fill claim cancel",
-    render: () => (
-      <Section id="limit-orders" title="Limit orders" lead="Sell a token when its price reaches a level you choose.">
-        <Steps
-          items={[
-            <>
-              On <Link href="/swap">Swap</Link>, switch to <Kbd>Limit</Kbd>, choose what to sell and the price (or tap +1%, +2%, +5%, +10%).
-            </>,
-            <>The app shows the exact price band your order sells in: one tick spacing, about 0.6% wide in a 0.3% pool.</>,
-            <>When someone’s swap moves the price all the way through that band, your order is filled during their swap.</>,
-            <>
-              Claim the proceeds under <em>Your limit orders</em>. Until it fills you can cancel at any time.
-            </>,
-          ]}
-        />
-        <Callout kind="note">
-          While the price is inside your band, your order is partly sold and earns pool fees. If the price turns back before crossing the whole band, the
-          sale reverses. Only a full cross locks it in.
-        </Callout>
-        <Callout kind="tip" title="Very small orders">
-          Orders below 0.1% of the pool’s active liquidity are not filled inside swaps: swappers only get the gas back, so it is kept small (at
-          most 3 fills per swap). Once crossed, anyone can fill them and is paid 0.1% of the order’s proceeds, in the token the order received.
-        </Callout>
-        <Dev>
-          <p>
-            Orders at the same price share one Uniswap position (a <em>bucket</em>: range <code>[tickLower, tickLower + spacing]</code>, salt{" "}
-            <code>2^255 | epochId</code>). <code>afterSwap</code> walks the hook’s own tick bitmap between the ticks before and after the swap and removes every
-            fully crossed bucket in one <code>modifyLiquidity</code>, keeping proceeds as ERC-6909 claims. Details in{" "}
-            <a href="#limit-internals">Limit order internals</a>.
-          </p>
-        </Dev>
-      </Section>
-    ),
-  },
-  {
-    id: "shared-exits",
-    title: "Shared exits",
-    group: "guide",
-    keywords: "shared exit stop loss take profit bucket group hook swap keeper join leave claim",
-    render: () => (
-      <Section id="shared-exits" title="Shared exits" lead="Withdraw your liquidity when the price passes a level, inside the swap that crosses it.">
-        <p>
-          A strategy with several steps needs a keeper. A plain exit does not: LPs who choose the same pool, range and exit prices share one Uniswap
-          position, and the hook withdraws all of it in one step inside the swap that crosses the exit price. The cost for that swap is the same for one
-          LP or for hundreds. No keeper fee is taken: the swapper gets the gas back from what the group withdrew, at most 0.1% of it.
-        </p>
-        <Steps
-          items={[
-            <>
-              On <Link href="/pool/new">New position</Link>, in a pool with the hook, choose <Kbd>Build a strategy</Kbd> and the first template, <b>Exit when out of range</b>.
-            </>,
-            <>
-              Or set your own exit price on either side, withdrawing 100%. Today’s price must be between them. The line under the strategy says <b>Runs inside swaps</b>; if
-              a step needs a keeper it says <b>Runs through keepers</b> and why. You can also choose keepers yourself.
-            </>,
-            <>
-              Once a swap crosses one, <Link href="/pool">Pool</Link> shows the position as exited: <Kbd>Collect</Kbd> your part of the tokens and the fees. Before
-              that you can <Kbd>Withdraw everything</Kbd> at any time.
-            </>,
-          ]}
-        />
-        <Callout kind="note" title="When a swap does not do it">
-          A swap withdraws at most three groups (limit orders count too); the next swaps do the rest. Groups worth under $100 at Chainlink’s price are not
-          done by swaps: anyone can, and our keeper does. Nothing exits while the pool’s price is out of its Chainlink band (about 2%), so a pushed
-          price fires nothing.
-        </Callout>
-        <Callout kind="warn" title="Good to know">
-          You receive the tokens the range holds at that moment; they are not swapped to one token. Someone can fill the queue of one price level by putting
-          $100 or more into each group ahead of yours (and can take it back later), which delays your exit to later swaps or a <code>run</code> call. Limit orders fill first in the same 3 runs and only need 0.1% of the pool&apos;s active liquidity, so in a thin pool small ones can delay it too. A swap that crosses an exit needs a higher gas limit, and
-          fails instead of skipping the exit when it has too little.
-        </Callout>
-        <Dev>
-          <p>
-            <code>SharedPositions</code> holds one position per group, keyed by pool, range and the two levels (salt = group id). <code>afterSwap</code> calls{" "}
-            <code>onSwap</code>, which walks a tick bitmap of levels between the ticks before and after the swap, runs each group with one{" "}
-            <code>modifyLiquidity</code> and keeps the proceeds as ERC-6909 claims in the PoolManager. Fees go to the LPs who were in when they were earned (a
-            fee-per-liquidity counter). Groups at a level are run first come, first run. A swap through a pool with nothing waiting pays about 10k gas less than
-            through one with groups waiting; a run adds about 240k gas, whatever the number of LPs (<code>test/SharedGas.t.sol</code>). On Ethereum Sepolia, which already charges more for
-            writing state, a run costs more: the first real one took the whole swap to 672k gas.
-          </p>
-        </Dev>
       </Section>
     ),
   },
   {
     id: "positions",
-    title: "Adding liquidity",
+    title: "Opening a position",
     group: "guide",
-    keywords: "add liquidity position range deposit nft plain",
+    keywords: "add liquidity position range deposit nft plain swap one token zap route",
     render: () => (
-      <Section id="positions" title="Adding liquidity" lead="A normal Uniswap position, with an optional strategy.">
+      <Section id="positions" title="Opening a position" lead="Put in one token, or both in any mix.">
         <Steps
           items={[
+            <>Pick a pair, then a range: a preset (±2%, ±5%, ±15%, full) or your own low and high price.</>,
             <>
-              <Link href="/pool/new">New position</Link>: pick a pair and fee tier.
+              Type what you want to put in. A range needs the two tokens in a certain ratio, so if yours differ the app swaps just enough first. It compares
+              its routes, also through two pools, takes the best one, and shows you what the swap costs. <Kbd>Match without swapping</Kbd> fills in the other token instead.
             </>,
-            <>Set a range with a preset (±2%, ±5%, ±15%, full) or type the low and high price.</>,
-            <>Type one amount; the other is filled in from the price and the range.</>,
             <>
-              Leave <Kbd>Add a strategy</Kbd> off for a plain Uniswap position, turn it on to build one, or choose a{" "}
-              <a href="#shared-exits">shared exit</a>.
+              Add a strategy if you like, now or later. Without one it is a plain Uniswap position, and using Alucard for it is free.
+            </>,
+            <>
+              Confirm. With a wallet that can bundle steps it is one confirmation. Otherwise the first time takes a few (Uniswap&apos;s own token approvals, the
+              swap, the position), and fewer afterwards.
             </>,
           ]}
         />
-        <Shot src="/shots/new-position.jpg" alt="The new position page" />
         <p>
-          Plain positions are ordinary Uniswap NFTs in your wallet. Positions with a strategy are held by the Alucard contract for you; you can edit the
-          strategy or withdraw everything at any time from <Link href="/pool">Pool</Link>.
+          A little (around 1 to 4%) can stay in your wallet: the position is sized so that it still opens if the price moves slightly while you confirm. The page
+          shows how much before you sign.
         </p>
-        <Shot src="/shots/position.jpg" alt="A position with a strategy" caption="A position page says in one line what it is doing and what it watches, and when each side last ran." />
         <Dev>
           <p>
-            No strategy: <code>PositionManager.modifyLiquidities</code> with <code>MINT_POSITION, SETTLE_PAIR, SWEEP</code> through Permit2. With one:{" "}
-            <code>ConditionalOrders.createOrder(CreateParams)</code>, where the app sends liquidity plus <code>amount0Max/amount1Max</code> with 2% headroom.
+            Minted on Uniswap&apos;s <code>PositionManager</code> in one <code>multicall</code>: Permit2 signature, mint, approve, <code>subscribe</code>. Quotes
+            come from Uniswap&apos;s <code>V4Quoter</code> (<code>lib/quote.ts</code>); the swap size from <code>lib/mix.ts</code>.
           </p>
         </Dev>
+      </Section>
+    ),
+  },
+  {
+    id: "existing",
+    title: "Positions you already have",
+    group: "guide",
+    keywords: "existing position add strategy attach subscribe nft import v4 uniswap app",
+    render: () => (
+      <Section id="existing" title="Positions you already have" lead="A strategy can be added to a Uniswap v4 position at any time, wherever you opened it.">
+        <p>
+          <Link href="/pool">Pool</Link> lists the Uniswap v4 positions in your wallet. Open one and press <Kbd>Add a strategy</Kbd>. Nothing is closed or
+          moved, and the range, liquidity and NFT stay the same. If one is missing from the list, open it by its number.
+        </p>
+        <h3>What is needed</h3>
+        <ul>
+          <li>Both tokens have a Chainlink price on our list. The contracts use it to ignore prices someone pushed.</li>
+          <li>The pool has no hook (a custom contract some v4 pools run), unless we added that hook.</li>
+          <li>
+            The position is worth <strong>$10 or more</strong>. Below that, a run would cost more than it is worth to you, and nobody would watch it.
+          </li>
+        </ul>
+        <p>Positions that cannot have a strategy are listed with the reason. Uniswap v3 positions are not supported.</p>
+      </Section>
+    ),
+  },
+  {
+    id: "custody",
+    title: "Who holds what",
+    group: "guide",
+    keywords: "custody approval nft wallet unsubscribe revoke permission transfer stop",
+    render: () => (
+      <Section id="custody" title="Who holds what" lead="You hold the position. You give one contract permission to do what your strategy says, and you can take it back.">
+        <table>
+          <thead>
+            <tr>
+              <th>When</th>
+              <th>Where the money is</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>Normally</td><td>In your Uniswap position, in your wallet.</td></tr>
+            <tr><td>Moved to another pool</td><td>In a second Uniswap position, also in your wallet. It is opened with the strategy, holding about a cent.</td></tr>
+            <tr><td>Waiting in plain tokens</td><td>In Uniswap&apos;s own contract, as a balance in your name. <Link href="/pool">Pool</Link> shows it, with a button to take it out.</td></tr>
+          </tbody>
+        </table>
+        <h3>What you approve</h3>
+        <p>
+          The contract gets permission for that position only. A strategy that follows the price opens new positions for you, which needs permission for all your
+          Uniswap v4 positions; the app asks for it only then. The contract can use the permission only to run a rule you set, and no admin can change it.
+          Every permission a strategy needs is asked for before the strategy is attached: the contract refuses a strategy that could never run, so you are
+          never shown as covered when you are not. If you remove “follow the price”, you can take the wider permission back in your wallet.
+        </p>
+        <h3>How to stop</h3>
+        <ul>
+          <li>
+            <Kbd>Take it off</Kbd> on the position&apos;s page. The position stays exactly as it is.
+          </li>
+          <li>Or without us: unsubscribe, take the approval back, or transfer the NFT. Each ends the rule, at Uniswap&apos;s contract.</li>
+          <li>You can add or remove liquidity in any Uniswap app while a strategy is on.</li>
+        </ul>
       </Section>
     ),
   },
@@ -287,7 +218,7 @@ export const SECTIONS: DocSection[] = [
         <p>
           The builder shows the strategy as a flow: your position at the top, branching into the two sides, each a short chain of step cards read top to
           bottom. Click a step to open its settings; the <Kbd>+</Kbd> at the end of a side only offers what fits after the steps above it, and greys out
-          the rest with the reason. The status chip in the top bar says the whole strategy in plain words, or what is left to fix. Or describe it to the
+          the rest with the reason. Or describe it to the
           assistant (<Kbd>⌘K</Kbd>): it asks back when something is missing, then fills in the same steps; nothing is signed until you save.
         </p>
         <h3>When: conditions</h3>
@@ -302,7 +233,7 @@ export const SECTIONS: DocSection[] = [
             <tr><td>Leaves my range</td><td>The price is past your range’s edge, optionally by an extra margin.</td></tr>
             <tr><td>Reaches a price</td><td>The price drops below (falls side) or rises above (rises side) a price you choose.</td></tr>
             <tr><td>Turns from its best price</td><td>A trailing stop: the price falls x% from its highest (or rises x% from its lowest) since the side started.</td></tr>
-            <tr><td>Price in another pool</td><td>The same, watching another Alucard pool’s price.</td></tr>
+            <tr><td>Price in another pool</td><td>The same, watching another pool’s price.</td></tr>
             <tr><td>My own condition</td><td>Any contract that answers true or false, pasted by its address (see <a href="#cards">Your own condition</a>).</td></tr>
             <tr><td>Chainlink price</td><td>Chainlink’s (the market’s) price drops below or rises above a level. A push of the pool cannot fire it; add it with “and” to a pool level to have Chainlink confirm it.</td></tr>
             <tr><td>On a timer</td><td>A set time has passed since the side last ran.</td></tr>
@@ -313,7 +244,7 @@ export const SECTIONS: DocSection[] = [
         <p>
           Add <strong>a second condition</strong> (both, or either one), and <strong>only if it lasts</strong>: the condition must stay true for that many
           minutes in a row (up to a day) before the step runs, so a short wick does not count. A price condition is true only when Chainlink&apos;s
-          price is past the level too, so nobody can fire it by pushing a pool, and any pool of listed tokens can be watched, with or without our hook.
+          price is past the level too, so nobody can fire it by pushing a pool.
         </p>
         <h3>Then: steps</h3>
         <table>
@@ -337,41 +268,34 @@ export const SECTIONS: DocSection[] = [
         <p>A move takes everything out of your range and puts it somewhere else until your own condition brings it back:</p>
         <ul>
           <li>
-            <strong>Into another pool</strong>: any Alucard pool that shares a token with yours, another pair or the same pair at another fee. The money is
-            swapped into the shared token on the way and added in a range around that pool’s price (±% you choose).
+            <strong>Into another pool</strong> that shares a token with yours, another pair or the same pair at another fee. The money is swapped into the
+            shared token on the way and goes into a second position of yours there, in a range you choose (±%) when you save.
           </li>
           <li>
-            <strong>Hold one token</strong>: no pool; the token is kept for you inside the Uniswap PoolManager.
+            <strong>Wait in plain tokens</strong>: no pool; they are kept in Uniswap&apos;s own contract, in your name.
           </li>
           <li>
             <strong>Come back when</strong>: the price is back in your range (optionally a margin inside it), turns x% from its low or high, after a time, or at
             a price.
           </li>
           <li>
-            <strong>Back into</strong>: the same range, or a new range of the same width around the price then. The position’s own sides start again.
+            <strong>Back into</strong> your position, in the same range. Its own sides then start again.
           </li>
         </ul>
         <p>
           If both sides move the money, they share the same place and both ways back watch it, so each way back must not be true the moment the money arrives
           (the editor tells you when one would be).
         </p>
-        <Callout kind="warn" title="Re-centring and a fixed way back don’t mix">
-          <p>
-            “The same range” and “back in my range” are fixed from your range when you save (the card shows the price, e.g. “Above 1,574.95 USDC, fixed when
-            you save”). If the other side re-centres the range, the money would come back into a range the position has already left, so the builder blocks
-            that combination: come back into “a range around the price”, on a price, a turn or a timer.
-          </p>
-        </Callout>
         <h3>What you can combine</h3>
         <ul>
           <li><strong>Each side:</strong> one condition, or two joined with <em>and</em> (both) or <em>or</em> (either), plus optionally “only if it lasts” (1 to 1,440 minutes in a row).</li>
           <li><strong>Steps, in order:</strong> withdraw (0.01% to 100%) → swap what was withdrawn to one token → send fees to your wallet or compound them; or re-range the whole position around the price; or move everything (a move is always alone).</li>
           <li><strong>Repeat</strong> with an optional run limit (1 to 127). A repeating price level steps by the % you set after each run (a ladder); a trailing stop starts again from the price after the run; a side runs at most once a minute.</li>
           <li><strong>Both sides</strong> can be used at once: for example a stop below and take-profit steps above, or re-range both ways.</li>
-          <li><strong>Re-ranging moves the range itself</strong>, so a side that watches “leaves my range” follows the new range on the other side too (tested on the contract and on the backtest engine).</li>
+          <li><strong>Following the price moves the range itself</strong>, so a side that watches “leaves my range” follows the new range too.</li>
         </ul>
         <h3>What is refused, and why</h3>
-        <p>The builder greys these out with the reason, and the contract refuses them too (the two are checked against each other on 48,181 strategy shapes):</p>
+        <p>The builder greys these out with the reason, and the contract refuses them too:</p>
         <table>
           <thead>
             <tr>
@@ -388,30 +312,108 @@ export const SECTIONS: DocSection[] = [
             <tr><td>Swap, then put the tokens back in</td><td>Contradictory: re-ranging and compounding keep the tokens in the pool.</td></tr>
             <tr><td>Re-range plus withdraw or compound</td><td>Re-ranging already moves everything.</td></tr>
             <tr><td>Move plus other steps</td><td>A move takes everything.</td></tr>
+            <tr><td>Move on one side, follow the price on the other</td><td>The move comes back into a fixed range, which following would leave behind.</td></tr>
             <tr><td>“Fees earn less than” without leaving</td><td>It is a reason to leave: withdraw everything or move.</td></tr>
             <tr><td>Two trailing stops on one side</td><td>One “best price” per side.</td></tr>
             <tr><td>Two price conditions on pools quoted the opposite way</td><td>“Falls” would mean the opposite in one of them.</td></tr>
             <tr><td>A move into a pool with no token in common</td><td>It would need two swaps (planned, not yet supported).</td></tr>
-            <tr><td>A way back already true when the money arrives</td><td>The money would come straight back; the builder says which level to use instead.</td></tr>
+            <tr><td>A way back already true when the money arrives</td><td>The money would come straight back; the builder says which level to use instead. (Builder only.)</td></tr>
+            <tr><td>“Leaves my range” with a way back that ignores the range</td><td>The money could come back while the price is still outside, and leave again, paying for two swaps each time. (Builder only.)</td></tr>
             <tr><td>A run limit without repeat</td><td>It only means something when the side repeats.</td></tr>
           </tbody>
         </table>
         <h3>Templates</h3>
         <p>
-          Starting points, not advice: move to another pool while out of range, hold a token and come back on a turn, take profit, stop loss, confirmed stop
+          Starting points, not advice: move to another pool while out of range, hold the stable token and come back on a turn, take profit, stop loss, confirmed stop
           loss (30 minutes), trailing stop, auto re-range, compound daily, compound when fees add up, leave when fees dry up, take profit in steps, exit both
           ways. Everything stays editable.
         </p>
         <p>
-          A strategy expires (30 days by default; set under Settings). When both sides have run and are off, the position closes and everything goes to your
-          wallet.
+          A strategy has no end date unless you set one under Settings. When both sides have run and are off, it ends, and whatever is left in the position stays
+          yours.
         </p>
         <Dev>
           <p>
             In storage each side is one 256-bit slot; the UI’s “falls/rises” sides map to the contract’s lower/upper sides through the pool’s token order. A
-            move is the order’s second leg (<code>Plan</code>): see <a href="#storage">Order storage</a> and <a href="#encoding">Encoding a strategy</a>.
+            move is the rule’s second leg (<code>Plan</code>): see <a href="#storage">Rule storage</a> and <a href="#encoding">Encoding a strategy</a>.
           </p>
         </Dev>
+      </Section>
+    ),
+  },
+  {
+    id: "costs",
+    title: "What it costs",
+    group: "guide",
+    keywords: "fee cost gas price protocol keeper cap minimum cents",
+    render: () => (
+      <Section id="costs" title="What it costs" lead="Nothing until something runs. Then the gas of that run, and 0.05% of what it moves.">
+        <ul>
+          <li>
+            <strong>0.05% of what a run moves, at most $20.</strong> $0.50 on $1,000, $5 on $10,000, and $20 on $100,000 or more.
+          </li>
+          <li>
+            <strong>The run&apos;s gas, plus 20%</strong> for whoever runs it. It is a fixed amount of gas for each kind of step, at the network&apos;s price at
+            that moment, so nobody can charge you more.
+          </li>
+        </ul>
+        <table>
+          <thead>
+            <tr>
+              <th>Step</th>
+              <th>Gas you pay for</th>
+              <th>At 1 gwei</th>
+              <th>At 0.005 gwei</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>Withdraw</td><td>480,000</td><td>$0.84</td><td>$0.004</td></tr>
+            <tr><td>Withdraw and sell</td><td>620,000</td><td>$1.08</td><td>$0.005</td></tr>
+            <tr><td>Reinvest or collect fees</td><td>750,000</td><td>$1.31</td><td>$0.007</td></tr>
+            <tr><td>Move, come back, or follow the price</td><td>1,250,000</td><td>$2.18</td><td>$0.011</td></tr>
+          </tbody>
+        </table>
+        <p>
+          With ETH at $1,450 and the 20% included. 1 gwei is a normal day on Ethereum; 0.005 gwei is typical of a layer 2, which also adds a small fee for its
+          data. When several stops in one pool run together, each pays much less.
+        </p>
+        <h3>Your limits</h3>
+        <ul>
+          <li>
+            <strong>Most a run may cost</strong> (Settings): the app suggests ten times today&apos;s price, so your stop still runs on a busy day. You pay the real
+            cost, never the limit. If gas is above it, keepers may wait.
+          </li>
+          <li>Gas is never more than 10% of what a run moves.</li>
+          <li>Fees are collected or reinvested only once gas and our fee are 2% of them or less.</li>
+        </ul>
+        <p>Both are taken from what the run moves. You never have to keep a balance with us.</p>
+      </Section>
+    ),
+  },
+  {
+    id: "limit-orders",
+    title: "Limit orders",
+    group: "guide",
+    keywords: "limit order sell price fill cancel swap",
+    render: () => (
+      <Section id="limit-orders" title="Swaps and limit orders" lead="Sell now at the best price we find, or later at a price you choose.">
+        <p>
+          <Link href="/swap">Swap</Link> compares the pools of a pair and routes through two pools, and takes the best. A swap that would give 0.5% less than
+          quoted does not happen.
+        </p>
+        <Steps
+          items={[
+            <>
+              For a limit order, switch to <Kbd>Limit</Kbd> and choose what to sell and the price.
+            </>,
+            <>The app opens a very narrow Uniswap position at that price, in your wallet. As the price moves through it, your tokens are sold, and you earn the pool&apos;s fees on them.</>,
+            <>Once the price is through, a keeper takes it out and the tokens arrive in your wallet. Cancel any time before.</>,
+          ]}
+        />
+        <Callout kind="note">
+          If the price turns back before a keeper has run, part of the sale reverses. Keepers look every few seconds, so this needs a very quick spike. It costs the same as
+          any withdrawal, and needs $10 or more.
+        </Callout>
       </Section>
     ),
   },
@@ -430,25 +432,23 @@ export const SECTIONS: DocSection[] = [
         </p>
         <Code lang="solidity">{`interface IAlucardCondition {
     /// true = the step may run now
-    function isMet(address vault, uint256 orderId, bool upper) external view returns (bool);
+    function isMet(address autopilot, uint256 positionId, bool upper) external view returns (bool);
 }`}</Code>
         <ul>
           <li>
             <strong>It only decides when.</strong> What the step does, and every guard on it (the Chainlink band, swaps that wait rather than sell into a
-            push, the keeper fee cap, once a minute at most), stays with the vault. It cannot move money.
+            push, your cost limit, once a minute at most), stays with Autopilot. It cannot move money.
           </li>
           <li>
             <strong>Read-only, 200,000 gas.</strong> It is called with <code>staticcall</code>. Only a clean <code>true</code> counts: a revert,
             running out of gas, a write or any other answer means “not now”.
           </li>
           <li>
-            <strong>One address per position, nothing else stored.</strong> The order keeps the address in one storage slot, only if it uses one, and
-            clears it when it closes. Every side of the position asks the same contract, which is told which side asks. The owner can change it with
-            the order&apos;s settings.
+            <strong>One address per position.</strong> Every side asks the same contract, which is told which side asks. The position&apos;s number changes when a rule
+            follows the price.
           </li>
           <li>
-            <strong>An example is deployed</strong> on both testnets: yes while USDC&apos;s Chainlink price is below $0.99 (
-            <code>src/examples/DepegCondition.sol</code>; the builder offers it). Copy it to write your own.
+            <strong>An example</strong>: read USDC&apos;s Chainlink feed and return <code>price &gt; 0 &amp;&amp; price &lt; 0.99e8</code>.
           </li>
         </ul>
         <Callout kind="warn" title="Read a contract before you use it">
@@ -457,10 +457,9 @@ export const SECTIONS: DocSection[] = [
         </Callout>
         <Dev>
           <p>
-            <code>CreateParams.condition</code> / <code>UpdateParams.condition</code> sets <code>ConditionalOrders.conditionOf(orderId)</code> (0 =
-            none; it must be a contract). A side uses it as <code>checker = 8</code>, <code>value = 0</code>, <code>checkPool = 0</code>.{" "}
-            <code>Rules.met</code> calls <code>isMet</code> with <code>Rules.CONDITION_GAS</code> and refuses to start without enough gas for it (
-            <code>LowGas</code>), so a keeper cannot starve it into “false”. Tests: <code>test/Conditions.t.sol</code>.
+            <code>Config.condition</code> (0 = none; it must be a contract). A side uses it as <code>checker = 8</code>, <code>value = 0</code>, <code>checkPool = 0</code>.{" "}
+            <code>RuleBook.met</code> calls <code>isMet</code> with <code>RuleBook.CONDITION_GAS</code> and refuses to start without enough gas for it (
+            <code>LowGas</code>), so a keeper cannot starve it into “false”.
           </p>
         </Dev>
       </Section>
@@ -495,36 +494,6 @@ export const SECTIONS: DocSection[] = [
     ),
   },
   {
-    id: "keepers",
-    title: "Who runs the steps",
-    group: "guide",
-    keywords: "keeper execute fee bot arbitrage",
-    render: () => (
-      <Section id="keepers" title="Who runs the steps" lead="A blockchain does nothing by itself: someone has to send the transaction.">
-        <p>
-          Anyone can run a step whose condition is true. The contract checks the condition again, checks that the pool&apos;s price is near Chainlink&apos;s,
-          runs the steps, and pays the caller your <strong>keeper fee</strong>: a share of what the step moves (0.1% by default, at most 1%), in the
-          position&apos;s own tokens, whatever the gas price. A fee of 0 is allowed: then you (or anyone kind) run it.
-        </p>
-        <p>
-          A keeper bot can run every few minutes on a schedule, and the <Link href="/keeper">Keeper</Link> page lets anyone run ready steps by hand.
-        </p>
-        <Shot src="/shots/keeper.jpg" alt="The keeper page: steps ready to run" />
-        <Dev>
-          <Code lang="solidity">{`fee   = keeperFeeBps * (tokens the run removed)     // after a swap: of what the swap produced
-paid  : to msg.sender, in the pool's two tokens; everything else to the owner`}</Code>
-          <p>
-            Bot: <code>frontend/scripts/keeper.ts</code>, scheduled by <code>.github/workflows/keeper.yml</code> or run with{" "}
-            <code>scripts/arb.ts --keep</code>. It runs each ready step in its own transaction (the fee goes to the caller, so batching through a shared
-            multicall would send it there), and pokes trailing stops and holds. Apps should add room to gas estimates: <code>lib/gas.ts</code> adds 30% or at
-            least 1.2M (a limit fill or a shared exit can land between the estimate and the block; only gas used is paid). It also runs the shared positions that
-            swaps leave (the gas is refunded).
-          </p>
-        </Dev>
-      </Section>
-    ),
-  },
-  {
     id: "backtest",
     title: "Backtesting",
     group: "guide",
@@ -534,7 +503,7 @@ paid  : to msg.sender, in the pool's two tokens; everything else to the owner`}<
         <p>
           In the builder, press <Kbd>Backtest</Kbd> (or <Kbd>Replay on real history</Kbd> after the assistant builds). The engine takes the exact words the
           contract would store and replays them swap by swap: conditions, holds, the keeper&apos;s delay, withdrawals, swaps with your slippage limit,
-          re-ranges, moves and the way back, repeats, and the keeper fee.
+          re-ranges, moves and the way back, repeats, and the 0.05% fee.
         </p>
         <Shot
           src="/shots/backtest.jpg"
@@ -564,13 +533,12 @@ paid  : to msg.sender, in the pool's two tokens; everything else to the owner`}<
           </li>
         </ul>
         <Callout title="How we know it runs what the contract runs">
-          On 2,000 random strategies replayed on both, the engine&apos;s steps fire at exactly the same swaps as the contract&apos;s, and what the owner
-          ends with matches too: all 2,000 within 0.1% of the contract&apos;s money, 1,987 within 0.01%, the largest gap 0.028%. That test covers
-          strategies without swap-to-one-token steps, moves into other pools or fee conditions, on synthetic price paths (
-          <code>test/EditorParity.t.sol</code>, run on every change).
+          500 random strategies, each on four made-up price paths, run on both the engine and the contracts: every step fires at the same swap, and what the
+          owner ends with is the same within 0.002% (<code>test/autopilot/Autopilot.parity.t.sol</code>). The test leaves out strategies that sell into one token, moves into
+          another pool, fee conditions and the price of gas.
         </Callout>
         <Callout kind="warn" title="What a backtest cannot tell you">
-          The past does not predict the future. Not modelled: a step waiting for Chainlink&apos;s next update (the replay takes Chainlink to be the pool&apos;s
+          The past does not predict the future. Gas is counted at one fixed price. Not modelled: a step waiting for Chainlink&apos;s next update (the replay takes Chainlink to be the pool&apos;s
           price; the real feed updates on about a 0.5% move or hourly), fees earned in the pool a move goes into (the money counts as held there), liquidity added or removed between swaps, and your own
           swaps moving later prices.
         </Callout>
@@ -584,65 +552,72 @@ paid  : to msg.sender, in the pool's two tokens; everything else to the owner`}<
     ),
   },
   {
+    id: "keepers",
+    title: "Who runs the steps",
+    group: "guide",
+    keywords: "keeper execute bot arbitrage run earn",
+    render: () => (
+      <Section id="keepers" title="Who runs the steps" lead="A blockchain does nothing by itself: someone has to send the transaction.">
+        <p>
+          We run a keeper that checks every strategy every few seconds. But it has no special rights: <strong>anyone</strong> can run a step whose condition is
+          true, from the <Link href="/keeper">Keeper</Link> page or with their own bot, and gets the gas and the 20% margin. If our keeper stops, others can
+          carry on, and you can always run your own step.
+        </p>
+        <p>The contract checks everything again itself: the condition, the price against Chainlink, your limits. A keeper only chooses when to ask.</p>
+        <Dev title="Run a keeper">
+          <Code lang="bash">{`cd frontend && npm install
+CHAIN=sepolia RPC_URL=https://... KEEPER_PRIVATE_KEY=0x... npm run bot
+npm run bot -- --dry      # says what is due, sends nothing, needs no key
+npm run bot -- --once     # one round, for a scheduler`}</Code>
+          <p>
+            It asks <code>Scanner.scan</code> what is due (no index or event history needed), runs stops in the same pool together with <code>runTogether</code>,
+            skips what would lose it money, and keeps its tip under the base fee: a higher one is not paid back. On testnets it also keeps the
+            pools at Chainlink&apos;s price, since nobody trades there.
+          </p>
+        </Dev>
+      </Section>
+    ),
+  },
+  {
     id: "safety",
     title: "Safety and limits",
     group: "guide",
-    keywords: "safety security manipulation flash loan slippage expiry payout withdraw chainlink pushed price",
+    keywords: "safety security manipulation flash loan slippage expiry payout withdraw chainlink pushed price admin",
     render: () => (
-      <Section id="safety" title="Safety and limits" lead="What protects your position, how each attack is stopped, and what to be aware of.">
+      <Section id="safety" title="Safety and limits" lead="What protects your position, and what to be aware of.">
         <Cards
           items={[
-            { icon: ShieldCheck, title: "Prices near Chainlink only", text: "A pool's price counts only within about 2% of Chainlink's (0.5% for two stablecoins). A push further away fires nothing, however long it is held." },
-            { icon: ArrowLeftRight, title: "Never sells into a push", text: "Every swap of a step must fill within your slippage of Chainlink's price, or the whole step waits and the position stays as it is." },
-            { icon: Layers, title: "Payouts are never stuck", text: "A transfer that fails is held for you to withdraw to any address, and nobody else's order can spend it." },
-            { icon: LineChart, title: "Always yours", text: "Cancel and withdraw at any time, wherever the money is. After expiry anyone can close it, and the tokens still go to you." },
+            { icon: ShieldCheck, title: "Prices near Chainlink only", text: "A pool's price counts only within about 2% of Chainlink's (0.5% for two stablecoins). Pushing a pool further fires nothing." },
+            { icon: ArrowLeftRight, title: "Never sells into a push", text: "Every swap must fill within your slippage of Chainlink's price, or the whole step waits and the position stays as it is." },
+            { icon: Layers, title: "Payouts are never stuck", text: "If a transfer to you fails, it is kept for you to withdraw to any address." },
+            { icon: KeyRound, title: "No admin over your rules", text: "Fees, limits and the contract are fixed. The owner can only add tokens and hooks to the list, never change or remove one." },
           ]}
         />
-        <h3>Attacks, and what stops them</h3>
+        <h3>What could go wrong, and what stops it</h3>
         <table>
           <thead>
             <tr>
-              <th>Attack</th>
+              <th>Risk</th>
               <th>What stops it</th>
             </tr>
           </thead>
           <tbody>
-            <tr><td>Push a pool&apos;s price far to fire someone&apos;s stop</td><td>A pool&apos;s price counts only within the pair&apos;s band of Chainlink (<code>Rules.tickOf</code>); a push further away never makes a condition true, however long it is held. A real move moves Chainlink too and runs at once.</td></tr>
-            <tr><td>Push a pool a little (inside the band) to fire a price level</td><td>It can fire a pool-price level, but the step cannot sell into the push: every swap must fill within the owner&apos;s slippage of Chainlink&apos;s price, or the whole step reverts and waits (<code>SlippageLimit</code>), and the position keeps earning. An owner who wants Chainlink itself to confirm adds the <strong>Chainlink price</strong> condition with “and”.</td></tr>
-            <tr><td>Use a thin pool someone registered as the trigger</td><td>The same band applies to every pool a condition reads. A pool counts only if both tokens are listed and it has no hook or ours.</td></tr>
-            <tr><td>Sandwich or flash-loan the step&apos;s own swap</td><td>Its price limit is the owner&apos;s slippage from the better of the pool&apos;s and Chainlink&apos;s price (<code>Rules.swapLimit</code>); a swap cut short by it makes the step wait. The pool is checked against the band right before the step (<code>Rules.checkPrice</code>).</td></tr>
-            <tr><td>Move the money into a pushed pool</td><td>The destination pool is checked the same way before anything is added, and its swap has the same limit.</td></tr>
-            <tr><td>Start, skip or reset an “only if it lasts” hold</td><td>A hold starts when <code>poke</code> sees the condition true at a believable price and runs only once it has lasted. A price pushed away from Chainlink, in any pool the side reads, can neither start nor reset it (<code>Rules.canJudge</code>). A push inside the band can make it start again, and because a hold counts from the first true <code>poke</code> and clears only on a false
-            one, two in-band pushes N minutes apart can also satisfy it: add the Chainlink price condition when that matters.</td></tr>
-            <tr><td>Raise a trailing stop&apos;s best price with a push</td><td><code>poke</code> records a new best price only while the pool is near Chainlink.</td></tr>
-            <tr><td>A keeper overcharging</td><td>The fee is the owner&apos;s: a share of what the step moves (at most 1%), whatever the gas price. A side runs at most once a minute.</td></tr>
-            <tr><td>Spending ETH held for another owner</td><td>An order in an ETH pool must pay its own ETH (<code>msg.value</code>); held payouts are only withdrawable by their owner.</td></tr>
-            <tr><td>Blocking a payout (a wallet that refuses or burns gas)</td><td>ETH is sent with a gas limit; a failed payout is kept as owed for the owner to withdraw anywhere, so the keeper&apos;s run still succeeds.</td></tr>
-            <tr><td>An own condition contract that misbehaves</td><td>It is called read-only with 200,000 gas; a revert, a write, running out of gas or any answer but a clean true means “not now”. It only decides when: it cannot move money or skip a guard.</td></tr>
-            <tr><td>A strategy that loops or cannot run</td><td>The contract validates every side and every move on creation and update (<code>Rules.checkSide</code>, <code>checkLegs</code>), the same rules the builder shows.</td></tr>
-            <tr><td>A stale feed, or an L2 sequencer outage</td><td>A feed older than its heartbeat (plus slack), non-positive or reverting gives no price, and no step runs; with a sequencer uptime feed set, nothing runs while it is down or in the hour after. Cancelling never checks prices.</td></tr>
-            <tr><td>The admin changing feeds or bands to steer or pause</td><td>Every change of a listed token&apos;s feed or of a band, tighter or looser, waits two days after it is announced, so owners can leave first. The default band can never be switched off. Known limit: once an announced removal is applied, the token can be listed again at once with any feed, and feed and band announcements never expire; before mainnet, relisting will be delayed, announcements will expire and the admin will be a multisig.</td></tr>
-            <tr><td>Two stablecoins drifting 1.5% apart unnoticed</td><td>Pairs of stablecoins have their own band of about 0.5% (50 ticks); other pairs use about 2% (200 ticks).</td></tr>
+            <tr><td>Someone pushes the pool to fire your stop</td><td>Far from Chainlink, nothing fires. Inside the 2% band a push can fire a price level early, but the sale still has to fill near Chainlink&apos;s price. Add the <strong>Chainlink price</strong> condition with “and” to rule it out.</td></tr>
+            <tr><td>Someone trades around the step&apos;s swap</td><td>The swap stops at your slippage from the better of the pool&apos;s and Chainlink&apos;s price.</td></tr>
+            <tr><td>Someone pushes the price before money goes back into a pool</td><td>Liquidity is added only while the pool is within your slippage of Chainlink&apos;s price; otherwise the step waits. Taking money out is never held back by this.</td></tr>
+            <tr><td>Someone pushes the pool to move your trailing stop or start a hold</td><td>A trailing stop remembers the worse of the pool&apos;s and Chainlink&apos;s price, and a hold starts or resets only when both agree.</td></tr>
+            <tr><td>The pool you move into was pushed</td><td>It is checked against Chainlink too, before anything goes in.</td></tr>
+            <tr><td>A keeper overcharges</td><td>Gas is a fixed amount per kind of step, at most three times the block&apos;s base fee, under your limit and under 10% of what moves.</td></tr>
+            <tr><td>You sell or transfer the NFT</td><td>The rule ends with the transfer. The new owner starts without one.</td></tr>
+            <tr><td>Chainlink stops, or a layer 2 halts</td><td>No fresh price means no step runs, also in the first hour after a layer 2 comes back. You can always withdraw yourself.</td></tr>
+            <tr><td>Your own condition contract misbehaves</td><td>It is only asked yes or no, read-only and with limited gas. It cannot move money.</td></tr>
           </tbody>
         </table>
         <Callout kind="warn" title="Known limits">
-          Reviewed by AI audit agents only (findings and fixes are in the repository), not by a human auditor; testnets only. Inside the band a push can fire a pool-price level early (add the Chainlink price condition to rule that out); the
-          step still cannot sell into it. A step whose own sale moves the pool more than your slippage waits until you raise the slippage (Settings, on an
-          open position too); the backtest shows such waits as refused steps. Keeper transactions are public: someone can trade just before or after
-          them, within these limits. Limit-order buckets crossed by one swap beyond the first three wait for the next swap or
-          anyone&apos;s <code>fillBucket</code> call. The deployer controls the token list and bands, behind the two-day wait.
+          The contracts have not been audited yet. A step whose own sale would move the pool by more than your slippage waits until you raise it. Keeper
+          transactions are public, so others can trade just before or after them, within these limits. A step can run late if no keeper is watching or gas is above your limit. A very fast
+          fall can pass your price before a step runs: a stop is not a guaranteed price.
         </Callout>
-        <Dev>
-          <p>
-            <code>Rules.pricesOf</code> reads a pool&apos;s tick and the pair&apos;s Chainlink tick (<code>PriceFeeds.pairTick</code>), and whether the two
-            are within <code>PriceFeeds.bandOf</code> (200 ticks, 50 for two stablecoins). Price conditions are true only when both ticks are past the
-            level and the pool is within the band; <code>Rules.checkPrice</code> reverts <code>PriceMoved</code> before every step and before entering
-            another pool otherwise, and with no Chainlink price at all. <code>Rules.swapLimit</code> anchors every swap of a step to Chainlink. No price history
-            is kept: swaps pay nothing for strategies. A side runs at most once a minute (<code>MIN_GAP</code>). On testnets nobody arbitrages the pools,
-            so <code>frontend/scripts/arb.ts</code> keeps every pool on Chainlink. Tests: <code>test/Manipulation.t.sol</code>,{" "}
-            <code>Safety.t.sol</code>, <code>KeeperFee.t.sol</code>, <code>Feeds.t.sol</code>; the tests named “inside the band” replay pushes of 1.5%.
-          </p>
-        </Dev>
       </Section>
     ),
   },
@@ -653,21 +628,21 @@ paid  : to msg.sender, in the pool's two tokens; everything else to the owner`}<
     keywords: "faq questions",
     render: () => (
       <Section id="faq" title="FAQ">
-        <h3>Can I add a strategy to a position I already have?</h3>
-        <p>Not yet. A position gets a strategy when it is created through Alucard. You can withdraw a plain position and create a new one with a strategy.</p>
-        <h3>What happens if nobody runs a step?</h3>
-        <p>It stays ready. When it runs later, the contract checks the condition again at that moment; if the price has moved back, it does not run.</p>
+        <h3>Do I have to deposit anything with Alucard?</h3>
+        <p>No. The position stays in your wallet. See <a href="#custody">Who holds what</a>.</p>
+        <h3>Can I change or remove a strategy?</h3>
+        <p>
+          Yes, at any time, with <Kbd>Edit</Kbd> or <Kbd>Take it off</Kbd>. While the money is away in another pool or waiting, it cannot be edited: wait until
+          it is back, or take the strategy off. Then the money stays where it is now, in your name.
+        </p>
         <h3>Why does a ready step say it cannot run yet?</h3>
         <p>
-          The pool&apos;s price is too far from Chainlink&apos;s (someone pushed it, or arbitrage has not caught up). It runs once they agree again. The position page shows the reason.
+          Usually the pool&apos;s price is too far from Chainlink&apos;s, or selling now would go past your slippage. The page shows the reason, and keepers keep trying.
         </p>
-        <h3>Can I change my strategy?</h3>
-        <p>
-          Yes. Open the position under <Link href="/pool">Pool</Link> and press <Kbd>Edit strategy</Kbd>. The liquidity and range stay. Where a move goes is
-          fixed once created; while the money is moved, you can change when it comes back.
-        </p>
-        <h3>Which pools can a move go into?</h3>
-        <p>Any Alucard pool that shares a token with yours. On mainnet that would be any pool with the hook; on each testnet, the eight pools listed under Addresses.</p>
+        <h3>What happens if nobody runs a step?</h3>
+        <p>It stays ready. If the price has moved back by the time someone does, it does not run.</p>
+        <h3>Why did following the price give me a new NFT?</h3>
+        <p>A Uniswap position&apos;s range cannot change, so a new one is opened in your wallet, the old one is closed, and the strategy goes with it.</p>
       </Section>
     ),
   },
@@ -677,86 +652,34 @@ paid  : to msg.sender, in the pool's two tokens; everything else to the owner`}<
     id: "architecture",
     title: "Architecture",
     group: "dev",
-    keywords: "architecture contracts flow diagram hook conditionalorders poolmanager",
+    keywords: "architecture contracts flow diagram autopilot rulebook prices poolmanager subscriber",
     render: () => (
       <Section dev id="architecture" title="Architecture" lead="Who calls what, and where the money is.">
         <Architecture />
-        <table>
-          <thead>
-            <tr>
-              <th>Contract</th>
-              <th>Role</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td>
-                <code>RuleHook</code>
-              </td>
-              <td>
-                Hook with afterInitialize (numbers the pool for its limit orders), beforeSwap (notes the tick, in transient storage) and afterSwap (fills
-                crossed limit buckets, then tells SharedPositions: at most 3 of both). Limit orders: place, cancel, claim, fillBucket.
-              </td>
-            </tr>
-            <tr>
-              <td>
-                <code>SharedPositions</code>
-              </td>
-              <td>
-                Shared positions with an exit below and / or above: join, leave, claim; onSwap (only the hook) withdraws crossed groups inside the swap, run
-                (anyone) the rest. Either way the gas is refunded from the group, at most 0.1% of it.
-              </td>
-            </tr>
-            <tr>
-              <td>
-                <code>ConditionalOrders</code>
-              </td>
-              <td>
-                Holds positions with a strategy, and the tokens of a move. createOrder, updateOrder, execute (anyone), poke (anyone), cancel, withdraw (held
-                payouts).
-              </td>
-            </tr>
-            <tr>
-              <td>
-                <code>Rules</code>
-              </td>
-              <td>The pool table (registerPool: any pool of listed tokens, hookless or ours). Is a condition true (met), is the price near Chainlink (checkPrice), is a strategy valid (checkSide, checkLegs), swap limits, ranges.</td>
-            </tr>
-            <tr>
-              <td>
-                <code>PriceFeeds</code>
-              </td>
-              <td>The token list: each token’s Chainlink feed (changes wait 2 days after they are announced, with a known limit, see Safety and limits), and how far a pool may be from Chainlink.</td>
-            </tr>
-            <tr>
-              <td>
-                <code>OrderState</code>
-              </td>
-              <td>Library packing one side of a rule into one 256-bit word (one storage slot per side).</td>
-            </tr>
-          </tbody>
-        </table>
-        <h3>Life of an order</h3>
+        <Rows
+          rows={[
+            ["Autopilot", "Keeps the rules and runs them. Uniswap's PositionManager tells it when a position is subscribed, unsubscribed, transferred or burned (ISubscriber). No admin."],
+            ["RuleBook", "Is a condition true, is a pool's price near Chainlink, is a rule valid; swap limits and amounts. Holds nothing. Pools register themselves when a rule uses them."],
+            ["Prices", "The tokens and their Chainlink feeds. Add only."],
+            ["Steps", "A library Autopilot runs: take out, swap, put in, open."],
+            ["Scanner", "Read-only: which rules are due, a page at a time."],
+          ]}
+        />
+        <h3>Life of a rule</h3>
         <Steps
           items={[
             <>
-              <code>createOrder</code> validates both sides, stores two slots, then <code>unlock</code> → <code>modifyLiquidity(salt = orderId)</code>; the owner settles
-              the tokens.
+              The owner approves Autopilot for the NFT and calls <code>positionManager.subscribe(id, autopilot, abi.encode(Config))</code>. Autopilot checks the rule and the
+              position&apos;s value, and stores it.
             </>,
             <>
-              A keeper sees <code>Rules.canExecute(vault, id, upper) == true</code> and calls <code>execute</code>; the contract asks <code>Rules.met</code>{" "}
-              again (a price counts only near Chainlink&apos;s), checks a hold has lasted, then <code>Rules.checkPrice</code>.
+              Anyone calls <code>run(id, upper, payTo)</code> once <code>whyNot(id, upper)</code> is 0.
             </>,
             <>
-              Inside <code>unlockCallback</code>: remove → set the keeper fee aside → swap (optional) → add (optional) → update the side → close or store →
-              pay keeper → pay owner.
+              Inside one <code>unlock</code>: take out through the PositionManager → fee and gas → sell (optional) → put back, open a new range or enter the
+              other leg (optional) → pay the owner.
             </>,
-            <>When both sides are off or no liquidity is left, everything is removed and paid to the owner.</>,
-            <>
-              A side with the move bit takes everything out of the live leg (swapping into the shared token when the other leg is another pair), puts it into the
-              other leg (held as ERC-6909 claims while waiting, or swapped to the range&apos;s mix and added), and swaps the legs: the one left keeps its sides
-              for the way back.
-            </>,
+            <>The rule ends when both sides are off, the position is empty, or the owner ends it.</>,
           ]}
         />
       </Section>
@@ -768,61 +691,50 @@ paid  : to msg.sender, in the pool's two tokens; everything else to the owner`}<
     group: "dev",
     keywords: "addresses deployment sepolia etherscan pools tokens",
     render: () => (
-      <Section dev id="addresses" title="Addresses" lead="Both testnets, the same contracts and pools on each. Source of truth: deployments/*.json.">
+      <Section dev id="addresses" title="Addresses" lead="Source of truth: deployments/*-v2.json.">
         {DEPLOYMENTS.map((d) => (
           <div key={d.id}>
             <h3>
               {d.label} (chain id {d.id})
             </h3>
             <table>
-              <thead>
-                <tr>
-                  <th>Contract</th>
-                  <th>Address</th>
-                </tr>
-              </thead>
               <tbody>
                 {(
                   [
-                    ["RuleHook", "ruleHook"],
-                    ["SharedPositions", "sharedPositions"],
-                    ["ConditionalOrders", "conditionalOrders"],
-                    ["Rules", "rules"],
-                    ["PriceFeeds", "priceFeeds"],
-                    ["TestFaucet", "faucet"],
-                    ["Uniswap PoolManager", "poolManager"],
-                    ["Uniswap PositionManager", "positionManager"],
-                    ["Swap router (hookmate)", "swapRouter"],
-                    ["Permit2", "permit2"],
-                  ] as [string, string][]
-                ).map(([n, k]) => (
-                  <tr key={n}>
-                    <td>{n}</td>
-                    <td>
-                      <A a={d.core[k]} explorer={d.explorer} />
-                    </td>
-                  </tr>
-                ))}
-                {Object.entries(d.tokens).map(([sym, a]) => (
-                  <tr key={sym}>
-                    <td>Test token t{sym}</td>
-                    <td>
-                      <A a={a} explorer={d.explorer} />
-                    </td>
-                  </tr>
-                ))}
+                    ["Autopilot", d.core.autopilot],
+                    ["RuleBook", d.core.ruleBook],
+                    ["Prices", d.core.prices],
+                    ["Scanner", d.core.scanner],
+                    ["TestFaucet", d.core.faucet],
+                    ["Uniswap PoolManager", d.core.poolManager],
+                    ["Uniswap PositionManager", d.core.positionManager],
+                    ["Swap router (hookmate)", d.core.swapRouter],
+                    ["Permit2", d.core.permit2],
+                    ...Object.entries(d.tokens).map(([sym, a]) => [`Test ${sym}`, a]),
+                  ] as [string, string | undefined][]
+                ).map(
+                  ([n, a]) =>
+                    a && (
+                      <tr key={n}>
+                        <td>{n}</td>
+                        <td>
+                          <A a={a} explorer={d.explorer} />
+                        </td>
+                      </tr>
+                    ),
+                )}
               </tbody>
             </table>
           </div>
         ))}
-        <h3>Pool table</h3>
+        <h3>Pools this app opens positions in</h3>
+        <p>A strategy works in any other hookless pool of listed tokens too.</p>
         <table>
           <thead>
             <tr>
               <th>Index</th>
               <th>Pool</th>
               <th>Spacing</th>
-              <th>Hook</th>
             </tr>
           </thead>
           <tbody>
@@ -833,7 +745,6 @@ paid  : to msg.sender, in the pool's two tokens; everything else to the owner`}<
                   {p.base.symbol} / {p.quote.symbol} · {p.key.fee / 10_000}%
                 </td>
                 <td>{p.key.tickSpacing}</td>
-                <td>{p.hooked ? "RuleHook" : "none"}</td>
               </tr>
             ))}
           </tbody>
@@ -843,13 +754,14 @@ paid  : to msg.sender, in the pool's two tokens; everything else to the owner`}<
   },
   {
     id: "storage",
-    title: "Order storage",
+    title: "Rule storage",
     group: "dev",
     keywords: "storage layout bits slot packing orderstate word side edge checker value checkpool combine hold trail memo runsleft",
     render: () => (
-      <Section dev id="storage" title="Order storage" lead="Three storage slots per order: one written once, then one 256-bit word for each side of the rule.">
-        <h3>Slot 0: written once</h3>
+      <Section dev id="storage" title="Rule storage" lead="Four storage slots per rule: two for its settings, and one 256-bit word for each side.">
+        <h3>Slots 0 and 3: settings</h3>
         <BitMap which="slot0" />
+        <BitMap which="slot3" />
         <h3>Slots 1 and 2: one word per side</h3>
         <p>
           Slot 1 is the lower side (fires when the tick falls), slot 2 the upper side (fires when it rises, or on time). Each word holds everything its own
@@ -857,6 +769,7 @@ paid  : to msg.sender, in the pool's two tokens; everything else to the owner`}<
           stop and a run limit.
         </p>
         <BitMap which="side" />
+        <p>A rule that moves keeps its second leg (<code>Plan</code>) apart: the parking position, its two sides, and the amounts while waiting.</p>
         <Callout kind="note">
           In code the struct fields are <code>uint8</code>/<code>uint16</code> (Solidity has no 6-bit type); <code>encodeSide</code> packs them to the widths above
           and reverts <code>FieldTooLarge</code> rather than letting a value spill into its neighbour. A fuzz test changes one field at a time and checks
@@ -912,14 +825,14 @@ tick(price) = log(t1per0 * 10^(dec1 - dec0)) / log(1.0001),  t1per0 = baseIs0 ? 
             <tr>
               <td>Chainlink price reaches P</td>
               <td>
-                <code>checker=5</code>, <code>value = tick(P)</code> of the pair&apos;s Chainlink price (<code>PriceFeeds.pairTick</code>),{" "}
+                <code>checker=5</code>, <code>value = tick(P)</code> of the pair&apos;s Chainlink price (<code>Prices.pairTick</code>),{" "}
                 <code>checkPool</code> = the pool whose pair it reads (0 = own)
               </td>
             </tr>
             <tr>
               <td>My own condition</td>
               <td>
-                <code>checker=8</code>, <code>value = 0</code>, <code>checkPool = 0</code>; the address is the order&apos;s <code>condition</code>
+                <code>checker=8</code>, <code>value = 0</code>, <code>checkPool = 0</code>; the address is <code>Config.condition</code>
               </td>
             </tr>
             <tr>
@@ -958,7 +871,7 @@ tick(price) = log(t1per0 * 10^(dec1 - dec0)) / log(1.0001),  t1per0 = baseIs0 ? 
               <td>Move the money</td>
               <td>
                 bit 4 with remove 100% and keep fees (leaving a held token: bit 4 alone), always <code>repeat</code>; swap bit when it must sell into the shared
-                token. The place goes in <code>CreateParams.away</code> (<code>LEG_RANGE</code> / <code>LEG_CENTERED</code> in a pool, <code>LEG_IDLE</code> to hold),
+                token. The place is <code>Config.legs</code> (1 = wait, 2 = the position <code>parkId</code>),
                 its ways back in <code>awayLower</code> / <code>awayUpper</code>
               </td>
             </tr>
@@ -988,7 +901,7 @@ tick(price) = log(t1per0 * 10^(dec1 - dec0)) / log(1.0001),  t1per0 = baseIs0 ? 
             </tr>
           </tbody>
         </table>
-        <h3>Validation (Rules.checkSide and Rules.checkLegs)</h3>
+        <h3>Validation (RuleBook.checkRule)</h3>
         <ul>
           <li>Actions must include remove, keep-fees or add; swap and add together are rejected.</li>
           <li>A side that removes everything and adds nothing cannot repeat: nothing would be left to run on.</li>
@@ -997,84 +910,33 @@ tick(price) = log(t1per0 * 10^(dec1 - dec0)) / log(1.0001),  t1per0 = baseIs0 ? 
           <li>Holds are at most a day. APR only on the lower side of a side that leaves.</li>
           <li>Moves need a second leg; a held-token leg only moves; a move into another pair must swap into the shared token; an edit keeps a way to the other leg.</li>
         </ul>
-        <p>
-          <code>scripts/check-rules.ts</code> encodes every template on every pool and dry-runs <code>createOrder</code> against the contract, and{" "}
-          <code>test/EditorParity.t.sol</code> checks that the editor accepts exactly what the contract accepts (48,181 cases) and that the backtest engine runs
-          orders exactly where the contract does (2,000 orders).
-        </p>
       </Section>
     ),
   },
   {
     id: "execution",
-    title: "Execution, step by step",
+    title: "A run, step by step",
     group: "dev",
-    keywords: "execute execution flow wouldrefire close reserve swap add",
+    keywords: "run execution flow whynot group together charge",
     render: () => (
-      <Section dev id="execution" title="Execution, step by step" lead="What ConditionalOrders._execute does, in order.">
-        <Code lang="text">{`1  side off?                                  -> revert SideOff
-2  ran less than a minute ago?                -> revert TooSoon
-3  Rules.met: condition true? (prices count only near Chainlink)  -> else ConditionNotMet
-3a a hold: true for holdMinutes since armedAt?                    -> else NotHeldLongEnough
-3b Rules.checkPrice: the pool's price near Chainlink?             -> else PriceMoved
-4  move bit? -> take everything out, swap, (checkPrice of the other pool), enter the other leg, swap legs
-5  remove removeBps of liquidity; fees collected with it
-6  keeper fee = keeperFeeBps of everything removed; fees not kept -> owner
-7  swap (bit 2): all of one token, price limit = price before it -/+ maxSlippage*10
-8  add (bit 3): same range, or re-centre: a new range around the price, swapped to its mix
-9  side: lastRun = now; repeat ? (TICK without add: value += step) : clear
-10 no liquidity left or both sides off -> remove the rest, delete
-11 pay the keeper its fee, everything else to the owner`}</Code>
+      <Section dev id="execution" title="A run, step by step" lead="What Autopilot._runOne does, in order.">
+        <Code lang="text">{`1  whyNot(id, upper): has a rule, not expired, side on, NFT still the owner's and subscribed,
+   approved, a minute since the last run, hold lasted, pool near Chainlink, condition true
+2  take out removeBps of the liquidity and all fees (PositionManager)
+3  fee = 0.05% of the value, max $20;  gas = units x price x 1.2, under the owner's limit and 10%
+4  fees the rule does not keep -> owner
+5  swap (bit 2): all of one token, limit = owner's slippage from the better of pool and Chainlink
+6  move (bit 4): check the other pool, swap to its range's mix, put in; or keep as ERC-6909
+7  add (bit 3): same range, or a new position around the price (the rule moves to it)
+8  side: lastRun = now; repeat ? (price level steps on) : off.  Both off or empty -> rule ends
+9  the rest -> owner`}</Code>
         <p>
-          Payouts take the tokens to the contract first and then try to send them (ETH with a 30,000 gas stipend). If a send fails, the amount is recorded in{" "}
-          <code>owed[owner][currency]</code> and the owner calls <code>withdraw(currency, to)</code>.
+          <code>runTogether(ids, upper, payTo)</code> does this for many exits in one pool with a single swap: everyone gets the same price, the strictest slippage
+          counts for all, and rules that cannot run are skipped. It always runs in a transaction of its own.
         </p>
-      </Section>
-    ),
-  },
-  {
-    id: "limit-internals",
-    title: "Limit order internals",
-    group: "dev",
-    keywords: "limit internals bucket epoch fee accounting bitmap backlog dust minfill cap",
-    render: () => (
-      <Section dev id="limit-internals" title="Limit order internals" lead="Buckets, fair fees, and why swappers never pay for dust.">
-        <h3>Epoch (one fill cycle of one bucket)</h3>
-        <Code lang="solidity">{`struct Epoch {
-  uint128 liquidityTotal; uint128 proceeds0;           // slot 0
-  uint128 proceeds1; uint24 poolIndex; int24 tickLower;
-  bool sellToken0; bool filled; bool inBitmap;         // slot 1
-  uint256 feePerLiq0; uint256 feePerLiq1;              // slots 2-3, Q128
-}
-struct Share { uint128 liquidity; uint128 debt0; uint128 debt1; }`}</Code>
         <p>
-          Fees collected when someone joins or leaves are credited to the holders at that moment through a fee-per-liquidity counter and per-user debt (like
-          Uniswap’s feeGrowth), so a newcomer never takes fees earned before they joined. Each fill amount sits in a slot that already holds data, so recording
-          a fill rewrites slots (~2.9k gas) instead of creating them (~20k): about 69k gas per bucket filled inside a swap.
+          A payout that fails is kept in <code>owed[owner][currency]</code>; the owner takes it with <code>withdraw(currency, to)</code>.
         </p>
-        <h3>Anti-dust</h3>
-        <table>
-          <tbody>
-            <tr>
-              <td>
-                <code>MIN_FILL_BPS = 10</code>
-              </td>
-              <td>A bucket is filled inside swaps only if it holds ≥ 0.1% of the pool’s active liquidity.</td>
-            </tr>
-            <tr>
-              <td>
-                <code>MAX_FILLS_PER_SWAP = 3</code>
-              </td>
-              <td>At most ~210k gas of fills per swap (refunded to the swapper from the orders filled, at most 0.1%); the rest wait in a per-pool backlog that the next swaps finish first.</td>
-            </tr>
-            <tr>
-              <td>
-                <code>fillBucket</code>
-              </td>
-              <td>Anyone fills a crossed bucket and is paid FILL_REWARD_BPS (0.1%) of what it received.</td>
-            </tr>
-          </tbody>
-        </table>
       </Section>
     ),
   },
@@ -1092,9 +954,9 @@ POST /api/backtest  (JSON body)            # same, not cached`}</Code>
   "start": 1775347200, "days": 90,            // or "mode": "windows" (every 30-day window, weekly)
   "depositUsd": 10000,
   "range": { "loPct": -5, "hiPct": 5 } | { "full": true },
-  "order": { "lower", "upper", "home", "away", "awayLower", "awayUpper" },  // the words createOrder gets
+  "order": { "lower", "upper", "home", "away", "awayLower", "awayUpper" },  // the sides as packed words
   "refTick": 0, "homeIndex": 1, "spacing": 60, "baseIs0": true,         // where the levels were made
-  "keeperFeeBps": 10, "slippagePct": 1, "delaySec": 12
+  "keeperFeeBps": 5, "gasUsdPerM": 2, "slippagePct": 1, "delaySec": 12
 }`}</Code>
         <p>
           The engine (<code>frontend/api/_engine.py</code>, numpy only) decodes the order words and runs the contract’s steps on each recorded swap.
@@ -1108,7 +970,7 @@ POST /api/backtest  (JSON body)            # same, not cached`}</Code>
 overlap_fraction ∈ [0, 1]: share of the swap's input that traded inside your range`}</Code>
         <p>
           Our pools (<code>sepolia:&lt;index&gt;</code>, <code>frontend/api/_chain.py</code>): the pool and its tokens come from{" "}
-          <code>api/_data/deployment.json</code> (written by <code>npm run sync</code>); each token&apos;s Chainlink feed from <code>PriceFeeds</code>; every
+          <code>api/_data/deployment.json</code> (written by <code>npm run sync</code>); each token&apos;s Chainlink feed from <code>Prices</code>; every
           round of both feeds is read with <code>eth_call</code> through Multicall3, so free RPC plans work. The pair&apos;s price after each round is the
           ratio of the two. An arbitrageur trades the pool to the edge of its fee band around that price; every unit of liquidity in range earns the same
           fee per move:
@@ -1119,7 +981,7 @@ fee earned = L_position × overlap_fraction × Δ × fee / (1 − fee)
 Δ = change of √P (token1 in) or of 1/√P (token0 in)`}</Code>
         <p>
           Data: <code>frontend/api/_data/*.npz</code>, exported by <code>lp_study/export_backtest.py</code>. Checks:{" "}
-          <code>test/EditorParity.t.sol</code> (the engine runs 2,000 random orders exactly where the contract does, run for run) and{" "}
+          <code>test/autopilot/Autopilot.parity.t.sol</code> (2,000 replays against the contracts) and{" "}
           <code>frontend/api/test_chain_history.py</code> (our pools: the pool stays in its fee band, fees match the trades and do not depend on the
           pool&apos;s size).
         </p>
@@ -1130,87 +992,43 @@ fee earned = L_position × overlap_fraction × Δ × fee / (1 − fee)
     id: "reference",
     title: "Function reference",
     group: "dev",
-    keywords: "functions abi events reference api createorder execute placelimit",
+    keywords: "functions abi events reference api run subscribe",
     render: () => (
       <Section dev id="reference" title="Function reference">
-        <h3>ConditionalOrders</h3>
-        <table>
-          <tbody>
-            {(
-              [
-                ["createOrder(CreateParams) payable → orderId", "Add liquidity with a strategy (sides as packed words, an optional second leg). Native ETH as msg.value; extra refunded."],
-                ["updateOrder(id, UpdateParams)", "Owner only. New sides for where the money is now; range, liquidity, where a move goes and the side clocks unchanged."],
-                ["execute(id, upper)", "Anyone. Runs one side if its condition holds."],
-                ["poke(id, upper)", "Anyone. A trailing side remembers a better price; a side with a hold is armed (or disarmed)."],
-                ["armedAt(id, upper) view", "When a side's condition was first seen true (0 = not now)."],
-                ["cancel(id)", "Owner any time; anyone after expiry. Everything to the owner."],
-                ["withdraw(currency, to)", "Collect payouts that could not be sent."],
-                ["getOrder(id) / getPlan(id) / ordersOf(owner)", "Views for apps: the order (packed sides), its second leg, an owner's orders."],
-                ["Rules.canExecute(vault, id, upper) / orderAmounts(vault, id) / poolState(index)", "Views for keepers and apps."],
-                ["Rules.registerPool(key) → index / poolKeyAt(index)", "Anyone. Add a pool strategies can use (two listed tokens; no hook or the limit-order hook)."],
-                ["Rules.tickOf(index) → (ok, tick)", "A pool's tick, and whether it is near Chainlink (what conditions read)."],
-                ["Rules.checkPrice(key)", "Reverts PriceMoved unless the pool's price is near Chainlink's."],
-                ["Rules.encode(side) / decode(word)", "Pack or unpack a side."],
-                ["PriceFeeds.setMaxDeviationTicks(ticks)", "Owner. How far a pool's price may be from Chainlink for steps to run Once locked (as on both testnets), 0 is refused and changes wait 2 days."],
-              ] as [string, string][]
-            ).map(([f, d]) => (
-              <tr key={f}>
-                <td>
-                  <code>{f}</code>
-                </td>
-                <td>{d}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        <h3>RuleHook</h3>
-        <table>
-          <tbody>
-            {(
-              [
-                ["placeLimit(key, tickLower, sellToken0, amount) payable → epochId", "Join or open the bucket at that price."],
-                ["cancelLimit(epochId, to) / claimLimit(epochId, to)", "Before / after the fill."],
-                ["fillBucket(key, tickLower, sellToken0) → reward", "Fill a crossed bucket no swap filled."],
-                ["refunds(payer, token) / claimRefund(token, to)", "Gas refunds for limit orders filled inside your swaps."],
-                ["poolKeyAt(index) / poolIndexOf(poolId)", "The pools of this hook, numbered for their limit orders."],
-              ] as [string, string][]
-            ).map(([f, d]) => (
-              <tr key={f}>
-                <td>
-                  <code>{f}</code>
-                </td>
-                <td>{d}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        <h3>SharedPositions</h3>
-        <table>
-          <tbody>
-            {(
-              [
-                ["join(JoinParams) payable", "Put liquidity into the group of that pool, range and exit levels (opened if new). Today's tick must be between the levels."],
-                ["leave(id, to)", "Take everything out before the exit."],
-                ["claim(id, to)", "After the exit: your part of the tokens and fees."],
-                ["run(id)", "Exit a crossed group that swaps left. Its gas is refunded."],
-                ["refunds(payer, token) / claimRefund(token, to)", "Gas refunds for swaps and runs you paid for, kept for you until you collect them."],
-                ["refundFor(token0, token1, amount0, amount1, gasUsed)", "The refund: gas at the block's base fee (Chainlink prices), at most 0.1% of the amounts. It leaves out the chain's storage refunds, so it can be about 15-20% above the gas paid at the base fee; none without fresh prices."],
-                ["refresh(id)", "List or unlist a group for swaps by its value today ($100)."],
-                ["bucketInfo(id) / bucketsOf(owner) / shares(id, owner) / claimable(id, owner) / canRun(id)", "What a group holds and who owns it."],
-              ] as [string, string][]
-            ).map(([f, d]) => (
-              <tr key={f}>
-                <td>
-                  <code>{f}</code>
-                </td>
-                <td>{d}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <h3>For owners</h3>
+        <Rows
+          rows={[
+            ["positionManager.subscribe(id, autopilot, config)", "Attach a rule (approve Autopilot for the NFT first)."],
+            ["positionManager.unsubscribe(id)", "End it."],
+            ["setRule(id, config)", "Replace it while the money is home."],
+            ["cashOut(currencies, to)", "Take out tokens a rule was waiting in (your own ERC-6909 balance in the PoolManager)."],
+            ["withdraw(currency, to)", "Take a payout that could not be sent."],
+          ]}
+        />
+        <h3>For anyone</h3>
+        <Rows
+          rows={[
+            ["run(id, upper, payTo)", "Run one side. payTo gets the gas payment."],
+            ["runTogether(ids, upper, payTo)", "Run exits of one pool with one swap."],
+            ["poke(id, upper)", "Remember a trailing stop's best price, or when a hold's condition was first true. Unpaid."],
+            ["collect(currency)", "Send the protocol's fees to the treasury."],
+            ["RuleBook.registerPool(key)", "Add a pool of listed tokens (rules do it by themselves)."],
+          ]}
+        />
+        <h3>Views</h3>
+        <Rows
+          rows={[
+            ["whyNot(id, upper) → bytes4", "The error run would give now; 0 = it can run."],
+            ["ruleOf(id) / planOf(id)", "The rule and its second leg."],
+            ["count() / ids(from, size)", "All positions with a rule."],
+            ["Scanner.scan(autopilot, from, size)", "What is due, for both sides."],
+            ["Prices.gasCost(units)", "What a run is paid now, in USD with 8 decimals."],
+            ["RuleBook.checkRule(home, away, legs, sides)", "Reverts unless a rule is valid."],
+          ]}
+        />
         <h3>Events</h3>
         <p>
-          <code>Joined · Left · BucketRun · Claimed</code> (SharedPositions), <code>OrderCreated · OrderExecuted · OrderMoved · OrderUpdated · OrderPoked · OrderClosed · ConditionSet · PayoutHeld · Withdrawn</code> and <code>LimitPlaced · LimitCancelled · BucketFilled · LimitClaimed · FillRewarded · PoolRegistered</code>.
+          <code>RuleSet · RuleEnded · Ran · Followed · Poked · PayoutHeld</code>
         </p>
       </Section>
     ),
@@ -1219,24 +1037,18 @@ fee earned = L_position × overlap_fraction × Δ × fee / (1 − fee)
     id: "local-dev",
     title: "Run it locally",
     group: "dev",
-    keywords: "local development commands tests forge npm deploy",
+    keywords: "local development commands tests forge npm deploy anvil fork",
     render: () => (
       <Section dev id="local-dev" title="Run it locally">
-        <Code lang="bash">{`# contracts
-forge test                                   # 244 tests (EditorParity needs the app installed below)
+        <Code lang="bash">{`forge test                                   # contract tests
 
-# app + backtest API
+# the whole product on a local copy of the chain
+anvil --fork-url "$SEPOLIA_RPC" --port 8547  # terminal 1
+script/rehearse-fork.sh                   # terminal 2: deploys, opens, runs and closes positions
+
 cd frontend && npm install && npm run setup:api
-npm run dev:api        # terminal 1: Python API on 127.0.0.1:8787
-npm run dev            # terminal 2: http://localhost:3000
-
-# checks
-npx tsx scripts/check-rules.ts               # encodings vs the live contract
-DRY_RUN=1 npx tsx scripts/keeper.ts          # what the keeper would run`}</Code>
-        <p>
-          Deploying: <code>DEPLOY.md</code>. Contract deployment scripts: <code>script/sepolia/01–05</code> (Sepolia needs{" "}
-          <code>--gas-estimate-multiplier</code>; see <code>deployments/README.md</code>).
-        </p>
+npm run dev:api                              # the backtest API
+npm run dev                                  # http://localhost:3000`}</Code>
       </Section>
     ),
   },

@@ -1,7 +1,7 @@
 """Alucard backtest engine: replays real Uniswap swaps against a position with rules.
 
 It runs the exact order the app's editor sends to the contract (the packed words of lib/rules.ts encodeRules), the way
-src/ConditionalOrders.sol and src/Rules.sol run it:
+src/Autopilot.sol and src/RuleBook.sol run it:
   * every pool condition reads the pool's price after each swap. The contract also requires that price to be near
     Chainlink; recorded pools are arbitraged to the market, so here that check always passes. A Chainlink price level
     (LINK) is replayed on the pool's price too: no Chainlink history is loaded
@@ -11,9 +11,9 @@ src/ConditionalOrders.sol and src/Rules.sol run it:
   * TIME counts from the side's last run; FEES and APR from the fees the position earned since they were collected
   * a side runs at most once a minute (MIN_GAP); trailing stops follow the best price (keepers poke it)
   * a keeper executes `delay` seconds after the condition holds, if it still holds then (the contract re-checks)
-  * remove -> keeper fee set aside -> fees kept or paid out -> optional swap (maxSlippage past the price before it)
-    -> optional add (same range, or a new range around the price after swapping to its mix) -> side updated ->
-    keeper paid its fee -> close if nothing is left or both sides are off
+  * take out -> the run's cost (0.05%, at most $20, plus its gas) -> fees kept or paid out -> optional swap (slippage
+    past the price before it) -> optional add (same range, or a new range around the price, after swapping to its
+    mix) -> side updated. A position whose rule is used up stays open
   * a move takes everything to the other leg: holding a token, or into another pool (counted as the token it goes
     in as; that pool's fees are not modelled), and back into the same range or one centred on the price, after
     swapping to the range's mix
@@ -82,7 +82,6 @@ class Series:
     # rows that are swaps (None: all); a path replayed in a test may stay on a price without swapping
     swapped: np.ndarray | None = None
     # when the pool's oracle started (None: the first row); its history before that is the first row's price
-    oracle_start: float | None = None
 
     @property
     def base_is0(self) -> bool:
@@ -173,7 +172,7 @@ def _ffill(src_ts: np.ndarray, src_v: np.ndarray, at: np.ndarray) -> np.ndarray:
 
 def chain_series(pool_index: int, since: float) -> Series:
     """One of our Sepolia pools, from the chain only: the pair's price is its two tokens' Chainlink USD prices (every
-    round of the feeds, read through PriceFeeds, the contract's own token list), the pool's fee tier and tick spacing
+    round of the feeds, read through Prices, the contract's own token list), the pool's fee tier and tick spacing
     are its own, and its liquidity today sets the price impact of your own swaps. The pool itself has almost no swaps
     on a testnet, so the swaps are the arbitrage trades that would have kept it on the Chainlink price (arb_swaps):
     fees are only those trades' fees, a lower bound for a pool that also has ordinary traders. Every unit of liquidity
@@ -192,7 +191,7 @@ def chain_series(pool_index: int, since: float) -> Series:
     s0, s1 = sym.get(t0.lower(), t0), sym.get(t1.lower(), t1)
 
     def usd_series(token: str):
-        agg, fdec, tdec = _chain.feed_of(core["priceFeeds"], token)
+        agg, fdec, tdec = _chain.feed_of(core["prices"], token)
         h = _chain.feed_history(agg, since)
         if not h:
             raise ValueError(f"no Chainlink price for {sym.get(token.lower(), token)}")
@@ -208,7 +207,7 @@ def chain_series(pool_index: int, since: float) -> Series:
     u0, u1 = _ffill(ts0, p0, ts), _ffill(ts1, p1, ts)
     t1per0 = u0 / u1 * 10.0 ** (dec1 - dec0)  # raw units, like the pool's price
 
-    L = float(_chain.pool_liquidity(core["rules"], pool_index))
+    L = float(_chain.pool_liquidity(core["ruleBook"], pool_index))
     sw = arb_swaps(ts, t1per0, L, int(pk["fee"]))
     if len(sw["ts"]) < 2:
         raise ValueError("the Chainlink price of this pair has not moved enough to trade")
@@ -303,7 +302,7 @@ CHECK_FEES, CHECK_APR = 6, 7
 CHECK_EXTERNAL = 8  # a "when" card (a contract): it cannot be replayed on history, so it never fires here
 ACT_MOVE = 16
 LEG_IDLE, LEG_RANGE, LEG_CENTERED = 1, 2, 3
-MIN_GAP = 60  # ConditionalOrders.MIN_GAP: a side runs at most once in this many seconds after its last run
+MIN_GAP = 60  # Autopilot.MIN_GAP: a side runs at most once in this many seconds after its last run
 MIN_APR_TIME = 3600  # Rules.MIN_APR_TIME
 
 
@@ -385,7 +384,12 @@ class Placement:
 
     def level(self, v: int, pool: str) -> int:
         ref, entry = (self.other_ref, self.other_entry) if pool == "other" else (self.own_ref, self.own_entry)
-        return entry + (-(v - ref) if self.flip else v - ref)
+        if not self.flip:
+            return entry + (v - ref)
+        # Mirrored: a tick is the price rounded down, so the series' entry tick is -(entry the other way) - 1. The level
+        # the other way is (-entry - 1) + (v - ref), and "under L" there is "at or over -L" here (likewise "at or over U"
+        # is "under -U"): so -((-entry - 1) + (v - ref)), not one tick off.
+        return entry + 1 - (v - ref)
 
 
 def place_side(d: Side, pl: Placement) -> Side:
@@ -414,9 +418,25 @@ def place_side(d: Side, pl: Placement) -> Side:
 
 @dataclass
 class Params:
-    keeper_fee_bps: int = 10
+    keeper_fee_bps: int = 5  # the protocol's fee, of what a run moves
+    gas_usd_per_m: float = 0.0  # what a million units of gas cost, in dollars
     slippage_steps: int = 10  # x10 ticks, like Order.maxSlippage
     delay_s: float = 12.0
+
+
+FEE_CAP_USD = 20.0  # Autopilot.FEE_CAP
+GAS_MARGIN = 1.2  # Prices.GAS_MARGIN_BPS: the keeper's reward
+MAX_COST = 0.10  # Autopilot.MAX_COST_BPS: gas is never more of what a run moves
+FEES_COST = 0.02  # Autopilot.FEES_COST_BPS: fees are moved only when that costs at most this much of them
+
+
+def gas_units(d: Side) -> float:
+    """Autopilot._gasFor, in millions."""
+    if d.actions & ACT_MOVE or (d.actions & ACT_ADD and d.add_mode == ADD_CENTERED):
+        return 1.25
+    if d.actions & ACT_ADD:
+        return 0.75
+    return 0.62 if d.actions & ACT_SWAP else 0.48
 
 
 @dataclass
@@ -597,7 +617,7 @@ class Sim:
         ts = self.s.ts[i:j]
         if d.hold_min:
             m = m & (ts >= self._armed(m, d, i) + d.hold_min * 60)
-        # ConditionalOrders.MIN_GAP: at most once a minute after the side's last run (kept to the minute)
+        # Autopilot.MIN_GAP: at most once a minute after the side's last run (kept to the minute)
         return m & (ts >= d.last_run + MIN_GAP)
 
     def cond_at(self, st: State, slot: str, d: Side, k: int) -> bool:
@@ -703,7 +723,9 @@ class Sim:
         return w0 + L * (1 / sp - 1 / sp_new), w1 - used / (1 - s.fee), "converted"
 
     def zap(self, w0: float, w1: float, tl: int, tu: int, k: int):
-        """Rules.mixFor + the vault's swap: sell towards the range's mix, stopping where what is left fits it."""
+        """MixPlanner.plan + Autopilot's swap: sell towards the range's mix, stopping where what is left fits it. The
+        contract walks the pool's liquidity tick by tick; the backtest has one liquidity per moment, so it plans with
+        that. Both count the swap fee on what goes in."""
         s = self.s
         sp, sa, sb, L = float(s.sp1[k]), sqrt_at(tl), sqrt_at(tu), float(s.lpost[k])
         if sp <= sa:
@@ -719,12 +741,12 @@ class Sim:
         def too_much1(q: float) -> bool:
             h0, h1 = w0, w1
             if q >= sp:
-                spent = L * (q - sp)
+                spent = L * (q - sp) / (1 - s.fee)
                 if spent > h1:
                     return False
                 h1, h0 = h1 - spent, h0 + L * (1 / sp - 1 / q)
             else:
-                spent = L * (1 / q - 1 / sp)
+                spent = L * (1 / q - 1 / sp) / (1 - s.fee)
                 if spent > h0:
                     return True
                 h0, h1 = h0 - spent, h1 + L * (sp - q)
@@ -742,57 +764,48 @@ class Sim:
 
     # ---- taking tokens out (shared by runs and moves)
     def _take(self, st: State, d: Side, k: int):
-        """Remove (removeBps) and collect, set the keeper's fee aside, set aside fees not kept. Returns (new
-        state, w0, w1, res0, res1, pay0, pay1, note)."""
+        """Take out what the side says, then the run's cost (Autopilot._takeOut and _charge), then sell. Returns (new
+        state, w0, w1, pay0, pay1, note): what is carried on, and the fees sent to the owner. None: the run waits."""
         s, p = self.s, self.p
         sp = float(s.sp1[k])
         new = _copy(st)
-        cap = p.keeper_fee_bps / BPS
         if new.home:
             sa, sb = sqrt_at(st.tl), sqrt_at(st.tu)
             remove_l = (new.L if d.remove_bps >= BPS else new.L * d.remove_bps / BPS) if d.actions & ACT_REMOVE else 0.0
             a0, a1 = amounts(remove_l, sp, sa, sb)
             f0, f1 = new.f0, new.f1  # every modifyLiquidity collects all fees
             new.fees_usd += self.usd(f0, f1, sp, k)
-            out0, out1 = a0 + f0, a1 + f1
+            w0, w1 = a0 + f0, a1 + f1
             new.L -= remove_l
             new.f0 = new.f1 = 0.0
         else:  # leaving a waiting leg: the held tokens
-            out0, out1, f0, f1 = new.held0, new.held1, 0.0, 0.0
+            w0, w1, f0, f1 = new.held0, new.held1, 0.0, 0.0
             new.held0 = new.held1 = 0.0
-        # a parked leg's swap (into the shared token) is in the parking pool: the money is already counted as that token
-        swaps = bool(d.actions & ACT_SWAP) and st.home
-        res0, res1 = out0 * cap, out1 * cap
-        if swaps:  # a run that swaps takes the keeper's fee after the swap
-            if d.swap_to_token1:
-                res0 = 0.0
-            else:
-                res1 = 0.0
-        w0, w1 = out0 - res0, out1 - res1
-        if not d.actions & ACT_KEEP_FEES:
-            w0 -= min(f0, w0)
-            w1 -= min(f1, w1)
-        pay0, pay1 = out0 - res0 - w0, out1 - res1 - w1  # fees sent to the owner
+        value = self.usd(w0, w1, sp, k)
+        if value <= 0:
+            return None  # NothingToMove
+        fee = min(value * p.keeper_fee_bps / BPS, FEE_CAP_USD)
+        cost = gas_units(d) * GAS_MARGIN * p.gas_usd_per_m
+        only_fees = not d.actions & ACT_MOVE and (not d.actions & ACT_REMOVE or d.remove_bps == 0)
+        if only_fees and cost + fee > value * FEES_COST:
+            return None  # NotWorthIt: wait for more fees
+        paid = fee + min(cost, value * MAX_COST)
+        new.keeper_usd += paid
+        left = 1.0 - paid / value
+        w0, w1 = w0 * left, w1 * left
+        pay0 = pay1 = 0.0
+        if st.home and not d.actions & ACT_KEEP_FEES:  # fees sent to the owner
+            pay0, pay1 = min(f0 * left, w0), min(f1 * left, w1)
+            w0, w1 = w0 - pay0, w1 - pay1
         note = []
-        if swaps:
+        # a parked leg's swap (into the shared token) is in the parking pool: the money is already counted as that token
+        if d.actions & ACT_SWAP and st.home:
             r = self.swap(w0, w1, d.swap_to_token1, k)
             if r is None:
                 return None
-            b0, b1 = w0, w1
             w0, w1, said = r
             note.append(said)
-            if d.swap_to_token1:
-                r_sold, r_bought = w0 * cap, max(0.0, w1 - b1) * cap
-                res0, res1, w0, w1 = r_sold, res1 + r_bought, w0 - r_sold, w1 - r_bought
-            else:
-                r_sold, r_bought = w1 * cap, max(0.0, w0 - b0) * cap
-                res1, res0, w1, w0 = r_sold, res0 + r_bought, w1 - r_sold, w0 - r_bought
-        return new, w0, w1, res0, res1, pay0, pay1, note
-
-    def _pay_keeper(self, new: State, res0: float, res1: float, sp: float, k: int | None = None) -> tuple[float, float]:
-        """The keeper takes its whole fee: nothing of it comes back to the owner."""
-        new.keeper_usd += self.usd(res0, res1, sp, k)
-        return 0.0, 0.0
+        return new, w0, w1, pay0, pay1, note
 
     def _start_side(self, d: Side, k: int) -> Side:
         """A side entering play at row k: it starts its clock now, and a trailing side its best price."""
@@ -823,12 +836,12 @@ class Sim:
         taken = self._take(st, d, k)
         if taken is None:
             return None
-        new, w0, w1, res0, res1, pay0, pay1, note = taken
+        new, w0, w1, pay0, pay1, note = taken
         nd = new.sides[slot]
         if d.actions & ACT_ADD:
             s_ = s.spacing
             if d.add_mode == ADD_CENTERED:
-                # Rules.centeredRange around the price, then the vault swaps to that range's mix (like a move)
+                # RuleBook.centeredRange around the price, then Autopilot swaps to that range's mix (like a move)
                 mid = floor_to(int(s.tick[k]), s_)
                 ntl = max(min_usable(s_), mid - (d.shape & 2047) * s_)
                 ntu = min(max_usable(s_), mid + ((d.shape >> 11) & 2047) * s_)
@@ -837,7 +850,7 @@ class Sim:
                     return None
                 w0, w1, _ = z
                 nsa, nsb = sqrt_at(ntl), sqrt_at(ntu)
-                la = liquidity_for(sp, nsa, nsb, max(w0, 0.0), max(w1, 0.0)) * 0.9999
+                la = liquidity_for(sp, nsa, nsb, max(w0, 0.0), max(w1, 0.0))
                 if la > 0:
                     c0, c1 = amounts(la, sp, nsa, nsb)
                     w0, w1 = w0 - c0, w1 - c1
@@ -845,13 +858,18 @@ class Sim:
                     lo_, hi_ = sorted((float(s.price(nsa)), float(s.price(nsb))))
                     note.append(f"new range {fmt(lo_)}-{fmt(hi_)}")
             else:
+                z = self.zap(w0, w1, st.tl, st.tu, k)
+                if z is None:
+                    return None
+                w0, w1, _ = z
                 sa, sb = sqrt_at(st.tl), sqrt_at(st.tu)
-                la = liquidity_for(sp, sa, sb, w0, w1) * 0.9999 if (w0 > 0 or w1 > 0) else 0.0
-                if la > 0:
-                    c0, c1 = amounts(la, sp, sa, sb)
-                    w0, w1 = w0 - c0, w1 - c1
-                    new.L += la
-                    note.append(f"re-added {fmt(self.usd(c0, c1, sp, k))} USD")
+                la = liquidity_for(sp, sa, sb, max(w0, 0.0), max(w1, 0.0))
+                if la <= 0:
+                    return None
+                c0, c1 = amounts(la, sp, sa, sb)
+                w0, w1 = w0 - c0, w1 - c1
+                new.L += la
+                note.append(f"re-added {fmt(self.usd(c0, c1, sp, k))} USD")
 
         nd.last_run = stored_time(float(s.ts[k]))
         again = d.repeat
@@ -871,17 +889,18 @@ class Sim:
         else:
             new.sides[slot] = Side(edge=d.edge, last_run=nd.last_run)  # cleared: the run time stays (the fee clock)
 
-        back0, back1 = self._pay_keeper(new, res0, res1, sp, k)
-        new.w0 += w0 + pay0 + back0
-        new.w1 += w1 + pay1 + back1
+        new.w0 += w0 + pay0
+        new.w1 += w1 + pay1
         new.runs += 1
-        if new.L <= 0 or all(x.checker == CHECK_OFF for x in new.sides.values()):
-            self._close(new, sp, note)
+        if new.L <= 0:
+            self._close(new, sp, note)  # nothing left in the position
+        elif all(x.checker == CHECK_OFF for x in new.sides.values()):
+            note.append("rule done")  # the position stays the owner's and keeps earning
         self.events.append({"t": float(s.ts[k]), "price": float(s.price(sp)), "side": slot, "note": note})
         return new
 
     def move(self, st: State, slot: str, k: int) -> State | None:
-        """ConditionalOrders._move: everything out of the live leg (swapping first if the side says so) and into the
+        """Autopilot._move: everything out of the live leg (swapping first if the side says so) and into the
         other one, which becomes the live leg; the leg that is left keeps its sides for the way back."""
         s, plan = self.s, self.plan
         sp = float(s.sp1[k])
@@ -889,7 +908,7 @@ class Sim:
         taken = self._take(st, d, k)
         if taken is None:
             return None
-        new, w0, w1, res0, res1, pay0, pay1, note = taken
+        new, w0, w1, pay0, pay1, note = taken
         nd = new.sides[slot]
         nd.last_run = stored_time(float(s.ts[k]))
         if nd.runs_left:
@@ -911,7 +930,7 @@ class Sim:
                 return None
             w0, w1, said = z
             sa, sb = sqrt_at(tl), sqrt_at(tu)
-            la = liquidity_for(sp, sa, sb, max(w0, 0.0), max(w1, 0.0)) * 0.9999
+            la = liquidity_for(sp, sa, sb, max(w0, 0.0), max(w1, 0.0))
             if la <= 0:
                 return None  # NothingToEnter: the move waits
             c0, c1 = amounts(la, sp, sa, sb)
@@ -936,13 +955,14 @@ class Sim:
         new.home = to_home
         new.other_sides = left_sides
         new.sides = {n: self._start_side(replace(x, edge=edges[0] if n == "lower" else edges[1]), k) for n, x in next_sides.items()}
-        back0, back1 = self._pay_keeper(new, res0, res1, sp, k)
-        new.w0 += w0 + pay0 + back0
-        new.w1 += w1 + pay1 + back1
+        new.w0 += w0 + pay0
+        new.w1 += w1 + pay1
         new.runs += 1
         new.moves += 1
         if all(x.checker == CHECK_OFF for x in new.sides.values()):
-            self._close(new, sp, note)
+            note.append("rule done")  # the money stays where it is
+            if not new.home:
+                self._close(new, sp, note)
         self.events.append({"t": float(s.ts[k]), "price": float(s.price(sp)), "side": slot, "note": note})
         return new
 
@@ -1026,7 +1046,7 @@ def run_series(s: Series, other: Series | None, req: dict) -> dict:
 
     req["order"]: the words the editor would send ({lower, upper, home: {kind, a, b}, away: {kind, a, b, shared},
     awayLower, awayUpper}, words as decimal strings), made at today's price: req["refTick"] (this pool's tick then),
-    req["otherRefTick"] (a watched other pool's), req["homeIndex"] (this pool's index in the hook's table) and
+    req["otherRefTick"] (a watched other pool's), req["homeIndex"] (this pool's index in the pool table) and
     req["baseIs0"] (whether this pool's token0 is the base token, to mirror the words onto a series quoted the other
     way round)."""
     key = s.key
@@ -1041,7 +1061,8 @@ def run_series(s: Series, other: Series | None, req: dict) -> dict:
         raise ValueError("window too short")
 
     p = Params(
-        keeper_fee_bps=int(req.get("keeperFeeBps", 10)),
+        keeper_fee_bps=int(req.get("keeperFeeBps", 5)),
+        gas_usd_per_m=float(req.get("gasUsdPerM", 0)),
         slippage_steps=max(1, round(float(req.get("slippagePct", 1)) * 10)),
         delay_s=float(req.get("delaySec", 12)),
     )
@@ -1197,6 +1218,7 @@ def run_series(s: Series, other: Series | None, req: dict) -> dict:
         "assumptions": {
             "keeperDelaySec": p.delay_s,
             "keeperFeeBps": p.keeper_fee_bps,
+            "gasUsdPerM": p.gas_usd_per_m,
             "slippagePct": p.slippage_steps / 10,
         },
         "caveats": ([
@@ -1218,6 +1240,10 @@ def run_series(s: Series, other: Series | None, req: dict) -> dict:
             "that condition is never true here.",
         ] if any(x.checker == CHECK_EXTERNAL or x.checker2 == CHECK_EXTERNAL for x in list(created.values())) else []) + [
             "Fees assume your position is small next to the pool.",
+        ] + ([
+            f"Each run pays 0.05% of what it moves ($20 at most) and its gas at ${p.gas_usd_per_m:.2f} per million units (1 gwei with ETH at $2,000). "
+            "Gas changes all the time: less on a layer 2, more on a busy day.",
+        ] if p.gas_usd_per_m else []) + [
             "A keeper runs each rule a fixed delay after its condition is met; price manipulation and MEV are not modelled.",
             "Trailing stops: the best price is updated at every swap (it assumes someone pokes each new best, as the keeper does).",
             "Chainlink price levels are tested against this pool's price: no Chainlink history is loaded for them, and the real feed updates less often."

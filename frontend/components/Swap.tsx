@@ -4,18 +4,19 @@ import { useQuery } from "@tanstack/react-query";
 import { CHAIN_ID, CHAINS } from "@/lib/chain";
 import { ArrowDown, Info } from "lucide-react";
 import { useMemo, useState } from "react";
-import { type Abi } from "viem";
+import { type PublicClient } from "viem";
 import { useAccount, usePublicClient, useReadContract } from "wagmi";
 import { Menu, TokenBox, TokenIcon, TokenPill, TxLine } from "@/components/ui";
-import { QUOTER, quoterAbi } from "@/lib/abis-extra";
-import { routerAbi, ruleHookAbi, rulesAbi } from "@/lib/generated/abis";
-import { CORE, POOLS, type Pool, type Token, TOKENS, fmt, priceAtTick, toRaw } from "@/lib/pools";
+import { allowance, closeCall, usdOf } from "@/lib/autopilot";
+import { ruleBookAbi } from "@/lib/generated/abis";
+import { deadline, useOpenPosition } from "@/lib/open";
+import { CORE, MIN_POSITION_USD, POOLS, type Token, TOKENS, fmt, priceAtTick, priceRange, toRaw } from "@/lib/pools";
+import { type Position, usePortfolio } from "@/lib/positions";
+import { minOut as atLeast, quotes, routeLabel, routes, swapCall } from "@/lib/quote";
+import { DEFAULT_ADVANCED, emptyLane, type Rules } from "@/lib/rules";
 import { useTokenBalance, useTx } from "@/lib/tx";
-import { getLogsSinceDeploy } from "@/lib/logs";
 
-const poolsFor = (a: Token, b: Token) =>
-  POOLS.filter((p) => (p.token0.address === a.address && p.token1.address === b.address) || (p.token0.address === b.address && p.token1.address === a.address));
-const tradable = (t: Token) => TOKENS.filter((x) => x.address !== t.address && poolsFor(t, x).length > 0);
+const tradable = (t: Token) => TOKENS.filter((x) => x.address !== t.address && routes(t, x).length > 0);
 const sym = (s: string) => s;
 
 export default function Swap() {
@@ -43,12 +44,12 @@ export default function Swap() {
 
 function MarketSwap() {
   const { address, isConnected } = useAccount();
-  const client = usePublicClient();
+  const client = usePublicClient() as PublicClient;
   const [tokIn, setTokIn] = useState(TOKENS.find((t) => t.symbol === "WETH")!);
   const [tokOut, setTokOut] = useState(TOKENS.find((t) => t.symbol === "USDC")!);
   const [amount, setAmount] = useState("");
   const [menu, setMenu] = useState<"in" | "out" | null>(null);
-  const [route, setRoute] = useState<number | null>(null); // pool index, null = best price
+  const [route, setRoute] = useState<string | null>(null); // a route's label, null = best price
   const balIn = useTokenBalance(tokIn);
   const balOut = useTokenBalance(tokOut);
   const tx = useTx();
@@ -58,28 +59,11 @@ function MarketSwap() {
     queryKey: ["quote", tokIn.address, tokOut.address, amount],
     enabled: amt > 0 && !!client,
     staleTime: 10_000,
-    queryFn: async () => {
-      const raw = toRaw(amt, tokIn.decimals);
-      const all: { pool: Pool; out: bigint }[] = [];
-      for (const pool of poolsFor(tokIn, tokOut)) {
-        try {
-          const { result } = await client!.simulateContract({
-            address: QUOTER,
-            abi: quoterAbi,
-            functionName: "quoteExactInputSingle",
-            args: [{ poolKey: pool.key, zeroForOne: tokIn.address === pool.token0.address, exactAmount: raw, hookData: "0x" }],
-          });
-          all.push({ pool, out: result[0] });
-        } catch {
-          /* pool cannot fill this size */
-        }
-      }
-      return all.sort((a, b) => (b.out > a.out ? 1 : -1));
-    },
+    queryFn: () => quotes(client, tokIn, tokOut, toRaw(amt, tokIn.decimals)),
   });
-  const chosen = quote.data?.find((x) => x.pool.index === route) ?? quote.data?.[0];
+  const chosen = quote.data?.find((x) => routeLabel(x) === route) ?? quote.data?.[0];
   const out = chosen ? Number(chosen.out) / 10 ** tokOut.decimals : 0;
-  const minOut = chosen ? (chosen.out * 995n) / 1000n : 0n; // 0.5% slippage
+  const minOut = chosen ? atLeast(chosen.out, 50) : 0n; // 0.5% slippage
   const short = balIn !== undefined && amt > 0 && toRaw(amt, tokIn.decimals) > balIn;
 
   const flip = () => {
@@ -91,16 +75,9 @@ function MarketSwap() {
   const swap = () =>
     tx.run(async () => {
       if (!chosen || !address) return;
-      const pool = chosen.pool;
-      const raw = toRaw(amt, tokIn.decimals);
-      await tx.ensureAllowance(tokIn, CORE.swapRouter, raw);
-      await tx.send(`Swap ${fmt(amt)} ${tokIn.symbol}`, {
-        address: CORE.swapRouter,
-        abi: routerAbi as Abi,
-        functionName: "swapExactTokensForTokens",
-        args: [raw, minOut, tokIn.address === pool.token0.address, pool.key, "0x", address, BigInt(Math.floor(Date.now() / 1000) + 600)],
-        value: tokIn.native ? raw : 0n,
-      });
+      const steps = [...(await allowance(client, address, tokIn, CORE.swapRouter, chosen.amountIn)), { label: `Swap ${fmt(amt)} ${tokIn.symbol}`, call: swapCall(chosen, minOut, address, await deadline(client)) }];
+      if (steps.length > 1 && (await tx.canBatch())) await tx.sendBatch(steps[1].label, steps);
+      else for (const x of steps) await tx.sendStep(x);
       setAmount("");
     }, "Swapped");
 
@@ -126,17 +103,16 @@ function MarketSwap() {
           <div className="flex items-center justify-between gap-2">
             <span>Route</span>
             {quote.data!.length > 1 ? (
-              <select className="rounded border border-[var(--line)] bg-[var(--white)] px-1 py-0.5 text-right text-[12px] text-[var(--ink)]" value={chosen.pool.index} onChange={(e) => setRoute(Number(e.target.value))}>
+              <select className="max-w-[300px] rounded border border-[var(--line)] bg-[var(--white)] px-1 py-0.5 text-right text-[12px] text-[var(--ink)]" value={routeLabel(chosen)} onChange={(e) => setRoute(e.target.value)} aria-label="Route">
                 {quote.data!.map((x, i) => (
-                  <option key={x.pool.index} value={x.pool.index}>
-                    {x.pool.label}
-                    {x.pool.hooked ? " · limit orders" : ""}
+                  <option key={routeLabel(x)} value={routeLabel(x)}>
+                    {routeLabel(x)}
                     {i === 0 ? " · best price" : ""}
                   </option>
                 ))}
               </select>
             ) : (
-              <span>{chosen.pool.label}</span>
+              <span>{routeLabel(chosen)}</span>
             )}
           </div>
           <div className="flex justify-between">
@@ -162,7 +138,7 @@ function MarketSwap() {
           onPick={(t) => {
             if (menu === "in") {
               setTokIn(t);
-              if (!poolsFor(t, tokOut).length) setTokOut(tradable(t)[0]);
+              if (!routes(t, tokOut).length) setTokOut(tradable(t)[0]);
             } else setTokOut(t);
             setMenu(null);
           }}
@@ -183,9 +159,9 @@ function MarketSwap() {
 
 function LimitOrder() {
   const { isConnected } = useAccount();
-  const hookPools = POOLS.filter((p) => p.hooked);
-  const [poolIndex, setPoolIndex] = useState(hookPools[0].index);
-  const pool = hookPools.find((p) => p.index === poolIndex)!;
+  const client = usePublicClient() as PublicClient;
+  const [poolIndex, setPoolIndex] = useState(POOLS[0].index);
+  const pool = POOLS.find((p) => p.index === poolIndex)!;
   const [sellBase, setSellBase] = useState(true);
   const sell = sellBase ? pool.base : pool.quote;
   const get = sellBase ? pool.quote : pool.base;
@@ -195,7 +171,7 @@ function LimitOrder() {
   const bal = useTokenBalance(sell);
   const tx = useTx();
 
-  const { data: state } = useReadContract({ address: CORE.rules, abi: rulesAbi, functionName: "poolState", args: [poolIndex] });
+  const { data: state } = useReadContract({ address: CORE.ruleBook, abi: ruleBookAbi, functionName: "poolState", args: [poolIndex] });
   const tick = state ? Number(state[1]) : undefined;
   // price of what you sell, in what you get
   const market = tick === undefined ? 0 : sellBase ? priceAtTick(pool, tick) : 1 / priceAtTick(pool, tick);
@@ -222,20 +198,28 @@ function LimitOrder() {
   const receive = bucket && amt > 0 ? amt * Math.sqrt(bucket.lo * bucket.hi) : 0;
   const short = bal !== undefined && amt > 0 && toRaw(amt, sell.decimals) > bal;
 
+  const worth = useQuery({ queryKey: ["limit-usd", sell.address, amount], enabled: amt > 0 && !!client, queryFn: () => usdOf(client, sell, toRaw(amt, sell.decimals)) });
+  const tiny = worth.data !== null && worth.data !== undefined && worth.data < MIN_POSITION_USD;
+
+  // a limit order is an ordinary position one step wide, just past the price: crossing it sells everything, and its
+  // rule then takes it all out before the price can come back
+  const open = useOpenPosition(tx);
   const place = () =>
     tx.run(async () => {
       if (!bucket) return;
       const raw = toRaw(amt, sell.decimals);
-      await tx.ensureAllowance(sell, CORE.ruleHook, raw);
-      await tx.send(`Place limit order`, {
-        address: CORE.ruleHook,
-        abi: ruleHookAbi as Abi,
-        functionName: "placeLimit",
-        args: [pool.key, bucket.tl, bucket.sellToken0, raw],
-        value: sell.native ? raw : 0n,
+      const exit: Rules["up"] = { trigger: { kind: "leave", bufferPct: 0 }, actions: [{ kind: "withdraw", pct: 100 }], repeat: false };
+      await open({
+        pool,
+        range: [bucket.tl, bucket.tl + pool.key.tickSpacing],
+        have0: bucket.sellToken0 ? raw : 0n,
+        have1: bucket.sellToken0 ? 0n : raw,
+        rules: sellBase ? { down: emptyLane(), up: exit } : { down: exit, up: emptyLane() },
+        adv: DEFAULT_ADVANCED,
+        swap: false,
       });
       setAmount("");
-    }, "Limit order placed. It fills when a swap moves the price through it.");
+    }, "Limit order placed. Once the price has crossed it, the tokens are sent to your wallet.");
 
   const label = !isConnected
     ? "Connect wallet"
@@ -247,7 +231,9 @@ function LimitOrder() {
           ? `Price must be above the market (${fmt(market)})`
           : short
             ? `Not enough ${sell.symbol}`
-            : "Place limit order";
+            : tiny
+              ? `A limit order needs $${MIN_POSITION_USD} or more`
+              : "Place limit order";
 
   return (
     <div className="card flex flex-col gap-2 p-2">
@@ -283,8 +269,7 @@ function LimitOrder() {
         <div className="flex gap-2 px-3 py-1 text-[12px] text-[var(--muted)]">
           <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
           <span>
-            Sells as the price moves from {fmt(bucket.lo)} to {fmt(bucket.hi)} {get.symbol} (one tick spacing), plus pool fees while it is crossed. It fills
-            when a swap moves the price all the way through; then claim it below. You can cancel any time before.
+            Sells as the price moves from {fmt(bucket.lo)} to {fmt(bucket.hi)} {get.symbol} and earns the pool&apos;s fees while it does. Then a keeper sends you the {get.symbol}; you pay its gas and 0.05%. Cancel any time before.
           </span>
         </div>
       )}
@@ -298,7 +283,7 @@ function LimitOrder() {
       )}
       {menu && (
         <Menu
-          items={hookPools.flatMap((p) => [
+          items={POOLS.flatMap((p) => [
             { p, base: true },
             { p, base: false },
           ])}
@@ -330,44 +315,24 @@ function LimitOrder() {
 
 // ---------------------------------------------------------------- your limit orders
 
+/** A position one step wide whose only rule takes everything out on the far side. */
+const isLimit = (p: Position) => {
+  const r = p.rule?.rules;
+  if (!r || r.plan || p.tickUpper - p.tickLower !== p.pool.key.tickSpacing || !!r.up.trigger === !!r.down.trigger) return false;
+  const l = r.up.trigger ? r.up : r.down;
+  return l.trigger?.kind === "leave" && l.actions.length >= 1 && l.actions.every((a) => a.kind === "withdraw" || a.kind === "collect");
+};
+
 function MyLimitOrders() {
   const { address } = useAccount();
-  const client = usePublicClient();
+  const client = usePublicClient() as PublicClient;
   const tx = useTx();
-  const q = useQuery({
-    queryKey: ["limits", address],
-    enabled: !!address && !!client,
-    queryFn: async () => {
-      const logs = await getLogsSinceDeploy({
-        address: CORE.ruleHook,
-        event: ruleHookAbi.find((x) => x.type === "event" && x.name === "LimitPlaced")! as never,
-        args: { owner: address } as never,
-      });
-      const byEpoch = new Map<bigint, bigint>();
-      for (const l of logs as unknown as { args: { epochId: bigint; paid: bigint } }[]) byEpoch.set(l.args.epochId, (byEpoch.get(l.args.epochId) ?? 0n) + l.args.paid);
-      const rows = [];
-      for (const [epoch, paid] of byEpoch) {
-        const [liq] = (await client!.readContract({ address: CORE.ruleHook, abi: ruleHookAbi, functionName: "shares", args: [epoch, address!] })) as readonly [bigint, bigint, bigint];
-        if (liq === 0n) continue; // claimed or cancelled
-        const e = (await client!.readContract({ address: CORE.ruleHook, abi: ruleHookAbi, functionName: "epochs", args: [epoch] })) as readonly unknown[];
-        const poolIndex = Number(e[3]);
-        const tl = Number(e[4]);
-        const sellToken0 = e[5] as boolean;
-        const filled = e[6] as boolean;
-        const pool = POOLS.find((p) => p.index === poolIndex)!;
-        let claim: readonly [bigint, bigint] = [0n, 0n];
-        if (filled) claim = (await client!.readContract({ address: CORE.ruleHook, abi: ruleHookAbi, functionName: "claimable", args: [epoch, address!] })) as readonly [bigint, bigint];
-        rows.push({ epoch, paid, pool, tl, sellToken0, filled, claim });
-      }
-      return rows;
-    },
-  });
-
-  const act = (fn: "cancelLimit" | "claimLimit", epoch: bigint) =>
+  const q = usePortfolio(address);
+  const orders = q.data?.positions.filter(isLimit);
+  const cancel = (p: Position) =>
     tx.run(async () => {
-      await tx.send(fn === "claimLimit" ? "Claim" : "Cancel order", { address: CORE.ruleHook, abi: ruleHookAbi as Abi, functionName: fn, args: [epoch, address] });
-      q.refetch();
-    }, fn === "claimLimit" ? "Claimed to your wallet" : "Order cancelled, tokens returned");
+      await tx.sendStep({ label: "Cancel order", call: closeCall([{ id: p.id, pool: p.pool }], address!, await deadline(client)) });
+    }, "Order cancelled, tokens returned");
 
   if (!address) return null;
   return (
@@ -375,37 +340,24 @@ function MyLimitOrders() {
       <div className="px-1 text-[15px] font-semibold">Your limit orders</div>
       <TxLine state={tx.state} />
       {q.isLoading && <div className="card p-4 text-center text-[13px] text-[var(--muted)]">Loading…</div>}
-      {q.data && q.data.length === 0 && <div className="card p-4 text-center text-[13px] text-[var(--muted)]">No open limit orders.</div>}
-      {q.data?.map((r) => {
-        const sold = r.sellToken0 ? r.pool.token0 : r.pool.token1;
-        const got = r.sellToken0 ? r.pool.token1 : r.pool.token0;
-        const soldIsBase = sold.address === r.pool.base.address;
-        const p = (t: number) => (soldIsBase ? priceAtTick(r.pool, t) : 1 / priceAtTick(r.pool, t));
-        const a = p(r.tl);
-        const b = p(r.tl + r.pool.key.tickSpacing);
+      {orders?.length === 0 && <div className="card p-4 text-center text-[13px] text-[var(--muted)]">No open limit orders.</div>}
+      {orders?.map((p) => {
+        const sellsBase = !!p.rule!.rules.up.trigger;
+        const [sold, got] = sellsBase ? [p.pool.base, p.pool.quote] : [p.pool.quote, p.pool.base];
+        const [lo, hi] = priceRange(p.pool, p.tickLower, p.tickUpper);
+        const amount = sold.address === p.pool.token0.address ? p.amount0 : p.amount1;
         return (
-          <div key={String(r.epoch)} className="card flex items-center gap-3 p-3 text-[13px]">
+          <div key={String(p.id)} className="card flex items-center gap-3 p-3 text-[13px]">
             <TokenIcon symbol={sold.symbol} size={26} />
             <div className="flex-1">
-              <div className="font-semibold">
-                Sell {fmt(Number(r.paid) / 10 ** sold.decimals)} {sold.symbol} → {got.symbol}
-              </div>
+              <div className="font-semibold">{amount > 0 ? `Sell ${fmt(amount)} ${sold.symbol} → ${got.symbol}` : `Sold for ${got.symbol}: on its way to your wallet`}</div>
               <div className="text-[12px] text-[var(--muted)]">
-                at {fmt(Math.min(a, b))}–{fmt(Math.max(a, b))} {got.symbol} · {r.pool.label}
+                at {fmt(lo)}–{fmt(hi)} {p.pool.quote.symbol} per {p.pool.base.symbol} · {p.pool.label}
               </div>
             </div>
-            {r.filled ? (
-              <button className="btn btn-dark" disabled={tx.state.busy} onClick={() => act("claimLimit", r.epoch)}>
-                Claim {fmt(Number(r.sellToken0 ? r.claim[1] : r.claim[0]) / 10 ** got.decimals)} {got.symbol}
-              </button>
-            ) : (
-              <>
-                <span className="rounded-full bg-[var(--line2)] px-2 py-0.5 text-[11px] font-semibold">Open</span>
-                <button className="btn btn-light" disabled={tx.state.busy} onClick={() => act("cancelLimit", r.epoch)}>
-                  Cancel
-                </button>
-              </>
-            )}
+            <button className="btn btn-light" disabled={tx.state.busy} onClick={() => cancel(p)}>
+              Cancel
+            </button>
           </div>
         );
       })}

@@ -1,10 +1,16 @@
 "use client";
 
+import { useQueryClient } from "@tanstack/react-query";
 import { withHeadroom } from "@/lib/gas";
 import { useCallback, useState } from "react";
-import { type Abi, BaseError, ContractFunctionRevertedError, maxUint256 } from "viem";
-import { useAccount, useBalance, usePublicClient, useReadContract, useWriteContract } from "wagmi";
+import { type Abi, maxUint256 } from "viem";
+import { useAccount, useBalance, useConfig, usePublicClient, useReadContract, useSendTransaction, useWriteContract } from "wagmi";
+import { getCapabilities, sendCalls, waitForCallsStatus } from "wagmi/actions";
+import { type Step } from "./autopilot";
+import { CHAIN_ID } from "./chain";
+import { errorName, firstLine } from "./errors";
 import { testTokenAbi } from "./generated/abis";
+import { HUMAN_ERRORS } from "./human";
 import { type Token } from "./pools";
 import { toast } from "@/components/Toasts";
 
@@ -13,14 +19,17 @@ export type TxState = { busy: boolean; message: string | null; error: string | n
 /** Run one or more writes in order, waiting for each to be mined, with a plain status line for the user. */
 export function useTx() {
   const client = usePublicClient();
+  const config = useConfig();
+  const queries = useQueryClient();
   const { writeContractAsync } = useWriteContract();
+  const { sendTransactionAsync } = useSendTransaction();
   const { address } = useAccount();
   const [state, setState] = useState<TxState>({ busy: false, message: null, error: null, hash: null });
 
   const send = useCallback(
     async (label: string, req: { address: `0x${string}`; abi: Abi; functionName: string; args?: readonly unknown[]; value?: bigint }) => {
       setState((s) => ({ ...s, busy: true, message: `${label}: confirm in your wallet…`, error: null }));
-      // A swap can cross a limit order or a shared exit, and a rule's run can take another path, once the price moves. An estimate made a moment before the block can fall short: add room. Only the gas
+      // A run can take another path once the price moves, so an estimate made a moment before the block can fall short: add room. Only the gas
       // used is paid. A failing estimate is thrown here, with the contract's reason, before the wallet opens.
       const estimate = await client!.estimateContractGas({ ...(req as object), account: address } as never);
       const hash = await writeContractAsync({ ...req, gas: withHeadroom(estimate) } as never);
@@ -58,6 +67,48 @@ export function useTx() {
     [address, client, send],
   );
 
+  /** One step (see lib/autopilot): simulated first, so a step that would fail never opens the wallet. */
+  const sendStep = useCallback(
+    async ({ label, call }: Step) => {
+      setState((s) => ({ ...s, busy: true, message: `${label}: confirm in your wallet…`, error: null }));
+      const gas = withHeadroom(await client!.estimateGas({ account: address, ...call }));
+      const hash = await sendTransactionAsync({ ...call, gas });
+      setState((s) => ({ ...s, message: `${label}: waiting for the block…`, hash }));
+      const id = toast({ tone: "pending", title: `${label}: submitted`, body: "Waiting for the block…", hash });
+      const receipt = await client!.waitForTransactionReceipt({ hash });
+      toast({ id, tone: receipt.status === "success" ? "ok" : "error", title: `${label}: ${receipt.status === "success" ? "confirmed" : "failed on-chain"}`, hash });
+      if (receipt.status !== "success") throw new Error(`${label} failed on-chain`);
+      return receipt;
+    },
+    [address, client, sendTransactionAsync],
+  );
+
+  /** Whether this wallet can send several steps as one transaction, all or nothing (EIP-5792). */
+  const canBatch = useCallback(async () => {
+    try {
+      const c = (await getCapabilities(config, { chainId: CHAIN_ID as never })) as { atomic?: { status?: string } };
+      return c?.atomic?.status === "supported" || c?.atomic?.status === "ready";
+    } catch {
+      return false;
+    }
+  }, [config]);
+
+  /** Every step in one confirmation: all of them happen, or none. */
+  const sendBatch = useCallback(
+    async (label: string, steps: Step[]) => {
+      setState((s) => ({ ...s, busy: true, message: `${label}: confirm in your wallet…`, error: null }));
+      const { id } = await sendCalls(config, { calls: steps.map((s) => s.call), forceAtomic: true, chainId: CHAIN_ID as never });
+      setState((s) => ({ ...s, message: `${label}: waiting for the block…` }));
+      const r = await waitForCallsStatus(config, { id, timeout: 180_000 });
+      const hash = r.receipts?.at(-1)?.transactionHash;
+      toast({ tone: r.status === "success" ? "ok" : "error", title: `${label}: ${r.status === "success" ? "confirmed" : "failed on-chain"}`, hash });
+      if (r.status !== "success") throw new Error(`${label} failed on-chain`);
+    },
+    [config],
+  );
+
+  const say = useCallback((message: string) => setState((s) => ({ ...s, busy: true, message, error: null })), []);
+
   const run = useCallback(async (fn: () => Promise<unknown>, done = "Done") => {
     try {
       await fn();
@@ -69,56 +120,21 @@ export function useTx() {
       // a failure on-chain already has its own notice; a refusal before sending gets one here
       if (!(e instanceof Error && e.message.endsWith("failed on-chain"))) toast({ tone: "error", title: "Not sent", body: msg });
       return false;
+    } finally {
+      queries.invalidateQueries(); // balances, positions and prices on screen: also after a failure halfway
     }
-  }, []);
+  }, [queries]);
 
-  return { state, send, ensureAllowance, run };
+  return { state, send, sendStep, sendBatch, canBatch, say, ensureAllowance, run };
 }
 
 /** Turn wallet and revert errors into one short sentence. */
 export function explain(e: unknown): string {
-  if (e instanceof BaseError) {
-    const revert = e.walk((x) => x instanceof ContractFunctionRevertedError);
-    if (revert instanceof ContractFunctionRevertedError) {
-      const name = revert.data?.errorName;
-      if (name) return HUMAN_ERRORS[name] ?? `The contract refused: ${name}`;
-    }
-    if (e.shortMessage?.includes("User rejected")) return "You cancelled the transaction in your wallet.";
-    return e.shortMessage;
-  }
-  return e instanceof Error ? e.message : String(e);
+  const name = errorName(e);
+  if (name) return HUMAN_ERRORS[name] ?? `The contract refused: ${name}`;
+  if (/user rejected|user denied/i.test(String((e as Error)?.message))) return "You cancelled in your wallet.";
+  return firstLine(e);
 }
-
-const HUMAN_ERRORS: Record<string, string> = {
-  ConditionNotMet: "Its condition is not true right now (a pool's price counts only while it is near Chainlink's).",
-  NotHeldLongEnough: "Its condition has not been true long enough yet (“Only if it lasts”). Keepers mark when it first is.",
-  TooSoon: "This side ran (or started) less than a minute ago. A side runs at most once a minute: try again shortly.",
-  NoPrice: "This pool's price is too far from Chainlink's right now to start a trailing stop from it. Try again shortly.",
-  NothingToEnter: "The move could not put anything into the new range at today's price. It is tried again later.",
-  SlippageLimit:
-    "Its swap cannot sell everything within your slippage limit right now (the pool is away from Chainlink, or the sale is large next to the pool). It waits and is tried again; raise the slippage in Settings if it keeps waiting.",
-  PriceMoved: "The pool's price is too far from Chainlink's (someone may have pushed it, or arbitrage has not caught up), so nothing runs at it. It runs once they agree again.",
-  NothingToPoke: "Nothing to update: the remembered price is already the best one.",
-  SideOff: "This side has no rule.",
-  InvalidSide: "One of the rules is not allowed. Check the warnings in the editor.",
-  InvalidLeg: "That move is not allowed: the other pool must share a token with this one, and the move must swap into that token.",
-  InvalidOrder: "The order settings are not valid (expiry, fee, both sides empty, or a move without a way out and back).",
-  UnknownPool: "That pool does not exist yet.",
-  PoolNotAllowed: "This pool can't be used with strategies.",
-  TokenNotAllowed: "One of this pool's tokens has no Chainlink price on the list, so strategies cannot use it.",
-  TooMuchIn: "The price moved while you were confirming. Refresh and try again.",
-  AlreadyCrossed: "The price is already past one of the exit prices. Choose exit prices on both sides of today's price.",
-  BadLevels: "Those exit prices are not allowed. Set at least one, the low one below the high one.",
-  NotCrossed: "The price is not past an exit price right now.",
-  NotRun: "This shared position has not exited yet. You can leave it instead.",
-  AlreadyRun: "This shared position has already exited. You can collect your share.",
-  NothingHere: "You have nothing in this shared position.",
-  NothingToClaim: "There is nothing to collect.",
-  NotEnoughGas: "This swap also withdraws shared positions and needs a higher gas limit. Try again.",
-  NotOwner: "Only the owner can do this.",
-  Expired: "This order has expired. Anyone can now cancel it, which returns the tokens to the owner.",
-  UnknownOrder: "This order no longer exists.",
-};
 
 /** Balance of a token (native ETH or ERC20) for the connected wallet. */
 export function useTokenBalance(token: Token): bigint | undefined {

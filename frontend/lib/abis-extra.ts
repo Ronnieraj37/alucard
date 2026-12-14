@@ -36,6 +36,7 @@ export const quoterAbi = [
   },
 ] as const;
 
+/** Uniswap's PositionManager: positions are its NFTs, and a rule is attached with its own `subscribe`. */
 export const positionManagerAbi = [
   {
     type: "function",
@@ -47,6 +48,7 @@ export const positionManagerAbi = [
     ],
     outputs: [],
   },
+  { type: "function", name: "multicall", stateMutability: "payable", inputs: [{ name: "data", type: "bytes[]" }], outputs: [{ name: "results", type: "bytes[]" }] },
   {
     type: "function",
     name: "getPoolAndPositionInfo",
@@ -54,20 +56,94 @@ export const positionManagerAbi = [
     inputs: [{ name: "tokenId", type: "uint256" }],
     outputs: [poolKey, { name: "info", type: "uint256" }],
   },
+  { type: "function", name: "getPositionLiquidity", stateMutability: "view", inputs: [{ name: "tokenId", type: "uint256" }], outputs: [{ name: "liquidity", type: "uint128" }] },
+  { type: "function", name: "ownerOf", stateMutability: "view", inputs: [{ name: "id", type: "uint256" }], outputs: [{ name: "owner", type: "address" }] },
+  { type: "function", name: "nextTokenId", stateMutability: "view", inputs: [], outputs: [{ name: "", type: "uint256" }] },
+  { type: "function", name: "subscriber", stateMutability: "view", inputs: [{ name: "tokenId", type: "uint256" }], outputs: [{ name: "", type: "address" }] },
+  { type: "function", name: "getApproved", stateMutability: "view", inputs: [{ name: "id", type: "uint256" }], outputs: [{ name: "", type: "address" }] },
   {
     type: "function",
-    name: "getPositionLiquidity",
+    name: "isApprovedForAll",
     stateMutability: "view",
-    inputs: [{ name: "tokenId", type: "uint256" }],
-    outputs: [{ name: "liquidity", type: "uint128" }],
+    inputs: [
+      { name: "owner", type: "address" },
+      { name: "operator", type: "address" },
+    ],
+    outputs: [{ name: "", type: "bool" }],
   },
   {
     type: "function",
-    name: "ownerOf",
-    stateMutability: "view",
-    inputs: [{ name: "id", type: "uint256" }],
-    outputs: [{ name: "owner", type: "address" }],
+    name: "approve",
+    stateMutability: "nonpayable",
+    inputs: [
+      { name: "spender", type: "address" },
+      { name: "id", type: "uint256" },
+    ],
+    outputs: [],
   },
+  {
+    type: "function",
+    name: "setApprovalForAll",
+    stateMutability: "nonpayable",
+    inputs: [
+      { name: "operator", type: "address" },
+      { name: "approved", type: "bool" },
+    ],
+    outputs: [],
+  },
+  {
+    type: "function",
+    name: "permit",
+    stateMutability: "payable",
+    inputs: [
+      { name: "spender", type: "address" },
+      { name: "tokenId", type: "uint256" },
+      { name: "deadline", type: "uint256" },
+      { name: "nonce", type: "uint256" },
+      { name: "signature", type: "bytes" },
+    ],
+    outputs: [],
+  },
+  {
+    type: "function",
+    name: "subscribe",
+    stateMutability: "payable",
+    inputs: [
+      { name: "tokenId", type: "uint256" },
+      { name: "newSubscriber", type: "address" },
+      { name: "data", type: "bytes" },
+    ],
+    outputs: [],
+  },
+  {
+    type: "function",
+    name: "permitBatch",
+    stateMutability: "payable",
+    inputs: [
+      { name: "owner", type: "address" },
+      {
+        name: "permitBatch",
+        type: "tuple",
+        components: [
+          {
+            name: "details",
+            type: "tuple[]",
+            components: [
+              { name: "token", type: "address" },
+              { name: "amount", type: "uint160" },
+              { name: "expiration", type: "uint48" },
+              { name: "nonce", type: "uint48" },
+            ],
+          },
+          { name: "spender", type: "address" },
+          { name: "sigDeadline", type: "uint256" },
+        ],
+      },
+      { name: "signature", type: "bytes" },
+    ],
+    outputs: [{ name: "err", type: "bytes" }],
+  },
+  { type: "function", name: "unsubscribe", stateMutability: "payable", inputs: [{ name: "tokenId", type: "uint256" }], outputs: [] },
   {
     type: "event",
     name: "Transfer",
@@ -76,6 +152,48 @@ export const positionManagerAbi = [
       { name: "to", type: "address", indexed: true },
       { name: "id", type: "uint256", indexed: true },
     ],
+  },
+  ...["AlreadySubscribed", "NotSubscribed", "SubscriptionReverted", "NotApproved", "MaximumAmountExceeded", "MinimumAmountInsufficient"].map(
+    (name) => ({ type: "error", name, inputs: name.startsWith("M") ? [{ type: "uint128" }, { type: "uint128" }] : name[0] === "N" && name !== "NotSubscribed" ? [{ type: "address" }] : [] }) as const,
+  ),
+  { type: "error", name: "DeadlinePassed", inputs: [{ type: "uint256" }] }, // the swap router's too, as the next one
+  { type: "error", name: "SlippageExceeded", inputs: [] },
+] as const;
+
+/** The PoolManager's own token balances (ERC-6909), where a rule waits in plain tokens in the owner's name. */
+export const poolManagerAbi = [
+  { type: "function", name: "extsload", stateMutability: "view", inputs: [{ name: "slot", type: "bytes32" }], outputs: [{ name: "", type: "bytes32" }] },
+  {
+    type: "function",
+    name: "allowance",
+    stateMutability: "view",
+    inputs: [
+      { name: "owner", type: "address" },
+      { name: "spender", type: "address" },
+      { name: "id", type: "uint256" },
+    ],
+    outputs: [{ name: "", type: "uint256" }],
+  },
+  {
+    type: "function",
+    name: "approve",
+    stateMutability: "nonpayable",
+    inputs: [
+      { name: "spender", type: "address" },
+      { name: "id", type: "uint256" },
+      { name: "amount", type: "uint256" },
+    ],
+    outputs: [{ name: "", type: "bool" }],
+  },
+  {
+    type: "function",
+    name: "balanceOf",
+    stateMutability: "view",
+    inputs: [
+      { name: "owner", type: "address" },
+      { name: "id", type: "uint256" },
+    ],
+    outputs: [{ name: "", type: "uint256" }],
   },
 ] as const;
 
@@ -110,4 +228,4 @@ export const permit2Abi = [
 ] as const;
 
 /** PositionManager action codes (v4-periphery Actions.sol). */
-export const ACTIONS = { MINT_POSITION: 0x02, SETTLE_PAIR: 0x0d, SWEEP: 0x14 } as const;
+export const ACTIONS = { DECREASE_LIQUIDITY: 0x01, MINT_POSITION: 0x02, BURN_POSITION: 0x03, TAKE_PAIR: 0x11, CLOSE_CURRENCY: 0x12, SWEEP: 0x14 } as const;

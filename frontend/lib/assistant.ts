@@ -105,7 +105,7 @@ function lane(x: unknown, own: Pool, back = false): Lane {
   if (back) actions = [{ kind: "move" }]; // a way back only moves the money back
   const l: Lane = { trigger: t, actions, repeat: back ? true : o.repeat === true };
   const t2 = trigger(o.trigger2, own);
-  if (t2 && !back) {
+  if (t2) {
     l.trigger2 = t2;
     l.combine = o.combine === "or" ? "or" : "and";
   }
@@ -132,7 +132,6 @@ export function coerceRules(raw: unknown, own: Pool): Rules {
     const park = p?.where === "park" && parkPool && parkable(own).some((q) => q.index === parkPool.index);
     const plan: PlanB = {
       where: park ? "park" : "wait",
-      returnTo: p?.returnTo === "recentre" ? "recentre" : "same",
       back: { down: lane(back.down, own, true), up: lane(back.up, own, true) },
     };
     if (park) {
@@ -156,6 +155,15 @@ export function coerceRules(raw: unknown, own: Pool): Rules {
     if (!plan.back.down.trigger && !plan.back.up.trigger) {
       const exit: LaneId = r.down.actions.some((a) => a.kind === "move") ? "down" : "up";
       plan.back[exit === "down" ? "up" : "down"] = { trigger: { kind: "price", backIn: true }, actions: [{ kind: "move" }], repeat: true };
+    }
+    // after leaving the range, come back only once the price is in it again: the editor keeps that condition first
+    for (const id of ["down", "up"] as const) {
+      const l = plan.back[id];
+      if (!l.trigger) continue;
+      if (l.trigger2?.backIn) [l.trigger, l.trigger2] = [l.trigger2, l.trigger];
+      const exit = r[id === "down" ? "up" : "down"];
+      if (exit.trigger?.kind === "leave" && exit.actions.some((a) => a.kind === "move") && !l.trigger2 && l.trigger.kind !== "price")
+        [l.trigger, l.trigger2, l.combine] = [{ kind: "price", backIn: true }, l.trigger, "and"];
     }
     r.plan = plan;
   }
@@ -184,7 +192,7 @@ type Action =
   | { kind: "move"; to?: "base" | "quote" };          // move everything per "plan" (alone, no other actions)
 type Lane = { trigger: Trigger | null; actions: Action[]; repeat: boolean; stepPct?: number; maxRuns?: number;
               trigger2?: Trigger; combine?: "and" | "or"; holdMinutes?: number /* only if it stays true this long, max 1440 */ };
-type Plan = { where: "wait" | "park"; parkPool?: number; parkWidthPct?: number; returnTo: "same" | "recentre";
+type Plan = { where: "wait" | "park"; parkPool?: number; parkWidthPct?: number;
               back: { down: Lane; up: Lane } };   // back lanes: when the money comes back (trigger only; actions [{kind:"move"}])
 type Rules = { down: Lane; up: Lane; plan?: Plan };  // down = if the base token falls, up = if it rises`;
 
@@ -192,6 +200,7 @@ const RULES_OF_THUMB = `Rules of thumb:
 - An empty side is {"trigger": null, "actions": [], "repeat": false}.
 - "move" goes alone in its side's actions and needs "plan". where "wait" = hold one token (move.to says which); "park" = a range in another pool (parkPool must be one of the pools listed).
 - A fall out of the range comes back on the "up" back lane, and the other way round. "Back in my range" = {"kind":"price","backIn":true}.
+- When "leaves my range" moved the money, the way back must include "back in my range" (add any other condition as trigger2 with combine "and"), on that one back lane only, and only one side may move.
 - Price levels for "down" must be below the range, for "up" above it (a level inside the range fires at once).
 - repeat with a price level steps the level stepPct further each run; set maxRuns for ladders. Do not repeat a full withdraw.
 - "apr" can only be used on one side. "convert" needs a "withdraw" before it.
@@ -222,7 +231,7 @@ the user can click, each a complete answer in their words. Examples:
   "options": ["Withdraw 25% every 5% up, 4 times", "Withdraw everything when ETH leaves my range above", "Withdraw everything above a price I set"]}}
 - "Protect me if ETH crashes" says neither: ask {"ask": {"question": "What should happen if ETH falls?",
   "options": ["Exit to USDC when it leaves my range", "Move into USDT/USDC and come back when it recovers", "Trailing stop: exit if it falls 8% from its high"]}}
-Never ask about keeper fee, slippage, expiry, range widths or margins (they have defaults). After two questions, build
+Never ask about gas cost, slippage, expiry, range widths or margins (they have defaults). After two questions, build
 with sensible defaults and say what you assumed in "note". Profit taken in the base token is sold for the quote token.`,
     `Position: ${own.label}. Base token ${own.base.symbol}, quote ${own.quote.symbol}. Now 1 ${own.base.symbol} = ${fmt(req.price)} ${own.quote.symbol}.` +
       (range ? ` Range ${fmt(range[0])} – ${fmt(range[1])} ${own.quote.symbol}.` : ""),

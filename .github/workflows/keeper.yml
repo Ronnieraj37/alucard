@@ -1,7 +1,6 @@
-# Free keeper: GitHub Actions runs scripts/keeper.ts on a schedule.
+# Free keeper: GitHub Actions runs one round of the bot (scripts/bot/bot.ts) on a schedule: a backup for the one that runs all day.
 # OFF until you set the repository variable KEEPER_ENABLED=true (Settings > Secrets and variables > Actions > Variables).
-# Secrets needed: KEEPER_PRIVATE_KEY (funded on Sepolia and Unichain Sepolia) and SEPOLIA_RPC_URL (your Alchemy URL;
-# the Unichain run uses the same key with the network swapped, or set UNICHAIN_RPC_URL).
+# Secrets needed: KEEPER_PRIVATE_KEY (an account with a little ETH for gas, nothing else) and SEPOLIA_RPC_URL.
 # Public repos: unlimited free minutes. Private repos: 2,000 free minutes a month, so use */15 or slower there.
 # GitHub may start scheduled runs a few minutes late, and pauses schedules after 60 days without repo activity.
 name: keeper
@@ -32,16 +31,8 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci --ignore-scripts
       - name: Sepolia
-        run: npx tsx scripts/keeper.ts
+        run: npm run bot -- --once
         env:
           CHAIN: sepolia
           KEEPER_PRIVATE_KEY: ${{ secrets.KEEPER_PRIVATE_KEY }}
           RPC_URL: ${{ secrets.SEPOLIA_RPC_URL }}
-      - name: Unichain Sepolia
-        if: always()
-        run: npx tsx scripts/keeper.ts
-        env:
-          CHAIN: unichain
-          KEEPER_PRIVATE_KEY: ${{ secrets.KEEPER_PRIVATE_KEY }}
-          SEPOLIA_RPC: ${{ secrets.SEPOLIA_RPC_URL }}
-          UNICHAIN_RPC_URL: ${{ secrets.UNICHAIN_RPC_URL }}

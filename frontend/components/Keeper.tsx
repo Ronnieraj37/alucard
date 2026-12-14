@@ -2,18 +2,21 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { Bot, Play, RefreshCw } from "lucide-react";
-import { type Abi } from "viem";
+import { type Abi, type PublicClient, encodeFunctionData } from "viem";
 import { useAccount, usePublicClient } from "wagmi";
 import { Empty, TxLine } from "@/components/ui";
-import { conditionalOrdersAbi } from "@/lib/generated/abis";
+import { autopilotAbi, scannerAbi } from "@/lib/generated/abis";
 import { CORE } from "@/lib/pools";
-import { liveLanes, liveSide, loadRulePosition } from "@/lib/positions";
+import { liveLanes, liveSide, loadPosition } from "@/lib/positions";
 import { type LaneId, describeLane, describeWhen } from "@/lib/rules";
 import { useTx } from "@/lib/tx";
 
-/** Anyone can run a strategy step once its condition is true, and is paid its owner's keeper fee. */
+type Item = { id: bigint; upper: boolean; text: string; label: string };
+const call = (functionName: string, args: readonly unknown[]) => ({ to: CORE.autopilot, data: encodeFunctionData({ abi: autopilotAbi as Abi, functionName, args }), value: 0n });
+
+/** Anyone can run a rule once its condition is true, and is paid the gas and a margin by its owner. */
 export default function Keeper() {
-  const client = usePublicClient();
+  const client = usePublicClient() as PublicClient;
   const { address } = useAccount();
   const tx = useTx();
   const q = useQuery({
@@ -21,59 +24,56 @@ export default function Keeper() {
     enabled: !!client,
     refetchInterval: 15_000,
     queryFn: async () => {
-      const next = await client!.readContract({ address: CORE.conditionalOrders, abi: conditionalOrdersAbi, functionName: "nextOrderId" });
-      const ready: { id: bigint; upper: boolean; text: string; label: string }[] = [];
-      const pokes: { id: bigint; upper: boolean; text: string; label: string }[] = [];
-      let open = 0;
-      for (let id = 1n; id < next; id++) {
-        const p = await loadRulePosition(client!, id);
-        if (!p) continue;
-        open++;
-        const lanes = liveLanes(p);
-        for (const lane of ["down", "up"] as LaneId[]) {
-          const L = lanes[lane];
-          const text = p.liveIsHome ? describeLane(p.pool, lane, L, p.rules.plan) ?? "" : L.trigger ? `${describeWhen(p.pool, lane, L)}: come back` : "";
-          const item = { id, upper: liveSide(p, lane), text, label: p.pool.label };
-          if (p.ready[lane]) ready.push(item);
-          else if (p.memo[lane]?.pokeable) pokes.push(item);
+      const open = Number(await client.readContract({ address: CORE.autopilot, abi: autopilotAbi, functionName: "count" }));
+      const ready: Item[] = [];
+      const pokes: Item[] = [];
+      for (let from = 0; from < open; from += 100) {
+        const due = await client.readContract({ address: CORE.scanner, abi: scannerAbi, functionName: "scan", args: [CORE.autopilot, BigInt(from), 100n] });
+        for (const d of due) {
+          if (!(d.runLower || d.runUpper || d.pokeLower || d.pokeUpper)) continue;
+          const p = await loadPosition(client, d.id);
+          if (!p || !("pool" in p) || !p.rule) continue;
+          const lanes = liveLanes(p.rule);
+          for (const lane of ["down", "up"] as LaneId[]) {
+            if (!lanes[lane].trigger) continue;
+            const upper = liveSide({ ...p.rule, pool: p.pool }, lane);
+            const text = p.rule.status === "home" ? (describeLane(p.pool, lane, lanes[lane], p.rule.rules.plan) ?? "") : `${describeWhen(p.pool, lane, lanes[lane])}: come back`;
+            const item = { id: d.id, upper, text, label: p.pool.label };
+            if (p.rule.ready[lane]) ready.push(item);
+            else if (upper ? d.pokeUpper : d.pokeLower) pokes.push(item);
+          }
         }
       }
       return { open, ready, pokes };
     },
   });
 
-  // Each ready step is its own transaction: each pays you its owner's keeper fee.
+  // one transaction each: each pays its gas and a margin to you
   const runAll = () =>
     tx.run(async () => {
-      for (const r of q.data?.ready ?? []) {
-        await tx.send(`Run #${r.id}`, { address: CORE.conditionalOrders, abi: conditionalOrdersAbi as Abi, functionName: "execute", args: [r.id, r.upper] });
-      }
-      q.refetch();
-    }, "All ready steps ran. The keeper fees arrived in your wallet.");
+      for (const r of q.data?.ready ?? []) await tx.sendStep({ label: `Run #${r.id}`, call: call("run", [r.id, r.upper, address]) });
+    }, "All ready steps ran. Their payments are in your wallet.");
 
-  // Pokes move trailing stops' best price and start holds. They are not paid; they keep other people's strategies up to date.
+  // pokes move a trailing stop's best price and start holds; they are not paid
   const pokeAll = () =>
     tx.run(async () => {
-      for (const r of q.data?.pokes ?? []) {
-        await tx.send(`Update #${r.id}`, { address: CORE.conditionalOrders, abi: conditionalOrdersAbi as Abi, functionName: "poke", args: [r.id, r.upper] });
-      }
-      q.refetch();
+      for (const r of q.data?.pokes ?? []) await tx.sendStep({ label: `Update #${r.id}`, call: call("poke", [r.id, r.upper]) });
     }, "Updated.");
 
   return (
     <div className="mx-auto flex max-w-[760px] flex-col gap-4 px-4 py-8">
       <div className="flex items-start gap-3">
         <div>
-          <div className="eyebrow mb-3">Earn fees</div>
+          <div className="eyebrow mb-3">Open to anyone</div>
           <h1 className="page-h">The <em>keeper.</em></h1>
-          <div className="page-sub mt-3">Anyone can run a ready step and earn its fee. Bots do it all day; you can too.</div>
+          <div className="page-sub mt-3">Anyone can run a step that is ready. Its owner pays you the gas and 20% on top. Our bot does it all day; you can too, or run your own with one command.</div>
         </div>
         <button className="btn btn-light ml-auto !p-2" onClick={() => q.refetch()} title="Refresh">
           <RefreshCw className={`h-4 w-4 ${q.isFetching ? "animate-spin" : ""}`} />
         </button>
       </div>
       <div className="text-[12.5px] font-medium text-[var(--muted)]">{q.data ? `${q.data.ready.length} ready to run · ${q.data.open} watched` : "Checking…"}</div>
-      {q.data && q.data.ready.length === 0 && <Empty text="Nothing to run right now. Move a price on the Swap page to trigger a strategy." />}
+      {q.data && q.data.ready.length === 0 && <Empty text="Nothing to run right now. Steps show up here the moment their condition is true." />}
       {!!q.data?.ready.length && (
         <div className="list">
           {q.data.ready.map((r) => (

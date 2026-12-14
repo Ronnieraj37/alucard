@@ -1,57 +1,51 @@
 "use client";
 
-import { ChevronRight, Fuel, Plus, Wallet } from "lucide-react";
+import { ChevronRight, Plus, Search, Wallet } from "lucide-react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { type Abi } from "viem";
+import { type Abi, encodeFunctionData } from "viem";
 import { useAccount } from "wagmi";
 import { Empty, PoolIcons, TxLine } from "@/components/ui";
-import { conditionalOrdersAbi, ruleHookAbi, sharedPositionsAbi } from "@/lib/generated/abis";
-import { type PlainPosition, type RulePosition, useMyPositions, usePlainPositions } from "@/lib/positions";
+import { autopilotAbi } from "@/lib/generated/abis";
+import { type Position, usePortfolio } from "@/lib/positions";
 import { CORE, fmt, maxUsable, minUsable, priceRange } from "@/lib/pools";
-import { type SharedPosition, useRefunds, useSharedPositions } from "@/lib/shared";
+import { type LaneId, describeLane } from "@/lib/rules";
 import { useTx } from "@/lib/tx";
 
 export default function Positions() {
   const { address: connected } = useAccount();
-  // Read-only view of any wallet: /pool?as=0x... (handy for demos)
+  // Read-only view of any wallet: /pool?as=0x...
   const [viewAs, setViewAs] = useState<string | null>(null);
   useEffect(() => setViewAs(new URLSearchParams(window.location.search).get("as")), []);
   const owner = (viewAs as `0x${string}` | null) ?? connected;
-  const q = useMyPositions(owner);
-  const pq = usePlainPositions(owner);
-  const sq = useSharedPositions(owner);
-  const rq = useRefunds(owner);
+  const q = usePortfolio(owner);
   const tx = useTx();
+  const data = q.data;
 
-  const collectRefunds = () =>
+  const collect = (h: NonNullable<typeof data>["held"][number]) =>
     tx.run(async () => {
-      for (const r of rq.data ?? [])
-        for (const from of r.from)
-          await tx.send(`Collect ${r.token.symbol} gas refund`, {
-            address: CORE[from],
-            abi: (from === "ruleHook" ? ruleHookAbi : sharedPositionsAbi) as Abi,
-            functionName: "claimRefund",
-            args: [r.token.address, connected],
-          });
-      rq.refetch();
-    }, "Gas refunds collected");
+      const args = h.from === "poolManager" ? [[BigInt(h.token.address)], connected] : [h.token.address, connected];
+      const call = { to: CORE.autopilot, data: encodeFunctionData({ abi: autopilotAbi as Abi, functionName: h.from === "poolManager" ? "cashOut" : "withdraw", args }), value: 0n };
+      await tx.sendStep({ label: `Take ${h.token.symbol} to your wallet`, call });
+    }, "Sent to your wallet");
 
-  const withdrawHeld = (currency: `0x${string}`) =>
-    tx.run(async () => {
-      await tx.send("Withdraw held payout", { address: CORE.conditionalOrders, abi: conditionalOrdersAbi as Abi, functionName: "withdraw", args: [currency, connected] });
-      q.refetch();
-    });
-
-  const all = [...(q.data?.rules ?? []), ...(pq.data ?? [])];
+  const withRule = data?.positions.filter((p) => p.rule) ?? [];
+  const without = data?.positions.filter((p) => !p.rule) ?? [];
 
   return (
     <div className="mx-auto flex max-w-[760px] flex-col gap-4 px-4 py-8">
       <div className="mb-2 flex items-end justify-between gap-3">
         <div>
           <div className="eyebrow mb-3">Liquidity</div>
-          <h1 className="page-h">Your <em>positions.</em></h1>
-          {viewAs && <div className="mt-2 text-[12px] text-[var(--muted)]">Viewing {viewAs.slice(0, 6)}…{viewAs.slice(-4)} (read-only)</div>}
+          <h1 className="page-h">
+            Your <em>positions.</em>
+          </h1>
+          {viewAs && (
+            <div className="mt-2 text-[12px] text-[var(--muted)]">
+              Viewing {viewAs.slice(0, 6)}…{viewAs.slice(-4)} (read-only)
+            </div>
+          )}
         </div>
         <Link href="/pool/new" className="btn btn-dark !rounded-full">
           <Plus className="h-4 w-4" /> New position
@@ -59,108 +53,130 @@ export default function Positions() {
       </div>
       <TxLine state={tx.state} />
 
-      {q.data?.held.map((h) => (
-        <div key={h.currency} className="card flex items-center gap-3 p-3 text-[13px]">
-          <Wallet className="h-4 w-4 text-[var(--amber)]" />
-          {fmt(h.amount)} {h.symbol} could not be sent to your wallet and is waiting for you.
-          <button className="btn btn-dark ml-auto" onClick={() => withdrawHeld(h.currency)}>
-            Withdraw
+      {data?.held.map((h) => (
+        <div key={`${h.token.address}${h.from}`} className="card flex items-center gap-3 p-3 text-[13px]">
+          <Wallet className="h-4 w-4 shrink-0 text-[var(--amber)]" />
+          <span className="min-w-0 flex-1">
+            {fmt(h.amount)} {h.token.symbol} {h.from === "poolManager" ? "is waiting in Uniswap, in your name." : "could not be sent to your wallet and is kept for you."}
+          </span>
+          <button className="btn btn-dark" disabled={tx.state.busy || !connected || !!viewAs} onClick={() => collect(h)}>
+            Take it out
           </button>
         </div>
       ))}
 
-      {!!rq.data?.length && (
-        <div className="card flex flex-wrap items-center gap-3 p-3 text-[13px]">
-          <Fuel className="h-4 w-4 text-[var(--amber)]" />
-          <span className="min-w-0 flex-1">
-            Gas back for exits and limit orders your swaps ran: {rq.data.map((r) => `${r.amount < 1e-4 ? r.amount.toLocaleString("en-US", { maximumSignificantDigits: 3, maximumFractionDigits: 18 }) : fmt(r.amount)} ${r.token.symbol}`).join(" + ")}
-          </span>
-          <button className="btn btn-dark" disabled={tx.state.busy || !connected || !!viewAs} onClick={collectRefunds}>
-            Collect refunds
-          </button>
-        </div>
-      )}
-
-      {!owner && (
-        <Empty text="Connect your wallet to see your positions.">
-          <a href={`/pool?as=${EXAMPLE_OWNER}`} className="btn btn-light !rounded-full">
-            See live example positions
-          </a>
-        </Empty>
-      )}
-      {owner && q.isLoading && <Empty text="Loading your positions…" />}
-      {owner && q.isError && !q.data && (
+      {!owner && <Empty text="Connect your wallet to see your Uniswap positions, including the ones you opened elsewhere." />}
+      {owner && q.isLoading && <Empty text="Looking for your Uniswap positions…" />}
+      {owner && q.isError && !data && (
         <Empty text="Your positions could not be loaded: the network did not answer. This is usually brief.">
           <button className="btn btn-light !rounded-full" onClick={() => q.refetch()}>
             Try again
           </button>
         </Empty>
       )}
-      {q.data && !pq.isLoading && !sq.isLoading && all.length === 0 && !sq.data?.length && (
-        <Empty text="You have no positions yet.">
+      {data && data.positions.length === 0 && (
+        <Empty text="No open Uniswap v4 positions in this wallet.">
           <Link href="/pool/new" className="btn btn-dark !rounded-full">
             <Plus className="h-4 w-4" /> New position
           </Link>
         </Empty>
       )}
 
-      {[
-        ["With a strategy", [...(sq.data ?? []), ...(q.data?.rules ?? [])]],
-        ["Without a strategy", pq.data ?? []],
-      ].map(([title, list]) =>
-        (list as Row[]).length ? (
-          <section key={title as string}>
-            <div className="mb-2 text-[12.5px] font-medium text-[var(--muted)]">{title as string}</div>
-            <div className="list">
-              {(list as Row[]).map((p) => (
-                <PositionRow key={`${p.kind}-${p.id}`} p={p} as={viewAs} />
-              ))}
-            </div>
-          </section>
-        ) : null,
+      {!!withRule.length && (
+        <section>
+          <div className="mb-2 text-[12.5px] font-medium text-[var(--muted)]">With a strategy</div>
+          <div className="list">
+            {withRule.map((p) => (
+              <Row key={String(p.id)} p={p} as={viewAs} />
+            ))}
+          </div>
+        </section>
       )}
-      {owner && q.data && pq.isLoading && <p className="text-[12.5px] text-[var(--muted)]">Looking for positions without a strategy…</p>}
-      {owner && pq.isError && <p className="text-[12.5px] text-[var(--muted)]">Positions without a strategy could not be listed right now (the network is busy).</p>}
+      {!!without.length && (
+        <section>
+          <div className="mb-2 text-[12.5px] font-medium text-[var(--muted)]">Without a strategy: open one to add it</div>
+          <div className="list">
+            {without.map((p) => (
+              <Row key={String(p.id)} p={p} as={viewAs} />
+            ))}
+          </div>
+        </section>
+      )}
+      {!!data?.others.length && (
+        <details className="text-[12.5px] text-[var(--muted)]">
+          <summary className="cursor-pointer">
+            {data.others.length} more position{data.others.length > 1 ? "s" : ""} that strategies do not support yet
+          </summary>
+          <ul className="mt-2 flex flex-col gap-1">
+            {data.others.map((o) => (
+              <li key={String(o.id)}>
+                #{String(o.id)}: {o.why}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+      {owner && <ById />}
     </div>
   );
 }
 
-/** The deployer's wallet on Sepolia: it holds the live example positions (read-only view for visitors). */
-const EXAMPLE_OWNER = "0x02847D22C33f5F060Bd27e69F1a413AD44cab213";
+/** Any position by its number, for one that the list did not find. */
+function ById() {
+  const router = useRouter();
+  const [id, setId] = useState("");
+  const ok = /^\d{1,30}$/.test(id.trim());
+  return (
+    <form
+      className="mt-2 flex items-center gap-2 text-[12.5px] text-[var(--muted)]"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (ok) router.push(`/pool/${id.trim()}`);
+      }}
+    >
+      <label htmlFor="by-id">Missing one? Open it by its number:</label>
+      <input id="by-id" className="input !w-28 !py-1.5" inputMode="numeric" placeholder="e.g. 43143" value={id} onChange={(e) => setId(e.target.value)} />
+      <button className="btn btn-light !p-2" disabled={!ok} aria-label="Open this position">
+        <Search className="h-3.5 w-3.5" />
+      </button>
+    </form>
+  );
+}
 
-type Row = RulePosition | PlainPosition | SharedPosition;
+const short = (n: number) => `$${n.toLocaleString("en-US", { maximumFractionDigits: n < 100 ? 2 : 0 })}`;
 
-function PositionRow({ p, as }: { p: Row; as: string | null }) {
+function Row({ p, as }: { p: Position; as: string | null }) {
+  const r = p.rule;
   const full = p.tickLower === minUsable(p.pool.key.tickSpacing) && p.tickUpper === maxUsable(p.pool.key.tickSpacing);
   const [lo, hi] = priceRange(p.pool, p.tickLower, p.tickUpper);
   const inRange = p.tick >= p.tickLower && p.tick < p.tickUpper;
-  const ready = (p.kind === "rules" && (p.ready.down || p.ready.up)) || (p.kind === "shared" && p.crossed);
   // one status, the one that matters most
-  const status =
-    p.kind === "shared" && p.ran
-      ? { t: "Exited: collect", c: "accent" }
-      : ready
+  const status = r?.broken
+    ? { t: "Needs you", c: "amber" }
+    : r && (r.ready.down || r.ready.up)
       ? { t: "Ready to run", c: "accent" }
-      : p.kind === "rules" && p.status === "waiting"
-        ? { t: "Moved", c: "blue" }
-        : p.kind === "rules" && p.status === "parked"
-          ? { t: `In ${p.livePool.base.symbol}/${p.livePool.quote.symbol}`, c: "blue" }
+      : r?.status === "waiting"
+        ? { t: "Waiting in tokens", c: "blue" }
+        : r?.status === "parked"
+          ? { t: `In ${r.livePool.base.symbol}/${r.livePool.quote.symbol}`, c: "blue" }
           : inRange
             ? { t: "In range", c: "sage" }
             : { t: "Out of range", c: "amber" };
-  const body = (
-    <div className="row">
-      <PoolIcons pool={p.pool} />
-      <div className="min-w-0 flex-1">
-        <div className="text-[14px] font-medium text-[var(--ink)]">
-          {p.pool.base.symbol} / {p.pool.quote.symbol} <span className="font-normal text-[var(--muted)]">{p.pool.key.fee / 10_000}%</span>
+  const text = r && (["down", "up"] as LaneId[]).map((l) => describeLane(p.pool, l, r.rules[l], r.rules.plan)).filter(Boolean)[0];
+  return (
+    <Link href={`/pool/${p.id}${as ? `?as=${as}` : ""}`}>
+      <div className="row">
+        <PoolIcons pool={p.pool} />
+        <div className="min-w-0 flex-1">
+          <div className="text-[14px] font-medium text-[var(--ink)]">
+            {p.pool.base.symbol} / {p.pool.quote.symbol} <span className="font-normal text-[var(--muted)]">{p.pool.key.fee / 10_000}%</span>
+          </div>
+          <div className="truncate text-[12.5px] text-[var(--muted)]">{text ?? (full ? "Full range" : `${fmt(lo)} – ${fmt(hi)} ${p.pool.quote.symbol}`)}</div>
         </div>
-        <div className="truncate text-[12.5px] text-[var(--muted)]">{full ? "Full range" : `${fmt(lo)} – ${fmt(hi)} ${p.pool.quote.symbol}`}</div>
+        {p.usd !== null && <span className="text-[13.5px] tabular-nums text-[var(--ink2)]">{short(p.usd)}</span>}
+        <span className={`pill ${status.c}`}>{status.t}</span>
+        <ChevronRight className="h-4 w-4 text-[var(--muted2)]" />
       </div>
-      <span className={`pill ${status.c}`}>{status.t}</span>
-      {p.kind !== "plain" && <ChevronRight className="h-4 w-4 text-[var(--muted2)]" />}
-    </div>
+    </Link>
   );
-  if (p.kind === "shared") return <Link href={`/pool/s${p.id}${as ? `?as=${as}` : ""}`}>{body}</Link>;
-  return p.kind === "rules" ? <Link href={`/pool/${p.id}`}>{body}</Link> : body;
 }

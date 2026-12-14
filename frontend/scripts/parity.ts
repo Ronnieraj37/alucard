@@ -1,8 +1,8 @@
 // Parity between the rule editor (lib/rules.ts), the contract and the backtest engine. Called by
-// test/EditorParity.t.sol through forge's ffi; prints ABI-encoded data for the Solidity test to decode.
+// test/autopilot/Autopilot.parity.t.sol through forge's ffi; prints ABI-encoded data for the Solidity test to decode.
 //
 //   npx tsx scripts/parity.ts count              number of acceptance cases
-//   npx tsx scripts/parity.ts cases <from> <n>   acceptance cases: (lower, upper, home, away, awayLower, awayUpper,
+//   npx tsx scripts/parity.ts cases <from> <n>   acceptance cases: (legs, away pool, lower, upper, awayLower, awayUpper,
 //                                                editorCanBuild)
 //   npx tsx scripts/parity.ts engineCount        number of engine cases
 //   npx tsx scripts/parity.ts engine <from> <n>  engine cases: what the backtest engine says each order does on
@@ -11,10 +11,8 @@
 //
 // "editorCanBuild" is decided by the editor's own code: an order counts only if decodeStrategy turns it into rules
 // that validate() accepts and encodeRules turns those rules back into the same order. Everything else must revert.
-// Leg widths are numbers the editor derives (the range's half width, a % for the parking range): the cases use the
-// editor's own widths and invalid ones, not every valid number.
 import { execFileSync } from "node:child_process";
-import { encodeAbiParameters, type AbiParameter } from "viem";
+import { encodeAbiParameters } from "viem";
 import { POOLS, type Pool } from "../lib/pools";
 import {
   type Action,
@@ -32,33 +30,32 @@ import {
   validate,
   withAction,
 } from "../lib/rules";
-import { type Leg, type Side, decodeSide, encodeSide, noLeg } from "../lib/side";
+import { LEG, type Side, decodeSide, encodeSide } from "../lib/side";
 
-// ---------------------------------------------------------------- the pools of test/EditorParity.t.sol
+// ---------------------------------------------------------------- the pools of test/autopilot/Autopilot.parity.t.sol
 
 const T0 = "0x0000000000000000000000000000000000000a00" as const;
 const T1 = "0x0000000000000000000000000000000000000b00" as const;
 const T2 = "0x0000000000000000000000000000000000000c00" as const; // above T1, like the test's third token
-const HOOK = "0x0000000000000000000000000000000000004444" as const;
 const RANGE: [number, number] = [-600, 600]; // the test's position
-const ORACLE_START = 1_790_000_000; // RuleSetup creates the pool (and the hook starts its average) at this time
+const START = 1_800_100_000; // after the test's setUp
 
 // The contract has no idea which token people think of as the base; the editor does ("if WETH falls"), and maps
 // falls/rises to the lower/upper side by it. So every acceptance case is built in both orientations.
 const tok = (symbol: string, address: `0x${string}`) => ({ symbol, address, decimals: 18 });
-const mk = (index: number, c0: `0x${string}`, c1: `0x${string}`, fee: number, tickSpacing: number, hooked: boolean, s0: string, s1: string, baseIs0: boolean): Pool => {
+const mk = (index: number, c0: `0x${string}`, c1: `0x${string}`, fee: number, tickSpacing: number, s0: string, s1: string, baseIs0: boolean): Pool => {
   const token0 = tok(s0, c0);
   const token1 = tok(s1, c1);
   return {
     name: `P${index}`,
     index,
-    key: { currency0: c0, currency1: c1, fee, tickSpacing, hooks: hooked ? HOOK : "0x0000000000000000000000000000000000000000" },
+    key: { currency0: c0, currency1: c1, fee, tickSpacing, hooks: "0x0000000000000000000000000000000000000000" },
     token0,
     token1,
     base: baseIs0 ? token0 : token1,
     quote: baseIs0 ? token1 : token0,
     baseIs0,
-    hooked,
+    hooked: false,
     label: `${s0}/${s1} ${fee}`,
   };
 };
@@ -66,14 +63,14 @@ let OWN!: Pool;
 let PARK!: Pool;
 const orient = (baseIs0: boolean) => {
   const [a, b] = baseIs0 ? ["WETH", "USDC"] : ["USDC", "WETH"];
-  OWN = mk(1, T0, T1, 3000, 60, true, a, b, baseIs0); // RuleSetup's poolKey
-  PARK = mk(4, T1, T2, 100, 1, true, b, "USDT", true); // shares T1 with the main pool
+  OWN = mk(1, T0, T1, 3000, 60, a, b, baseIs0); // Setup's home pool
+  PARK = mk(4, T1, T2, 100, 1, b, "USDT", true); // shares T1 with the main pool
   POOLS.splice(
     0,
     POOLS.length,
     OWN,
-    mk(2, T0, T1, 500, 10, true, a, b, baseIs0), // #2: a hook pool of the same pair
-    mk(3, T0, T1, 100, 1, false, a, b, baseIs0), // #3: a hookless pool of the same pair (any pool can be used)
+    mk(2, T0, T1, 500, 10, a, b, baseIs0), // the same pair, another fee
+    mk(3, T0, T1, 100, 1, a, b, baseIs0), 
     PARK,
   );
 };
@@ -90,7 +87,7 @@ function triggersFor(lane: "down" | "up"): Trigger[] {
     { kind: "leave", bufferPct: 1.5 },
     { kind: "price", price: down ? 0.97 : 1.03 },
     { kind: "otherPool", poolIndex: 2, price: down ? 0.96 : 1.04 },
-    { kind: "otherPool", poolIndex: 3, price: down ? 0.96 : 1.04 }, // a hookless pool: any pool can be watched
+    { kind: "otherPool", poolIndex: 3, price: down ? 0.96 : 1.04 },
     { kind: "chainlink", price: down ? 0.965 : 1.035 }, // the pair's Chainlink price
     { kind: "chainlink", poolIndex: 2, price: down ? 0.955 : 1.045 }, // another pool's pair on Chainlink
     { kind: "card", contract: "0x0000000000000000000000000000000000000001" }, // the position's own condition contract
@@ -158,7 +155,6 @@ function plans(): Rules[] {
   const backs: (Trigger | null)[] = [null, { kind: "price", price: 1.1 }, { kind: "price", price: 0.9 }, { kind: "trail", trailPct: 3 }, { kind: "timer", hours: 2 }, { kind: "fees", feesPct: 1 }];
   const homes: Trigger[] = [{ kind: "leave" }, { kind: "trail", trailPct: 4 }, { kind: "apr", aprPct: 3 }, { kind: "price", price: 0.9 }];
   for (const where of ["wait", "park"] as const)
-    for (const returnTo of ["same", "recentre"] as const)
       for (const lane of ["down", "up"] as const)
         for (const ht of homes)
           for (const to of [undefined, "quote", "base"] as const)
@@ -168,7 +164,6 @@ function plans(): Rules[] {
                 const move: Lane = { trigger: ht, actions: [{ kind: "move", to }], repeat: false, maxRuns: bu?.kind === "timer" ? 2 : undefined };
                 const plan: PlanB = {
                   where,
-                  returnTo,
                   parkPool: where === "park" ? 4 : undefined,
                   parkWidthPct: where === "park" ? 0.3 : undefined,
                   back: { down: { trigger: bd, actions: [{ kind: "move" }], repeat: true }, up: { trigger: bu, actions: [{ kind: "move" }], repeat: true, holdMinutes: bu?.kind === "trail" ? 10 : undefined } },
@@ -195,8 +190,6 @@ function sameSide(a: Side, b: Side): boolean {
   }
   return true;
 }
-const sameLeg = (a: Leg, b: Leg) =>
-  a.kind === b.kind && a.poolIndex === b.poolIndex && Math.abs(a.a - b.a) <= Math.max(1, Math.abs(a.a) * 0.0005) && Math.abs(a.b - b.b) <= Math.max(1, Math.abs(a.b) * 0.0005);
 
 /** The numeric domain the editor's encoder can produce for one condition (it never writes other values). */
 function condInDomain(checker: number, value: number, pool: number): boolean {
@@ -211,7 +204,9 @@ function condInDomain(checker: number, value: number, pool: number): boolean {
   return false;
 }
 
-type Case = { lower: bigint; upper: bigint; home: Leg; away: Leg; awayLower: bigint; awayUpper: bigint; ok: boolean };
+/** A rule as Autopilot checks it: 0 one leg, 1 wait in plain tokens, 2 park in a position of pool `park`. */
+type Case = { legs: number; park: number; lower: bigint; upper: bigint; awayLower: bigint; awayUpper: bigint; ok: boolean };
+
 
 function sidesInDomain(words: bigint[]): boolean {
   for (const w of words) {
@@ -242,30 +237,30 @@ function opposedSides(lowerWord: bigint, upperWord: bigint, legPool: number): bo
   return lo !== null && up !== null && lo !== up;
 }
 
+const planOf = (c: Omit<Case, "ok">): ChainPlan | undefined =>
+  c.legs === 0
+    ? undefined
+    : {
+        here: { poolIndex: OWN.index, kind: LEG.RANGE, a: RANGE[0], b: RANGE[1] },
+        there: c.legs === 1 ? { poolIndex: OWN.index, kind: LEG.IDLE, a: 0, b: 0 } : { poolIndex: c.park, kind: LEG.CENTERED, a: 30, b: 30 },
+        thereLower: c.awayLower,
+        thereUpper: c.awayUpper,
+        held0: 0n,
+        held1: 0n,
+      };
+
 function editorCanBuild(c: Omit<Case, "ok">): boolean {
-  const twoLegs = c.away.kind !== 0;
-  if (c.home.poolIndex !== 0) return false;
-  if (!twoLegs && (c.home.kind || c.home.a || c.home.b || c.away.poolIndex || c.away.a || c.away.b || c.awayLower || c.awayUpper)) return false;
-  if (twoLegs && c.home.kind !== 2 && c.home.kind !== 3) return false;
-  if (!sidesInDomain([c.lower, c.upper])) return false;
-  if (twoLegs && !sidesInDomain([c.awayLower, c.awayUpper])) return false;
+  if (!c.legs && (c.awayLower || c.awayUpper)) return false;
+  if (!sidesInDomain([c.lower, c.upper, c.awayLower, c.awayUpper])) return false;
   let rules: Rules;
   try {
-    const plan: ChainPlan | undefined = twoLegs ? { here: { ...c.home, poolIndex: OWN.index }, there: c.away, thereLower: c.awayLower, thereUpper: c.awayUpper, held0: 0n, held1: 0n } : undefined;
-    rules = decodeStrategy(OWN, OWN.index, c.lower, c.upper, plan).rules;
+    rules = decodeStrategy(OWN, OWN.index, c.lower, c.upper, planOf(c)).rules;
   } catch {
     return false;
   }
   if (!contractValid(validate(OWN, rules, RANGE))) return false;
-  const again = encodeRules(OWN, rules, RANGE);
-  return (
-    sameSide(decodeSide(again.lower), decodeSide(c.lower)) &&
-    sameSide(decodeSide(again.upper), decodeSide(c.upper)) &&
-    sameSide(decodeSide(again.awayLower), decodeSide(c.awayLower)) &&
-    sameSide(decodeSide(again.awayUpper), decodeSide(c.awayUpper)) &&
-    sameLeg(again.home, c.home) &&
-    sameLeg(again.away, c.away)
-  );
+  const again = encOf(rules);
+  return again.legs === c.legs && again.park === c.park && (["lower", "upper", "awayLower", "awayUpper"] as const).every((k) => sameSide(decodeSide(again[k]), decodeSide(c[k])));
 }
 
 // ---------------------------------------------------------------- acceptance cases
@@ -310,20 +305,6 @@ function mutate(w: bigint, n: number): bigint {
   return encodeSide(out as unknown as Side);
 }
 
-/** Leg changes: the kinds and pools the editor builds, and invalid numbers (never other valid widths). */
-function mutateLeg(l: Leg, home: boolean): Leg {
-  const x = { ...l };
-  const r = rnd();
-  if (r < 0.3) x.kind = pick([0, 1, 2, 3, 4]);
-  else if (r < 0.55) x.poolIndex = pick([0, 1, 2, 3, 4, 5]);
-  else {
-    const w = pick([0, -60, 61, 7, 92_160, -887_280]);
-    x.a = w;
-    x.b = home && x.kind === 2 ? 600 : w;
-  }
-  return x;
-}
-
 let ACCEPTANCE: { cases: Case[]; valid: number; lanes: number } | null = null;
 
 /** Both orientations, base = token0 first, then base = token1. */
@@ -339,7 +320,8 @@ function acceptanceCases() {
 type Enc = Omit<Case, "ok">;
 const encOf = (r: Rules): Enc => {
   const e = encodeRules(OWN, r, RANGE);
-  return { lower: e.lower, upper: e.upper, home: e.home, away: e.away, awayLower: e.awayLower, awayUpper: e.awayUpper };
+  const legs = e.away.kind === LEG.NONE ? 0 : e.away.kind === LEG.IDLE ? 1 : 2;
+  return { legs, park: legs === 2 ? e.away.poolIndex : 0, lower: e.lower, upper: e.upper, awayLower: e.awayLower, awayUpper: e.awayUpper };
 };
 
 function acceptanceFor(baseIs0: boolean) {
@@ -352,7 +334,7 @@ function acceptanceFor(baseIs0: boolean) {
     const k = key(c);
     if (seen.has(k)) return;
     seen.add(k);
-    const opposed = opposedSides(c.lower, c.upper, OWN.index) || (c.away.kind !== 0 && opposedSides(c.awayLower, c.awayUpper, c.away.poolIndex));
+    const opposed = opposedSides(c.lower, c.upper, OWN.index) || (c.legs !== 0 && opposedSides(c.awayLower, c.awayUpper, c.park || OWN.index));
     if (opposed && !editorCanBuild(c)) {
       INEXPRESSIBLE++;
       return;
@@ -379,7 +361,7 @@ function acceptanceFor(baseIs0: boolean) {
     keep(r, `template ${t.id}`);
   }
   // both lanes at once (a sample of pairs of one-leg rules)
-  const singles = valid.filter((e) => e.away.kind === 0);
+  const singles = valid.filter((e) => e.legs === 0);
   for (let i = 0; i < 1500; i++) {
     const a = pick(singles);
     const b = pick(singles);
@@ -394,8 +376,10 @@ function acceptanceFor(baseIs0: boolean) {
     else if (r < 0.6) e.upper = mutate(e.upper, n);
     else if (r < 0.7) e.awayLower = mutate(e.awayLower, n);
     else if (r < 0.8) e.awayUpper = mutate(e.awayUpper, n);
-    else if (r < 0.9) e.away = mutateLeg(e.away, false);
-    else e.home = mutateLeg(e.home, true);
+    else {
+      e.legs = pick([0, 1, 2]);
+      e.park = e.legs === 2 ? pick([2, 3, 4]) : 0;
+    }
     add(e);
   }
   return { cases, valid: valid.length, lanes };
@@ -407,7 +391,7 @@ type Path = { ts: number[]; ticks: number[] };
 
 function paths(): Path[] {
   const out: Path[] = [];
-  const t0 = ORACLE_START + 200_000; // after test/EditorParity.t.sol's setUp (an hour, the 2-day feed timelock, an hour)
+  const t0 = START;
   const mkPath = (n: number, step: () => number, gap: () => number, drift = 0) => {
     const ts = [t0];
     const ticks = [0];
@@ -460,19 +444,9 @@ function engineRules(): Rules[] {
 // PARITY_ENGINE=2000 for a bigger sample (the default keeps `forge test` around a minute)
 const ENGINE_SINGLE = Number(process.env.PARITY_ENGINE ?? 500);
 
-const LEG_T: AbiParameter = {
-  type: "tuple[]",
-  components: [
-    { name: "poolIndex", type: "uint24" },
-    { name: "kind", type: "uint8" },
-    { name: "a", type: "int24" },
-    { name: "b", type: "int24" },
-  ],
-};
-
 /** The order the editor sends, as the engine reads it (words as decimal strings, the shared token of a move). */
 function orderJson(r: Rules) {
-  const e = encOf(r);
+  const e = encodeRules(OWN, r, RANGE);
   const park = r.plan?.where === "park" && r.plan.parkPool ? POOLS.find((q) => q.index === r.plan!.parkPool) : undefined;
   const shared = park ? sharedToken(OWN, park) : null;
   return {
@@ -493,7 +467,7 @@ function engineCases(from: number, n: number) {
   const slice = jobs.slice(from, from + n);
   const py = `${process.cwd()}/.venv/bin/python`; // npm run setup:api
   const out = execFileSync(py, ["-I", "scripts/parity_engine.py"], {
-    input: JSON.stringify({ paths: ps, oracleStart: ORACLE_START, range: RANGE, jobs: slice.map((j) => ({ order: orderJson(j.rules), path: j.path })) }),
+    input: JSON.stringify({ paths: ps, range: RANGE, jobs: slice.map((j) => ({ order: orderJson(j.rules), path: j.path })) }),
     encoding: "utf8",
     maxBuffer: 1 << 28,
   });
@@ -503,10 +477,9 @@ function engineCases(from: number, n: number) {
     [
       { type: "uint32[][]" },
       { type: "int24[][]" },
+      { type: "uint8[]" },
       { type: "uint256[]" },
       { type: "uint256[]" },
-      LEG_T,
-      LEG_T,
       { type: "uint256[]" },
       { type: "uint256[]" },
       { type: "uint256[]" },
@@ -517,10 +490,9 @@ function engineCases(from: number, n: number) {
     [
       ps.map((p) => p.ts),
       ps.map((p) => p.ticks),
+      encs.map((e) => e.legs),
       encs.map((e) => e.lower),
       encs.map((e) => e.upper),
-      encs.map((e) => e.home),
-      encs.map((e) => e.away),
       encs.map((e) => e.awayLower),
       encs.map((e) => e.awayUpper),
       slice.map((j) => BigInt(j.path)),
@@ -540,12 +512,12 @@ if (mode === "count") {
   const slice = acceptanceCases().cases.slice(Number(a), Number(a) + Number(b));
   process.stdout.write(
     encodeAbiParameters(
-      [{ type: "uint256[]" }, { type: "uint256[]" }, LEG_T, LEG_T, { type: "uint256[]" }, { type: "uint256[]" }, { type: "bool[]" }],
+      [{ type: "uint8[]" }, { type: "uint24[]" }, { type: "uint256[]" }, { type: "uint256[]" }, { type: "uint256[]" }, { type: "uint256[]" }, { type: "bool[]" }],
       [
+        slice.map((c) => c.legs),
+        slice.map((c) => c.park),
         slice.map((c) => c.lower),
         slice.map((c) => c.upper),
-        slice.map((c) => c.home),
-        slice.map((c) => c.away),
         slice.map((c) => c.awayLower),
         slice.map((c) => c.awayUpper),
         slice.map((c) => c.ok),
@@ -561,26 +533,23 @@ if (mode === "count") {
   const c = cases[Number(a)];
   orient(Number(a) < cases.length / 2);
   const nz = (x: Side) => Object.fromEntries(Object.entries(x).filter(([, v]) => v !== 0 && v !== false));
-  console.log(JSON.stringify({ ok: c.ok, lower: nz(decodeSide(c.lower)), upper: nz(decodeSide(c.upper)), home: c.home, away: c.away, awayLower: nz(decodeSide(c.awayLower)), awayUpper: nz(decodeSide(c.awayUpper)) }));
+  console.log(JSON.stringify({ ok: c.ok, legs: c.legs, park: c.park, lower: nz(decodeSide(c.lower)), upper: nz(decodeSide(c.upper)), awayLower: nz(decodeSide(c.awayLower)), awayUpper: nz(decodeSide(c.awayUpper)) }));
 } else if (mode === "why") {
   // why the editor cannot build case <a>: its validation, and what it would encode instead
   const { cases } = acceptanceCases();
   const c = cases[Number(a)];
   orient(Number(a) < cases.length / 2);
-  const twoLegs = c.away.kind !== 0;
-  const plan: ChainPlan | undefined = twoLegs ? { here: { ...c.home, poolIndex: OWN.index }, there: c.away, thereLower: c.awayLower, thereUpper: c.awayUpper, held0: 0n, held1: 0n } : undefined;
-  const rules = decodeStrategy(OWN, OWN.index, c.lower, c.upper, plan).rules;
+  const rules = decodeStrategy(OWN, OWN.index, c.lower, c.upper, planOf(c)).rules;
   console.log(JSON.stringify(rules));
   console.log(JSON.stringify(validate(OWN, rules, RANGE)));
-  const e = encodeRules(OWN, rules, RANGE);
+  const e = encOf(rules);
   const nz = (x: bigint) => JSON.stringify(Object.fromEntries(Object.entries(decodeSide(x)).filter(([, v]) => v !== 0 && v !== false)));
   for (const k of ["lower", "upper", "awayLower", "awayUpper"] as const) if (e[k] !== c[k]) console.log(k, "was", nz(c[k]), "now", nz(e[k]));
-  console.log("home", JSON.stringify(e.home), "away", JSON.stringify(e.away));
 } else if (mode === "engineJob") {
   const ps = paths();
   const rules = engineRules();
   const j = Number(a);
-  console.log(JSON.stringify({ paths: ps, oracleStart: ORACLE_START, range: RANGE, jobs: [{ order: orderJson(rules[Math.floor(j / ps.length)]), path: j % ps.length }] }));
+  console.log(JSON.stringify({ paths: ps, range: RANGE, jobs: [{ order: orderJson(rules[Math.floor(j / ps.length)]), path: j % ps.length }] }));
 } else if (mode === "stats") {
   const { cases, valid, lanes } = acceptanceCases();
   console.log(`${lanes} strategies built with the editor's blocks, ${valid} valid`);
@@ -590,4 +559,3 @@ if (mode === "count") {
   console.error("usage: parity.ts count | cases <from> <n> | engineCount | engine <from> <n> | stats");
   process.exit(2);
 }
-void noLeg;

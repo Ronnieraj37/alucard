@@ -1,19 +1,20 @@
 import { DEPLOYMENT as deployment } from "./chain";
 
 export const CORE = deployment.core as {
+  autopilot: `0x${string}`;
+  ruleBook: `0x${string}`;
+  prices: `0x${string}`;
+  scanner: `0x${string}`;
   poolManager: `0x${string}`;
   positionManager: `0x${string}`;
-  swapRouter: `0x${string}`;
   permit2: `0x${string}`;
-  ruleHook: `0x${string}`;
-  conditionalOrders: `0x${string}`;
-  sharedPositions: `0x${string}`;
-  rules: `0x${string}`;
-  priceFeeds: `0x${string}`;
+  swapRouter: `0x${string}`;
   faucet: `0x${string}`;
-  usdcDepegCard?: `0x${string}`; // an example condition contract (src/examples/DepegCondition.sol)
   deployBlock: number;
 };
+
+/** The smallest position a rule can be attached to (Autopilot.minPosition). */
+export const MIN_POSITION_USD = 10;
 
 export const ZERO = "0x0000000000000000000000000000000000000000" as const;
 
@@ -30,7 +31,7 @@ export const TOKENS: Token[] = [
   { symbol: "ETH", address: ZERO, decimals: 18, native: true },
 ];
 
-export const tokenByAddress = (a: string) => TOKENS.find((t) => t.address.toLowerCase() === a.toLowerCase())!;
+export const tokenByAddress = (a: string) => TOKENS.find((t) => t.address.toLowerCase() === a.toLowerCase())!; // every token with a Chainlink price on our list
 
 /** The token people think in: prices are shown as "1 base = x quote". Earlier in this list = better quote. */
 const QUOTE_RANK = ["USDC", "USDT", "DAI", "WETH", "ETH", "WBTC", "LINK"];
@@ -54,7 +55,7 @@ export type Pool = {
   label: string; // "WETH / USDC · 0.3%"
 };
 
-type RawPool = {
+export type RawPool = {
   currency0: string;
   currency1: string;
   fee: number;
@@ -63,38 +64,37 @@ type RawPool = {
   poolIndex: number;
 };
 
+/** A pool the app can show, or null when one of its tokens has no Chainlink price on our list. */
+export function makePool(name: string, p: RawPool): Pool | null {
+  const token0 = tokenByAddress(p.currency0);
+  const token1 = tokenByAddress(p.currency1);
+  if (!token0 || !token1) return null;
+  const baseIs0 = QUOTE_RANK.indexOf(token0.symbol) > QUOTE_RANK.indexOf(token1.symbol); // the worse quote is the base
+  const [base, quote] = baseIs0 ? [token0, token1] : [token1, token0];
+  const hooked = p.hooks.toLowerCase() !== ZERO;
+  return {
+    name,
+    index: p.poolIndex,
+    key: { currency0: token0.address, currency1: token1.address, fee: p.fee, tickSpacing: p.tickSpacing, hooks: p.hooks as `0x${string}` },
+    token0,
+    token1,
+    base,
+    quote,
+    baseIs0,
+    hooked,
+    label: `${base.symbol} / ${quote.symbol} · ${p.fee / 10_000}%`,
+  };
+}
+
+/** The pools the app offers for new positions and swaps. */
 export const POOLS: Pool[] = Object.entries(deployment.pools as Record<string, RawPool>)
-  .map(([name, p]) => {
-    const token0 = tokenByAddress(p.currency0);
-    const token1 = tokenByAddress(p.currency1);
-    const r0 = QUOTE_RANK.indexOf(token0.symbol);
-    const r1 = QUOTE_RANK.indexOf(token1.symbol);
-    const baseIs0 = r0 > r1; // the worse quote is the base
-    const base = baseIs0 ? token0 : token1;
-    const quote = baseIs0 ? token1 : token0;
-    const hooked = p.hooks.toLowerCase() !== ZERO;
-    return {
-      name,
-      index: p.poolIndex,
-      key: {
-        currency0: p.currency0 as `0x${string}`,
-        currency1: p.currency1 as `0x${string}`,
-        fee: p.fee,
-        tickSpacing: p.tickSpacing,
-        hooks: p.hooks as `0x${string}`,
-      },
-      token0,
-      token1,
-      base,
-      quote,
-      baseIs0,
-      hooked,
-      label: `${base.symbol} / ${quote.symbol} · ${p.fee / 10_000}%${hooked ? "" : " (plain pool)"}`,
-    };
-  })
+  .map(([name, p]) => makePool(name, p)!)
   .sort((a, b) => a.index - b.index);
 
-export const poolByIndex = (i: number) => POOLS.find((p) => p.index === i);
+// pools of positions people already had, met while loading them (`rememberPool`)
+const met = new Map<number, Pool>();
+export const rememberPool = (p: Pool) => void met.set(p.index, p);
+export const poolByIndex = (i: number) => POOLS.find((p) => p.index === i) ?? met.get(i);
 
 
 // ---------------------------------------------------------------- price math

@@ -1,12 +1,12 @@
-# Deploying Alucard (free)
+# Deploying Alucard
 
 | Piece | Where | Cost |
 |---|---|---|
-| Frontend (`frontend/`) | Vercel, Hobby plan | free |
+| App (`frontend/`) | Vercel, Hobby plan | free |
 | Backtest API (`frontend/api/backtest.py`) | the same Vercel project (Python function) | free |
-| Keeper bot (`frontend/scripts/keeper.ts`) | GitHub Actions schedule (`.github/workflows/keeper.yml`) | free (public repo; private: 2,000 min/month) |
-| Arbitrage bot (`frontend/scripts/arb.ts`) | your machine (`npx tsx scripts/arb.ts --keep` also runs the keeper) | test tokens and Sepolia gas |
-| Contracts | on Sepolia and Unichain Sepolia (`deployments/`); steps in section 5 | testnet gas only |
+| Bot: keeper, and arbitrage on a testnet (`frontend/scripts/bot/`) | any host that runs a container all day | the host, and the bot's gas |
+| Backup keeper | GitHub Actions, every 5 minutes (`.github/workflows/keeper.yml`) | free on a public repo |
+| Contracts (`src/`) | section 4 | gas |
 
 Keys live only in git-ignored files (`.env`, `frontend/.env.local`) or in the hosts' secret settings.
 
@@ -20,7 +20,7 @@ backtest needs it.
 1. vercel.com, New Project, import the GitHub repo.
 2. **Root Directory: `frontend`**. Framework preset: Next.js (detected).
 3. Environment variable (Production and Preview): `NEXT_PUBLIC_RPC_URL` = your Alchemy Sepolia URL
-   (`https://eth-sepolia.g.alchemy.com/v2/<key>`). Event logs (your positions, your limit orders) are read from a public
+   (`https://eth-sepolia.g.alchemy.com/v2/<key>`). Event logs are read from a public
    Sepolia node in 50,000-block chunks, because free Alchemy keys answer only 10 blocks per log query; set
    `NEXT_PUBLIC_LOGS_RPC_URL` to use another node.
 4. Deploy. Vercel builds the Next.js app and, from the same folder, the Python function `api/backtest.py`
@@ -32,41 +32,35 @@ backtest needs it.
 
 Every push to the main branch redeploys. After a new contract deployment: `cd frontend && npm run sync`, commit, push.
 
-## 2. Keeper bot (GitHub Actions)
+## 2. The bot
 
-Off until you switch it on.
-
-1. GitHub repo, Settings, Secrets and variables, Actions:
-   - Secret `KEEPER_PRIVATE_KEY`: the deployer key for now (`PRIVATE_KEY` in `.env`).
-   - Secret `SEPOLIA_RPC_URL`: an RPC URL (the Alchemy URL works; a separate server-side key is better).
-   - Variable `KEEPER_ENABLED` = `true`.
-2. It runs every 5 minutes (GitHub sometimes starts late). Actions tab: logs, and "Run workflow" to run it now.
-3. Private repo: change the cron in `.github/workflows/keeper.yml` to `*/15 * * * *` or slower.
-
-Try it locally without sending anything: `cd frontend && DRY_RUN=1 npx tsx scripts/keeper.ts`
-
-## 3. Arbitrage on the test pools
-
-A strategy step runs only while its pool is within `PriceFeeds.maxDeviationTicks` (200, ~2%) of Chainlink. On mainnet
-arbitrageurs keep pools there; on Sepolia nobody does, so run the bot on your machine:
+One process per chain, in a loop: on a testnet it first trades the pools onto Chainlink's price (nobody else does there),
+then it runs every rule that is due and moves trailing stops along. It keeps no state: stop it, move it or run two of
+them, and nothing is lost. It sends a transaction only when a simulation says it works and the gas it gets back covers it.
 
 ```bash
 cd frontend
-PRIVATE_KEY=0x... npx tsx scripts/arb.ts --keep          # every 60 s: pools onto Chainlink, then the keeper
-PRIVATE_KEY=0x... npx tsx scripts/arb.ts --once          # one round
+CHAIN=sepolia npm run bot -- --dry --once                     # what is due; needs no key, sends nothing
+CHAIN=sepolia KEEPER_PRIVATE_KEY=0x... npm run bot            # every 12 s
 ```
 
-It trades with the deployer's test tokens (the faucet gives more). `scripts/demo-orders.ts` adds a few example strategies
-in tight ranges, so real ETH moves trigger them while the bot runs.
-
-## 4. Verify the contracts on Etherscan (optional)
-
-`ETHERSCAN_API_KEY` in `.env`; it reads the addresses and arguments from the last broadcast.
+All day, on any host that runs a container (a small server, Railway, Fly, Render):
 
 ```bash
-script/sepolia/verify.sh 11155111
-script/sepolia/verify.sh 1301
+docker build -f Dockerfile.bot -t alucard-bot .
+docker run -d --restart always -e CHAIN=sepolia -e KEEPER_PRIVATE_KEY -e RPC_URL -p 8790:8790 alucard-bot
 ```
+
+- **The key**: a new account with a little ETH and nothing else. The bot has no special rights, so a stolen key costs only
+  that ETH. Do not use the deployer's key or the owner of the price list. For arbitrage on a testnet the account also
+  needs test tokens (the faucet).
+- **RPC_URL**: a server-side key, not the one in the browser.
+- **Is it alive?** `GET /` on port 8790 answers 200 while rounds succeed and 503 when none has for two minutes. Point an
+  uptime monitor at it.
+- **Anyone can run one.** Whoever runs a rule gets its gas back plus 20%.
+
+Backup on GitHub Actions: secrets `KEEPER_PRIVATE_KEY` and `SEPOLIA_RPC_URL`, variable `KEEPER_ENABLED` = `true`. It runs
+one round every five minutes, so stops wait longer: a second line, not the main one.
 
 ## Local development
 
@@ -78,92 +72,86 @@ npm run dev:api       # terminal 1: backtest API on 127.0.0.1:8787
 npm run dev           # terminal 2: app on localhost:3000 (forwards /api/backtest to terminal 1)
 ```
 
-## The backtest
+## 3. The backtest
 
 - **Our pools** (the default, "This pool"): built at request time from the chain: every round of the two tokens'
-  Chainlink feeds (via `PriceFeeds`, read with Multicall3 `eth_call`s), the pool's fee tier, and the arbitrage trades
+  Chainlink feeds (via `Prices`, read with Multicall3 `eth_call`s), the pool's fee tier, and the arbitrage trades
   that keep the pool on that price. `frontend/api/_chain.py`; the pool list is `api/_data/deployment.json`, written by
   `npm run sync`. Optional Vercel variable `RPC_URL` (server-side); otherwise `NEXT_PUBLIC_RPC_URL`, then a public node.
   Checks: `cd frontend && .venv/bin/python -I api/test_chain_history.py`.
 - **Mainnet data**: every swap of mainnet ETH/USDC 0.30% (96k) and 0.05% (1M), 2026-04-05 to 2026-10-03, exported from
   the separate `lp_study` research code by `export_backtest.py` into `frontend/api/_data/*.npz`.
-- **Engine**: `frontend/api/_engine.py` (numpy only) decodes the exact words `createOrder` would get and runs them the
-  way `ConditionalOrders.sol` does: conditions on the pool's price, holds, keeper delay, remove, keeper
-  reserve, kept or paid-out fees, swap with slippage limit, re-add or follow, moves and the way back, repeat, close.
+- **Engine**: `frontend/api/_engine.py` (numpy only) decodes the exact words the app signs and runs them the way
+  `Autopilot.sol` does: conditions on the pool's price, holds, keeper delay, take out, the run's cost, swap with
+  slippage limit, put back or follow, moves and the way back, repeat.
   Fees use lp_study's validated swap replay.
-- **Checks**: `forge test --match-contract EditorParity` (the engine runs 2,000 random orders exactly where the contract
-  does) and `frontend/api/test_chain_history.py`.
+- **Checks**: `forge test --match-path test/autopilot/Autopilot.parity.t.sol` (2,000 replays: the engine runs each rule at the same moments as the
+  contract and ends with the same money, within 0.1%; without sales into one token, other pools, fee conditions and gas) and `frontend/api/test_chain_history.py`.
 - **Newer dates**: rerun `lp_study/fetch.py` for a new window, then `export_backtest.py`, commit, push.
 - **Caching**: requests are GETs. Mainnet history never changes: a one-year CDN cache. Our pools: one hour.
 
-## 5. Deploying the contracts
+## 4. Deploying the contracts
 
-A full deploy is a new token list, a new hook (pools belong to a hook, so new pools), `Rules`, `ConditionalOrders` and `SharedPositions`. The
-test tokens and the faucet stay. Every contract is under the 24,576-byte limit, so the same scripts work on Unichain.
+`script/Deploy.s.sol` deploys `Prices` (and lists the tokens), `RuleBook`, `Autopilot` and `Scanner`, and opens ordinary
+Uniswap pools of the test tokens at today's Chainlink price. It writes `deployments/<chain>-v2.json`. Test tokens and the
+faucet are reused.
 
-| Script | Deploys |
-|---|---|
-| `script/sepolia/02_DeployCore.s.sol` | `PriceFeeds` (lists ETH and the six test tokens on Chainlink's Sepolia feeds; USDT gets a fixed $1 mock, reused if one exists; band 200 ticks), `RuleHook` at a mined address, `Rules`, `ConditionalOrders`, `SharedPositions` (the hook is told its address first). Writes `deployments/sepolia-core.json` |
-| `script/sepolia/03_CreatePools.s.sol` | the pools at today's Chainlink prices with the deployer's liquidity, each registered in `Rules`; an existing hookless pool is reused. Writes `deployments/sepolia-pools.json` |
-
-Chainlink feeds used (Ethereum Sepolia): ETH / USD `0x694AA1769357215DE4FAC081bf1f309aDC325306`, BTC / USD
-`0x1b44F3514812d835EB1BDB0acB33d3fA3351Ee43`, LINK / USD `0xc59E3633BAAC79493d908e63626716e204A45EdF` (1 h heartbeat);
-USDC / USD `0xA2F78ab2355fe2f984D808B5CeE7FD0A93D5270E`, DAI / USD `0x14866185B1962B63C3Ea9E03Bc1da838bab34C19` (24 h).
-
-1. Rehearse on a local fork (nothing is sent to Sepolia; the real `deployments/` files are not touched):
+1. Rehearse on a local fork. Nothing is sent to Sepolia, and throwaway keys are used:
    ```bash
    set -a; source .env; set +a
-   anvil --fork-url $SEPOLIA_RPC --port 8546        # terminal 1
-   script/sepolia/rehearse-fork.sh                  # terminal 2
+   anvil --fork-url "$SEPOLIA_RPC" --port 8547      # terminal 1
+   script/rehearse-fork.sh                       # terminal 2
    ```
-   It deploys into `deployments/fork/`, gives every token a mock Chainlink feed (`ForkMarket.s.sol`, through the
-   2-day timelock), points the frontend at the fork, then runs `check-rules` (every template against the contract) and
-   `e2e-fork` (the market moves, `arb.ts` follows, the keeper runs: pushes alone fire nothing, holds wait, moves go
-   out and come back). To click through the app against the fork: `NEXT_PUBLIC_RPC_URL=http://127.0.0.1:8546
-   NEXT_PUBLIC_LOGS_RPC_URL=http://127.0.0.1:8546 NEXT_DIST_DIR=.next-fork npx next dev -p 3107`.
-2. Real deploy (Sepolia charges far more gas for contract code than forge estimates locally, hence the multiplier):
+   It deploys, opens positions with the app's own code, moves the market and lets the bot run the rules.
+2. The real one:
    ```bash
-   forge script script/sepolia/02_DeployCore.s.sol --rpc-url $SEPOLIA_RPC --broadcast --private-key $PRIVATE_KEY --gas-estimate-multiplier 1000
-   forge script script/sepolia/03_CreatePools.s.sol --rpc-url $SEPOLIA_RPC --broadcast --private-key $PRIVATE_KEY --gas-estimate-multiplier 1000
+   TREASURY=0x... forge script script/Deploy.s.sol --rpc-url "$SEPOLIA_RPC" --broadcast --slow -g 900 --private-key "$PRIVATE_KEY"
    ```
-   Add `--slow` (a delegated account may have one transaction in flight) and `--with-gas-price 1gwei --priority-gas-price
-   1000000`: the base fee can rise 100x between two blocks, and a stuck transaction blocks the rest. If it stops, repeat
-   with `--resume`.
-3. `cd frontend && npm run sync` (back to the real `deployments/`; it writes every chain it finds), then
-   `CHAIN=sepolia APPROVE=1 npx tsx scripts/check-rules.ts` (the deployer approves the new vault, every template is
-   dry-run against it) and `npx tsx scripts/arb.ts --once` so every pool
-   (an older hookless one too) starts on Chainlink. Commit, push.
+   `TREASURY` is where the 0.05% goes, **for good**: there is no way to change it. If it stops half way, repeat with
+   `--resume`. `-g 900` is needed: Sepolia has the Glamsterdam upgrade, where creating a contract costs about 7 times the
+   gas Foundry estimates. Unused gas is not charged.
+3. `cd frontend && npm run sync`, commit `deployments/`, `frontend/lib/generated/` and `frontend/api/_data/deployment.json`,
+   push. After a rehearsal, run `npm run sync` too: the rehearsal leaves the app pointing at the fork.
+4. Start the bot (section 2).
 
-### Unichain Sepolia
+Who can do what afterwards: the owner of `Prices` can list a token that is not listed yet. Nobody can change or remove a
+listed price, pause the Autopilot, or touch a position. On a mainnet, make that owner a multisig.
 
-The same scripts (they pick files and Chainlink feeds by chain id: `script/sepolia/Net.sol`). Your Sepolia Alchemy URL
-works there with the network swapped. Gas is a fraction of a cent, so no multiplier is needed:
+### Base (mainnet, after the audit)
+
+`script/DeployBase.s.sol` makes no tokens or pools and puts in no money. It lists ETH, WETH, cbBTC, USDC and USDT with
+Chainlink's Base feeds, passes `Prices` Base's sequencer uptime feed and L1 fee oracle, deploys, and registers the
+existing pools of those tokens. Before sending anything it checks every address (feed description, decimals and a fresh
+answer; the sequencer up; token symbols and decimals) and stops on any mismatch; afterwards it checks ETH is priced
+like Chainlink. Rehearse it on a fork first, without `--broadcast` (nothing is sent):
 
 ```bash
-set -a; source .env; set +a
-U=${SEPOLIA_RPC/eth-sepolia/unichain-sepolia}
-for s in 01_DeployTokens 05_DeployFaucet 02_DeployCore 03_CreatePools; do
-  forge script script/sepolia/$s.s.sol --rpc-url $U --broadcast --private-key $PRIVATE_KEY
-done
-cd frontend && npm run sync
-CHAIN=unichain APPROVE=1 npx tsx scripts/check-rules.ts && CHAIN=unichain npx tsx scripts/arb.ts --once
+TREASURY=0x... OUT_DIR=./deployments/fork forge script script/DeployBase.s.sol --fork-url https://mainnet.base.org
 ```
 
-01 and 05 only once per chain (tokens and faucet are reused). On Vercel, `NEXT_PUBLIC_UNICHAIN_RPC_URL` is optional: by
-default the app uses the Sepolia Alchemy URL with the network swapped (allow both networks for the key in Alchemy).
+```bash
+TREASURY=0x... PRICES_OWNER=0x... forge script script/DeployBase.s.sol --rpc-url "$BASE_RPC" --broadcast --slow --verify --private-key "$PRIVATE_KEY"
+```
 
-Admin calls on `PriceFeeds` (owner only): `setFeed(token, aggregator, maxAge)` lists a new token at once; changing or
-removing a listed one is announced with `queueFeed(token, aggregator, maxAge)` (aggregator 0 removes) and applied with
-`setFeed` two days later. The band (how far a pool's price may be from Chainlink: `setMaxDeviationTicks`, 200 ≈ 2%, and
-`setPairBand` for a tighter pair, 50 for two stablecoins) and the optional L2 sequencer feed (`setSequencer`) are set by
-`02_DeployCore`, which then calls `lockBands`: from then on every change is announced with `queueBand` / `queueSequencer`
-and applied two days later. `transferOwnership` then `acceptOwnership` hands the list over.
+`PRICES_OWNER` (a multisig) is then offered the price list and takes it with `acceptOwnership()`.
 
-Earlier deployments (their orders can be cancelled there): before gas refunds, ConditionalOrders `0xDf6A964B8AF2Fdc20D186F1B73487Ab0e3986731` on
-Sepolia and `0x555Fa495A3e0E854971605D84fb7723f8f762C2C` on Unichain Sepolia; before shared exits (the version at submission), ConditionalOrders `0xC239325252865b1BEEECBC08052D47bC3a3Bad83` on
-Sepolia and `0x950a1a1BCb4807783255A7f47E1F99ae4928208b` on Unichain Sepolia; with the card table, ConditionalOrders `0x225CE2a16dd09335E5116701AF5d1011488D179e` on
-Sepolia and `0xAC8aD0C04B8eDc28be2f027D7e9aCb65f9c76d21` on Unichain Sepolia; before own condition contracts, ConditionalOrders `0x9909261057eE2165aA9a2317b960Aa51812D04B3` on
-Sepolia and `0x718221B1f8433927b3aAF2BcC3c6Eb092a1a1FD2` on Unichain Sepolia; before the 2026-11-28 guard update, ConditionalOrders
-`0xa653D69C934B431431C11e55a59bbf69e524Db3c` on Sepolia and `0xb190f93B9511B40c12F068b9bdd2d392aBAC3FBD` on Unichain
-Sepolia; on Sepolia also `0x6CD66E4c91635E2C7705fa2CE61Ac6df24cb12d3` (before the 2026-11-27 review fixes), `0xfCde70E4Ec35C79CD025306ff26AE1dEfFe72408` (average-price version), `0x05c6f35e2F12eFc54F26b26CE16A6226Ac74B6bC`; v1
-ConditionalOrders `0x4F2B3Af637Bd20D56D4238033f23a4c1CE381D63` (RuleHook `0x9D4E651bb9a27a9b1406151b3f12Bb1a61B090c0`).
+**Which pools.** A pool is registered only if it holds at least `MIN_DEPTH_USD` (default $100,000) within about 1% of
+its price: a shallow pool moves a lot for little money, so a rule there would often wait (the owner's slippage stops it)
+or rebalance at a poor price. Anyone can register any other pool of listed tokens later, so this is only where the app
+starts. On a Base fork on 2026-12-13, of the 22 standard pools (no hook) of these tokens that exist, only ETH/cbBTC 0.05%
+passed (about $640,000); ETH/USDC 0.3% had about $35,000, ETH/USDC 0.05% about $10,700, USDC/cbBTC 0.3% about $13,000.
+Most of Base's liquidity for these pairs is elsewhere (Uniswap v3, and v4 pools with hooks). Decide the threshold, and
+whether to allow pools with a given hook (`RuleBook.allowHook`: the price list's owner, for good, so only a hook that cannot
+harm a position), at deploy time with fresh numbers.
+
+Feed ages: ETH/USD and cbBTC/USD answered at least every 20 minutes over their last 24 updates, so an answer older than an
+hour is not used; USDC/USD and USDT/USD answer daily, so 26 hours.
+
+### Before a mainnet
+
+- An external audit of `src/`.
+- Swaps in the app: it routes through its own pools. Real liquidity needs Uniswap's Trading API (a key).
+- No mocks, no faucet, no arbitrage bot.
+
+The v1 contracts (the hackathon version) stay on the testnets. Their code and addresses are in git history
+(commit `2e2928f`); positions there can be closed with the app of that commit.

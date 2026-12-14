@@ -23,7 +23,7 @@ const enc = (_: string, v: unknown) => (typeof v === "bigint" ? { $b: v.toString
 const dec = (_: string, v: unknown) => (v && typeof v === "object" && "$b" in (v as object) ? BigInt((v as { $b: string }).$b) : v);
 
 function cacheKey(params: object) {
-  return `alucard.logs.${CHAIN_ID}.${CORE.conditionalOrders}.${JSON.stringify(params, enc)}`;
+  return `alucard.logs.${CHAIN_ID}.${CORE.autopilot}.${JSON.stringify(params, enc)}`;
 }
 function readCache(key: string): { to: bigint; logs: unknown[] } | null {
   try {
@@ -41,13 +41,13 @@ function writeCache(key: string, to: bigint, logs: unknown[]) {
   }
 }
 
-/** Every matching log from our deploy block to the latest block, in chunks the node accepts, a few at a time. */
-export async function getLogsSinceDeploy<T extends Omit<NonNullable<GetLogsArgs>, "fromBlock" | "toBlock" | "blockHash">>(params: T) {
+/** Every matching log from `first` to the latest block, in chunks the node accepts, a few at a time. */
+export async function getLogsSince<T extends Omit<NonNullable<GetLogsArgs>, "fromBlock" | "toBlock" | "blockHash">>(first: bigint, params: T) {
   const head = await logsClient.getBlockNumber();
   const p = params as { address?: unknown; event?: { name?: string }; args?: unknown };
   const key = cacheKey({ a: p.address, e: p.event?.name, args: p.args });
   const cached = readCache(key);
-  const start = cached ? cached.to + 1n : BigInt(CORE.deployBlock);
+  const start = cached ? cached.to + 1n : first;
   const ranges: [bigint, bigint][] = [];
   for (let from = start; from <= head; from += CHUNK) ranges.push([from, from + CHUNK - 1n < head ? from + CHUNK - 1n : head]);
   const found: unknown[] = [];
