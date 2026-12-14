@@ -24,6 +24,8 @@ backtest needs it.
    (`https://eth-sepolia.g.alchemy.com/v2/<key>`). Event logs are read from a public
    Sepolia node in 50,000-block chunks, because free Alchemy keys answer only 10 blocks per log query; set
    `NEXT_PUBLIC_LOGS_RPC_URL` to use another node.
+   WalletConnect needs no variable: its project ID is public and stands in `frontend/lib/wagmi.ts`. On dashboard.reown.com,
+   allow only your own domain to use it.
 4. Deploy. Vercel builds the Next.js app and, from the same folder, the Python function `api/backtest.py`
    (`requirements.txt` installs numpy; `vercel.json` bundles `api/_data` and allows 60 s per request).
 5. Check after the first deploy:

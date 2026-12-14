@@ -44,7 +44,7 @@ export function useTx() {
   const queries = useQueryClient();
   const { writeContractAsync } = useWriteContract();
   const { sendTransactionAsync } = useSendTransaction();
-  const { address } = useAccount();
+  const { address, connector } = useAccount();
   const [state, setState] = useState<TxState>({ busy: false, message: null, error: null, hash: null });
   // a list on the page already says how each step goes: it gets one notice, at the end
   const listed = useRef<{ hash?: string } | null>(null);
@@ -111,13 +111,14 @@ export function useTx() {
 
   /** Whether this wallet can send several steps as one transaction, all or nothing (EIP-5792). */
   const canBatch = useCallback(async () => {
+    if (connector?.id === "walletConnect") return false; // on a phone every question opens the wallet app, this one too
     try {
       const c = (await getCapabilities(config, { chainId: CHAIN_ID as never })) as { atomic?: { status?: string } };
       return c?.atomic?.status === "supported" || c?.atomic?.status === "ready";
     } catch {
       return false;
     }
-  }, [config]);
+  }, [config, connector]);
 
   /** Every step in one confirmation: all of them happen, or none. */
   const sendBatch = useCallback(
