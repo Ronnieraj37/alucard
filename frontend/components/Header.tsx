@@ -1,14 +1,15 @@
 "use client";
 
-import { Check, ChevronDown, Droplets, Wallet } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { Check, ChevronDown, Copy, Droplets, LogOut, Wallet } from "lucide-react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { APP_NAME } from "@/lib/brand";
 import { Mark } from "@/components/Mark";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { type Abi } from "viem";
-import { useAccount, useConnect, useDisconnect, useSwitchChain } from "wagmi";
+import { useAccount, useDisconnect, useSwitchChain } from "wagmi";
 import { CHAIN_ID, CHAINS, type ChainId, SUPPORTED, setChain } from "@/lib/chain";
+import { useConnectWallet } from "@/lib/connect";
 import { faucetAbi } from "@/lib/generated/abis";
 import { CORE } from "@/lib/pools";
 import { useTx } from "@/lib/tx";
@@ -24,7 +25,7 @@ const NAV = [
 export default function Header() {
   const path = usePathname();
   const { address, chainId, isConnected } = useAccount();
-  const { connect, connectors, isPending } = useConnect();
+  const connectWallet = useConnectWallet();
   const { disconnect } = useDisconnect();
   const { switchChain } = useSwitchChain();
   const tx = useTx();
@@ -80,21 +81,18 @@ export default function Header() {
             }}
           />
           {isConnected && !wrongChain && (
-            <button className="btn btn-light !rounded-full" disabled={tx.state.busy} onClick={faucet} title="Mint free test tokens: one transaction">
-              <Droplets className="h-4 w-4" /> <span className="hidden sm:inline">Faucet</span>
+            <button className="btn btn-light !rounded-full max-sm:!hidden" disabled={tx.state.busy} onClick={faucet} title="Mint free test tokens: one transaction">
+              <Droplets className="h-4 w-4" /> Faucet
             </button>
           )}
           {wrongChain ? (
-            <button className="btn btn-dark !rounded-full" onClick={() => switchChain({ chainId: CHAIN_ID })}>
-              Switch to {CHAINS[CHAIN_ID].short}
+            <button className="btn btn-dark !rounded-full max-sm:!px-3 max-sm:!text-[13px]" onClick={() => switchChain({ chainId: CHAIN_ID })}>
+              <span className="hidden sm:inline">Switch to</span> {CHAINS[CHAIN_ID].short}
             </button>
           ) : isConnected ? (
-            <button className="btn btn-light !rounded-full" onClick={() => disconnect()} title="Disconnect">
-              <Wallet className="h-4 w-4" />
-              {address!.slice(0, 6)}…{address!.slice(-4)}
-            </button>
+            <WalletMenu address={address!} onFaucet={faucet} busy={tx.state.busy} onDisconnect={() => disconnect()} />
           ) : (
-            <button className="btn btn-dark !rounded-full !py-2 max-sm:!px-3 max-sm:!text-[13px]" disabled={isPending} onClick={() => connect({ connector: connectors[0] })}>
+            <button className="btn btn-dark !rounded-full !py-2 max-sm:!px-3 max-sm:!text-[13px]" onClick={connectWallet}>
               Connect
             </button>
           )}
@@ -105,16 +103,60 @@ export default function Header() {
   );
 }
 
-/** The network the app is on, and the others it is deployed on. */
-function NetworkMenu({ onPick }: { onPick: (id: ChainId) => void }) {
+/** A menu under a header button: closes on a click elsewhere and on Escape. */
+function useMenu() {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
     const close = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && setOpen(false);
+    const key = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
     window.addEventListener("mousedown", close);
-    return () => window.removeEventListener("mousedown", close);
+    window.addEventListener("keydown", key);
+    return () => {
+      window.removeEventListener("mousedown", close);
+      window.removeEventListener("keydown", key);
+    };
   }, [open]);
+  return { open, setOpen, ref };
+}
+
+/** The connected wallet: its address, test tokens, and disconnecting (never by accident with the first tap). */
+function WalletMenu({ address, busy, onFaucet, onDisconnect }: { address: string; busy: boolean; onFaucet: () => void; onDisconnect: () => void }) {
+  const { open, setOpen, ref } = useMenu();
+  const [copied, setCopied] = useState(false);
+  const item = (icon: ReactNode, label: string, go: () => void, off = false) => (
+    <button role="menuitem" className="net-item" disabled={off} onClick={go}>
+      {icon}
+      <span className="flex-1 text-left">{label}</span>
+    </button>
+  );
+  return (
+    <div ref={ref} className="relative">
+      <button className="btn btn-light !rounded-full max-sm:!px-3" onClick={() => (setOpen((o) => !o), setCopied(false))} aria-haspopup="menu" aria-expanded={open} aria-label={`Your wallet, ${address.slice(0, 6)}…${address.slice(-4)}`}>
+        <Wallet className="h-4 w-4" />
+        <span>
+          <span className="max-sm:hidden">{address.slice(0, 6)}…</span>
+          {address.slice(-4)}
+        </span>
+      </button>
+      {open && (
+        <div className="net-menu" role="menu">
+          <p className="net-menu-h">
+            {address.slice(0, 8)}…{address.slice(-6)}
+          </p>
+          {item(copied ? <Check className="h-4 w-4 text-[var(--sage)]" /> : <Copy className="h-4 w-4" />, copied ? "Copied" : "Copy address", () => void navigator.clipboard.writeText(address).then(() => setCopied(true)))}
+          {item(<Droplets className="h-4 w-4" />, "Get test tokens", () => (setOpen(false), onFaucet()), busy)}
+          {item(<LogOut className="h-4 w-4" />, "Disconnect", () => (setOpen(false), onDisconnect()))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** The network the app is on, and the others it is deployed on. */
+function NetworkMenu({ onPick }: { onPick: (id: ChainId) => void }) {
+  const { open, setOpen, ref } = useMenu();
   return (
     <div ref={ref} className="relative">
       <button className="net-btn" onClick={() => setOpen((o) => !o)} aria-haspopup="menu" aria-expanded={open} title="Network">

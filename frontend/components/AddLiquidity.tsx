@@ -1,14 +1,15 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { ArrowRightLeft, ChevronDown, Droplets, Fuel, Pencil, Sparkles } from "lucide-react";
+import { ArrowRightLeft, ChevronDown, CircleCheck, Droplets, Fuel, Pencil } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
-import { type Abi, type PublicClient, formatUnits } from "viem";
+import { type Abi, type PublicClient } from "viem";
 import { useAccount, usePublicClient, useReadContract } from "wagmi";
 import StrategyEditor from "@/components/StrategyEditor";
-import { Menu, PoolIcons, TokenBox, TxLine } from "@/components/ui";
-import { runCostNow, smallestSensible, suggestMaxCost, usdOf } from "@/lib/autopilot";
+import { AskList, AskPreview, Menu, PoolIcons, TokenBox, TxLine } from "@/components/ui";
+import { openAsks, remix, runCostNow, smallestSensible, suggestMaxCost, usdOf } from "@/lib/autopilot";
+import { CHAIN_ID } from "@/lib/chain";
 import { faucetAbi, ruleBookAbi } from "@/lib/generated/abis";
 import { planMix } from "@/lib/mix";
 import { useOpenPosition } from "@/lib/open";
@@ -30,10 +31,18 @@ import {
   toRaw,
 } from "@/lib/pools";
 import { routeLabel } from "@/lib/quote";
-import { type Advanced, type LaneId, type Rules, DEFAULT_ADVANCED, allErrors, backLaneOf, describeLane, emptyRules, has, isValid, laneTitle, validate, whenClause } from "@/lib/rules";
-import { useConnectWallet, useTokenBalance, useTx } from "@/lib/tx";
+import { type Advanced, type LaneId, type Rules, DEFAULT_ADVANCED, TEMPLATES, allErrors, atPrices, backLaneOf, describeLane, emptyRules, has, isValid, laneTitle, validate, whenClause } from "@/lib/rules";
+import { useConnectWallet } from "@/lib/connect";
+import { useTokenBalance, useTx } from "@/lib/tx";
 
 type Preset = "2" | "5" | "15" | "full";
+/** The strategies offered in one tap. Everything else is in the editor. */
+const QUICK: [string, string][] = [
+  ["stopLoss", "Stop loss"],
+  ["takeProfit", "Take profit"],
+  ["exitRange", "Exit either way"],
+  ["trailingStop", "Trailing stop"],
+];
 
 export default function AddLiquidity() {
   const router = useRouter();
@@ -73,8 +82,40 @@ export default function AddLiquidity() {
     }
   };
 
-  // ---------------- amounts: any of the two, in any mix. What does not fit the range is swapped first.
-  const [texts, setTexts] = useState({ base: "", quote: "" });
+  // ---------------- amounts: type one and the other fills itself in, as on Uniswap. Change that one too and the two no
+  // longer fit the range: then (and only then) part of one is swapped for the other first.
+  type Side = "base" | "quote";
+  const [typed, setTyped] = useState({ base: "", quote: "" });
+  const [lead, setLead] = useState<Side>("base"); // the box the user typed in; the other follows it
+  const [own, setOwn] = useState(false); // both boxes are the user's own amounts
+  const one = (t: typeof pool.token0) => (sp === undefined || !ticks ? NaN : liquidityFor(sp, tl, tu, 10 ** t.decimals, t.address === pool.token0.address));
+  // a range beside today's price holds only one of the two tokens: only that box is shown
+  const only: Side | null = !ticks || sp === undefined ? null : !isFinite(one(pool.base)) ? "quote" : !isFinite(one(pool.quote)) ? "base" : null;
+  const follow = (side: Side) => {
+    const amount = parseFloat(typed[side]);
+    const [tok, other] = side === "base" ? [pool.base, pool.quote] : [pool.quote, pool.base];
+    return amount > 0 ? trim(+((amount * one(tok)) / one(other)).toFixed(other.decimals)) : "";
+  };
+  const texts = only
+    ? { base: "", quote: "", [only]: typed[only] }
+    : own
+      ? typed
+      : lead === "base"
+        ? { base: typed.base, quote: follow("base") }
+        : { base: follow("quote"), quote: typed.quote };
+  const swaps = own && !only; // only amounts the user chose themselves can need a swap
+  const type = (side: Side, text: string) => {
+    const next = { ...texts, [side]: text };
+    const mine = !only && (own || (side !== lead && parseFloat(typed[lead]) > 0)) && !!(next.base || next.quote);
+    setOwn(mine);
+    setTyped(mine ? next : { base: "", quote: "", [side]: text });
+    if (!mine) setLead(side);
+  };
+  /** Back to amounts that fit each other, from the one that was typed first. */
+  const refit = () => {
+    if (!(parseFloat(typed[lead]) > 0)) setLead(lead === "base" ? "quote" : "base");
+    setOwn(false);
+  };
   const [amtBase, amtQuote] = [parseFloat(texts.base) || 0, parseFloat(texts.quote) || 0];
   const base0 = pool.base.address === pool.token0.address;
   const [raw0, raw1] = base0
@@ -83,16 +124,20 @@ export default function AddLiquidity() {
   const balBase = useTokenBalance(pool.base);
   const balQuote = useTokenBalance(pool.quote);
   const entered = amtBase > 0 || amtQuote > 0;
-  const short = (balBase !== undefined && toRaw(amtBase, pool.base.decimals) > balBase) || (balQuote !== undefined && toRaw(amtQuote, pool.quote.decimals) > balQuote);
+  const shortBase = balBase !== undefined && toRaw(amtBase, pool.base.decimals) > balBase;
+  const shortQuote = balQuote !== undefined && toRaw(amtQuote, pool.quote.decimals) > balQuote;
+  const short = shortBase || shortQuote;
+  // the token that was filled in is not there: say how to go on with the other one alone
+  const lacks = own || only || shortBase === shortQuote ? null : lead === "base" && shortQuote ? [pool.quote, pool.base] : lead === "quote" && shortBase ? [pool.base, pool.quote] : null;
 
   const plan = useQuery({
-    queryKey: ["mix", poolIndex, tl, tu, String(raw0), String(raw1)],
+    queryKey: ["mix", poolIndex, tl, tu, String(raw0), String(raw1), swaps],
     enabled: entered && !!ticks && tl < tu && !!client,
     staleTime: 10_000,
     refetchInterval: 20_000,
     placeholderData: (x) => x,
     queryFn: async () => {
-      const mix = await planMix(client, pool, [tl, tu], raw0, raw1);
+      const mix = swaps ? await planMix(client, pool, [tl, tu], raw0, raw1) : await remix(client, pool, [tl, tu], raw0, raw1);
       const human = (raw: bigint, t: typeof pool.token0) => Number(raw) / 10 ** t.decimals;
       const [usdIn, usdUsed] = await Promise.all(
         [
@@ -107,15 +152,6 @@ export default function AddLiquidity() {
     },
   });
   const m = entered ? plan.data : undefined;
-  /** Fill in the other token so that no swap is needed, as Uniswap does. */
-  const match = (side: "base" | "quote") => {
-    if (sp === undefined || !ticks) return;
-    const [tok, other, amount] = side === "base" ? [pool.base, pool.quote, amtBase] : [pool.quote, pool.base, amtQuote];
-    const one = (t: typeof tok) => liquidityFor(sp, tl, tu, 10 ** t.decimals, t.address === pool.token0.address);
-    const need = (amount * one(tok)) / one(other);
-    if (isFinite(need)) setTexts(side === "base" ? { base: texts.base, quote: trim(need) } : { base: trim(need), quote: texts.quote });
-  };
-
   // ---------------- strategy (optional)
   const [rulesOn, setRulesOn] = useState(false);
   const [rules, setRules] = useState<Rules>(emptyRules());
@@ -125,9 +161,22 @@ export default function AddLiquidity() {
   // the range can change after the strategy was set (a move coming back "into this range", say): check again
   const ruleCheck = rulesOn && hasRules ? validate(pool, rules, [tl, tu]) : null;
   const ruleProblem = ruleCheck && !isValid(ruleCheck) ? allErrors(ruleCheck)[0] : null;
+  const [quick, setQuick] = useState<string | null>(null);
   useEffect(() => {
     setRules(emptyRules());
+    setRulesOn(false);
+    setQuick(null);
   }, [poolIndex]);
+  /** A one-tap strategy for this pair and range; null where it makes no sense (leaving a full range, say). */
+  const quickRules = (id: string) => {
+    const t = ticks && TEMPLATES.find((x) => x.id === id)?.build(pool, price, ticks);
+    return t && isValid(validate(pool, t, ticks)) ? t : null;
+  };
+  const pickQuick = (id: string | null) => {
+    setQuick(id);
+    setRules((id && quickRules(id)) || emptyRules());
+    setRulesOn(!!id);
+  };
 
   // ---------------- what its runs cost, and the limit the user signs
   const cost = useQuery({ queryKey: ["run-cost", JSON.stringify(rules)], enabled: rulesOn && hasRules && !!client, staleTime: 30_000, queryFn: () => runCostNow(client, rules) });
@@ -137,16 +186,29 @@ export default function AddLiquidity() {
 
   // ---------------- submit
   const tx = useTx();
-  const open = useOpenPosition(tx);
+  const { open, attach } = useOpenPosition(tx);
+  const withRules = rulesOn && hasRules ? rules : undefined;
+  // a position that is open while its strategy still waits for its confirmation, with what was chosen for it
+  const [opened, setOpened] = useState<{ id: bigint; order: Parameters<typeof attach>[1] } | null>(null);
+  const [finishing, setFinishing] = useState(false);
+  const asks = useQuery({
+    queryKey: ["asks", address, poolIndex, tl, tu, JSON.stringify(withRules ?? null), String(m?.mix.max0), String(m?.mix.max1)],
+    enabled: !!address && !!m && !short && !tx.state.busy && opened === null,
+    staleTime: 20_000,
+    placeholderData: (x) => x,
+    queryFn: async () => openAsks(client, { pool, range: [tl, tu], mix: m!.mix, rules: withRules, adv: { ...advanced, maxCostUsd: maxCost }, owner: address!, chainId: CHAIN_ID, have0: raw0, have1: raw1 }, await tx.canBatch()),
+  });
   const rangeLabel = full ? "Full range" : `${fmt(lo)} – ${fmt(hi)} ${pool.quote.symbol}`;
   const amountsLabel = m ? `${fmt(m.base)} ${pool.base.symbol} + ${fmt(m.quote)} ${pool.quote.symbol}` : "";
-  const swapped = (a: bigint, b: bigint) => {
-    const [t0, t1] = [formatUnits(a, pool.token0.decimals), formatUnits(b, pool.token1.decimals)];
-    setTexts(base0 ? { base: t0, quote: t1 } : { base: t1, quote: t0 });
-  };
   const submit = async () => {
-    const ok = await tx.run(() => open({ pool, range: [tl, tu], have0: raw0, have1: raw1, rules: rulesOn && hasRules ? rules : undefined, adv: advanced, onSwapped: swapped }), "Position opened");
-    if (ok) router.push("/pool");
+    const order = { pool, range: [tl, tu] as [number, number], rules: withRules, adv: advanced };
+    let id: bigint | undefined;
+    const ok = await tx.run(async () => (id = await open({ ...order, have0: raw0, have1: raw1, swap: swaps, onOpened: (x) => setOpened({ id: x, order }) })), "Position opened");
+    if (ok) router.push(`/pool/${id}`);
+  };
+  const finish = async () => {
+    setFinishing(true);
+    if (await tx.run(() => attach(opened!.id, opened!.order), "Strategy is on")) router.push(`/pool/${opened!.id}`);
   };
 
   const buttonText = !isConnected
@@ -154,18 +216,38 @@ export default function AddLiquidity() {
     : !entered
       ? "Enter an amount"
       : short
-        ? "Not enough balance"
-        : rulesOn && !hasRules
-          ? "Set a strategy, or turn it off"
-          : tooSmall
-            ? `A strategy needs $${MIN_POSITION_USD} or more`
-            : !m
-              ? "Finding the best way in…"
-              : rulesOn
-                ? "Open with this strategy"
-                : "Open position";
+        ? `Not enough ${shortBase && shortQuote ? "balance" : shortBase ? pool.base.symbol : pool.quote.symbol}`
+        : tooSmall
+          ? `A strategy needs $${MIN_POSITION_USD} or more`
+          : !m
+            ? swaps
+              ? "Finding the best swap…"
+              : "One moment…"
+            : rulesOn
+              ? "Open with this strategy"
+              : "Open position";
   const broke = isConnected && balBase !== undefined && balQuote !== undefined && balBase === 0n && balQuote === 0n;
   const drip = () => tx.run(() => tx.send("Get test tokens", { address: CORE.faucet, abi: faucetAbi as Abi, functionName: "drip", args: [] }), "Test tokens sent to your wallet");
+
+  if (opened && (finishing || !tx.state.busy))
+    return (
+      <div className="mx-auto flex max-w-[520px] flex-col gap-3 px-4 py-8">
+        <div className="card flex flex-col gap-4 p-5" role="status">
+          <CircleCheck className="h-7 w-7 text-[var(--sage)]" />
+          <div>
+            <h1 className="text-[22px] font-semibold leading-tight">Your position is open. Its strategy is not on yet.</h1>
+            <p className="mt-2 text-[14px] leading-relaxed text-[var(--ink2)]">It needs one more confirmation in your wallet. Until then, nothing happens by itself.</p>
+          </div>
+          <button className="btn btn-dark w-full !rounded-[14px] !py-3.5 !text-[15px]" disabled={tx.state.busy} onClick={finish}>
+            {tx.state.busy ? tx.state.message : "Switch on the strategy"}
+          </button>
+          <button className="btn btn-light w-full !rounded-[14px] !py-3" disabled={tx.state.busy} onClick={() => router.push(`/pool/${opened.id}`)}>
+            Not now, show my position
+          </button>
+          {!tx.state.busy && <TxLine state={tx.state} />}
+        </div>
+      </div>
+    );
 
   return (
     <div className="mx-auto flex max-w-[520px] flex-col gap-3 px-4 py-8">
@@ -220,60 +302,52 @@ export default function AddLiquidity() {
           </div>
         </div>
 
-        {/* the strategy: the point of Alucard, so it comes before the deposit */}
-        <div className={`strat ${rulesOn && hasRules ? "on" : ""}`}>
-          <div className="flex items-start gap-3">
-            <span className="strat-ic">
-              <Sparkles className="h-4 w-4" />
-            </span>
-            <div className="min-w-0 flex-1">
-              <div className="text-[15px] font-semibold">Strategy</div>
-              {!(rulesOn && hasRules) && (
-                <div className="text-[13px] text-[var(--muted)]">Say what should happen while you are away, or build it step by step. You can also add one later.</div>
-              )}
-              {rulesOn && hasRules && (
-                <div className="mt-1.5 flex flex-col gap-1">
-                  {(["down", "up"] as LaneId[]).map((lane) => {
-                    const text = describeLane(pool, lane, rules[lane], rules.plan);
-                    const back = rules.plan && has(rules[lane], "move") ? rules.plan.back[backLaneOf(lane)] : null;
-                    return text ? (
-                      <div key={lane} className="text-[13px] text-[var(--ink2)]">
-                        <span className={`font-semibold ${lane === "up" ? "text-[var(--sage)]" : "text-[var(--rose)]"}`}>{laneTitle(pool, lane, rules[lane])}: </span>
-                        {text}
-                        {back?.trigger && ` It comes back when ${whenClause(pool, backLaneOf(lane), back)}.`}
-                      </div>
-                    ) : null;
-                  })}
-                  {ruleProblem ? (
-                    <div className="text-[12px] text-[var(--amber)]">⚠ {ruleProblem}</div>
-                  ) : (
-                    <div className="mt-1 flex items-start gap-1.5 text-[12.5px] leading-relaxed text-[var(--muted)]">
-                      <Fuel className="mt-[3px] h-3.5 w-3.5 shrink-0" />
-                      <span>
-                        You keep the position in your wallet. A run costs its gas, {cost.data === undefined ? "…" : `about ${usd(cost.data)} today`} and never over {usd(maxCost)}, plus our fee: 0.15% of an exit, 0.05% of a move or re-range, 2% of fees put back ($100 at most).
-                      </span>
-                    </div>
-                  )}
-                </div>
+        {/* the strategy: the point of Alucard, so it comes before the deposit. One tap, or the editor for more. */}
+        <div>
+          <div className="mb-2 flex items-baseline justify-between gap-3">
+            <div className="label">While you are away</div>
+            <span className="text-[12px] text-[var(--muted)]">Optional</span>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            <button className="chip tap" data-on={!rulesOn} onClick={() => pickQuick(null)}>
+              Nothing
+            </button>
+            {QUICK.map(([id, name]) => (
+              <button key={id} className="chip tap" data-on={rulesOn && quick === id} disabled={!quickRules(id)} title={quickRules(id) ? undefined : "Not for this range"} onClick={() => pickQuick(id)}>
+                {name}
+              </button>
+            ))}
+            <button className="chip tap" data-on={rulesOn && hasRules && quick === null} disabled={!ticks} onClick={() => setEditor(true)}>
+              <Pencil className="mr-1 inline h-3 w-3" />
+              {rulesOn && hasRules ? (quick ? "Change it" : "My own: edit") : "Build my own"}
+            </button>
+          </div>
+          {rulesOn && hasRules && (
+            <div className="mt-2 flex flex-col gap-1 rounded-[12px] bg-[var(--line2)] p-3">
+              {(["down", "up"] as LaneId[]).map((lane) => {
+                const text = describeLane(pool, lane, rules[lane], rules.plan);
+                const back = rules.plan && has(rules[lane], "move") ? rules.plan.back[backLaneOf(lane)] : null;
+                return text ? (
+                  <div key={lane} className="text-[13px] text-[var(--ink2)]">
+                    <span className={`font-semibold ${lane === "up" ? "text-[var(--sage)]" : "text-[var(--rose)]"}`}>{laneTitle(pool, lane, rules[lane])}: </span>
+                    {atPrices(pool, text, [lo, hi])}
+                    {back?.trigger && ` It comes back when ${whenClause(pool, backLaneOf(lane), back)}.`}
+                  </div>
+                ) : null;
+              })}
+              {ruleProblem ? (
+                <div className="text-[12px] text-[var(--amber)]">⚠ {ruleProblem}</div>
+              ) : (
+                <details className="mt-0.5 text-[12.5px] leading-relaxed text-[var(--muted)]">
+                  <summary className="cursor-pointer">
+                    <Fuel className="mr-1 inline h-3.5 w-3.5" />
+                    It costs nothing until it runs
+                  </summary>
+                  Then it costs its gas, {cost.data === undefined ? "…" : `about ${usd(cost.data)} today`} and never over {usd(maxCost)}, plus our fee: 0.15% of an exit, 0.05% of a move or re-range, 2% of fees put back ($100 at most). Both are taken from what it moves.
+                </details>
               )}
             </div>
-          </div>
-          <div className="mt-3 flex flex-wrap gap-2">
-            <button
-              className={`btn ${rulesOn && hasRules ? "btn-light" : "btn-dark"} !py-2`}
-              onClick={() => {
-                setRulesOn(true);
-                setEditor(true);
-              }}
-            >
-              <Pencil className="h-3.5 w-3.5" /> {rulesOn && hasRules ? "Edit strategy" : "Build a strategy"}
-            </button>
-            {rulesOn && (
-              <button className="btn btn-light !py-2" onClick={() => setRulesOn(false)}>
-                Remove it
-              </button>
-            )}
-          </div>
+          )}
         </div>
 
         {/* amounts */}
@@ -286,26 +360,25 @@ export default function AddLiquidity() {
               </button>
             )}
           </div>
-          <TokenBox label={pool.base.symbol} token={pool.base} value={texts.base} onChange={(t) => setTexts((x) => ({ ...x, base: t }))} balance={num(balBase, pool.base.decimals)} />
-          <TokenBox label={pool.quote.symbol} token={pool.quote} value={texts.quote} onChange={(t) => setTexts((x) => ({ ...x, quote: t }))} balance={num(balQuote, pool.quote.decimals)} />
-          <div className="flex items-center justify-between gap-3 px-1 text-[12px] text-[var(--muted)]">
-            <span>Put in either token, or both in any mix.</span>
-            {entered && (amtBase > 0) !== (amtQuote > 0) && !full && (
-              <button className="shrink-0 underline decoration-[var(--line)] underline-offset-4 hover:text-[var(--ink)]" onClick={() => match(amtBase > 0 ? "base" : "quote")}>
-                Match without swapping
-              </button>
-            )}
-          </div>
-          {m && !short && (
+          {only !== "quote" && <TokenBox label={pool.base.symbol} token={pool.base} value={texts.base} onChange={(t) => type("base", t)} balance={num(balBase, pool.base.decimals)} />}
+          {only !== "base" && <TokenBox label={pool.quote.symbol} token={pool.quote} value={texts.quote} onChange={(t) => type("quote", t)} balance={num(balQuote, pool.quote.decimals)} />}
+          {only && <p className="px-1 text-[12px] text-[var(--muted)]">At today&apos;s price, this range holds only {only === "base" ? pool.base.symbol : pool.quote.symbol}.</p>}
+          {lacks && (
+            <p className="px-1 text-[12px] text-[var(--muted)]">
+              Lower the {lacks[0].symbol} to what you have: part of your {lacks[1].symbol} is then swapped for the rest.
+            </p>
+          )}
+          {m && !short && !swaps && <p className="px-1 text-right text-[12px] text-[var(--muted)]">Worth {usd(m.usdUsed)}</p>}
+          {m && !short && swaps && (
             <div className="mt-1 flex flex-col gap-1.5 rounded-[14px] bg-[var(--line2)] p-3 text-[12.5px] text-[var(--ink2)]" data-testid="plan">
               {m.mix.swap && (
                 <div className="flex items-start gap-2">
                   <ArrowRightLeft className="mt-[3px] h-3.5 w-3.5 shrink-0 text-[var(--muted)]" />
                   <span>
-                    First swaps {fmt(Number(m.mix.swap.amountIn) / 10 ** m.mix.swap.tokenIn.decimals)} {m.mix.swap.tokenIn.symbol} for {fmt(Number(m.mix.swap.out) / 10 ** m.mix.swap.tokenOut.decimals)} {m.mix.swap.tokenOut.symbol}
+                    These amounts do not fit the range, so {fmt(Number(m.mix.swap.amountIn) / 10 ** m.mix.swap.tokenIn.decimals)} {m.mix.swap.tokenIn.symbol} is swapped for {fmt(Number(m.mix.swap.out) / 10 ** m.mix.swap.tokenOut.decimals)} {m.mix.swap.tokenOut.symbol} first.
                     <span className="text-[var(--muted)]">
                       {" "}
-                      · best of our routes: {routeLabel(m.mix.swap)} · costs {usd(Math.max(0, m.swapCost))}
+                      {routeLabel(m.mix.swap)} · costs {usd(Math.max(0, m.swapCost))}
                     </span>
                   </span>
                 </div>
@@ -313,11 +386,16 @@ export default function AddLiquidity() {
               <div className="flex items-start gap-2">
                 <Droplets className="mt-[3px] h-3.5 w-3.5 shrink-0 text-[var(--muted)]" />
                 <span>
-                  {m.mix.swap ? "Then puts" : "Puts"} {amountsLabel} into the range, {usd(m.usdUsed)}.
+                  {amountsLabel} goes in, {usd(m.usdUsed)}.
                   {m.usdIn - Math.max(0, m.swapCost) - m.usdUsed > 0.01 && <span className="text-[var(--muted)]"> About {usd(m.usdIn - Math.max(0, m.swapCost) - m.usdUsed)} stays in your wallet.</span>}
                 </span>
               </div>
             </div>
+          )}
+          {swaps && (
+            <button className="self-end px-1 text-[12px] text-[var(--muted)] underline decoration-[var(--line)] underline-offset-4 hover:text-[var(--ink)]" onClick={refit}>
+              No swap: match the amounts for me
+            </button>
           )}
           {thin && (
             <p className="px-1 text-[12px] text-[var(--amber)]">
@@ -331,9 +409,10 @@ export default function AddLiquidity() {
           disabled={isConnected && (!m || short || tx.state.busy || tooSmall || (rulesOn && (!hasRules || !!ruleProblem)))}
           onClick={isConnected ? submit : connectWallet}
         >
-          {tx.state.busy ? tx.state.message : buttonText}
+          {tx.state.busy ? (tx.state.list && tx.state.list.asks.length > 1 ? `Step ${tx.state.list.at + 1} of ${tx.state.list.asks.length}` : tx.state.message) : buttonText}
         </button>
-        {!tx.state.busy && <TxLine state={tx.state} />}
+        {tx.state.busy ? <AskList list={tx.state.list} /> : <TxLine state={tx.state} />}
+        {!tx.state.busy && opened === null && asks.data && m && !short && !tooSmall && !ruleProblem && <AskPreview asks={asks.data} />}
       </div>
 
       {poolMenu && (
@@ -343,7 +422,8 @@ export default function AddLiquidity() {
           onPick={(p) => {
             setPoolIndex(p.index);
             setPreset("5");
-            setTexts({ base: "", quote: "" });
+            setTyped({ base: "", quote: "" });
+            setOwn(false);
             setPoolMenu(false);
           }}
           render={(p) => (
@@ -376,6 +456,7 @@ export default function AddLiquidity() {
           }}
           onSave={(r, a) => {
             setRules(r);
+            setQuick(null);
             setAdvanced(a);
             setRulesOn(true);
             setEditor(false);

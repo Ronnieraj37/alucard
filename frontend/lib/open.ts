@@ -1,13 +1,14 @@
 "use client";
 
-// Opening a position, start to end: one confirmation where the wallet can batch, otherwise step by step.
+// Opening a position, start to end: one confirmation where the wallet can batch, otherwise as few as Uniswap allows.
 import { useCallback } from "react";
-import { type PublicClient, erc20Abi } from "viem";
+import { type Log, type PublicClient, parseEventLogs } from "viem";
 import { useAccount, usePublicClient, useSignTypedData } from "wagmi";
-import { type Sign, beforeOpen, openCalls, remix, runCostNow, suggestMaxCost } from "./autopilot";
+import { positionManagerAbi } from "./abis-extra";
+import { ASK, type Sign, attachCalls, beforeOpen, openAsks, openCalls, remix, runCostNow, suggestMaxCost, swapOpenCall, swapOpenNeeds } from "./autopilot";
 import { CHAIN_ID } from "./chain";
 import { planMix } from "./mix";
-import { type Pool, type Token } from "./pools";
+import { CORE, type Pool, ZERO } from "./pools";
 import { type Advanced, type Rules } from "./rules";
 import { useTx } from "./tx";
 
@@ -21,15 +22,52 @@ export const deadline = async (client: PublicClient) => (await client.getBlock()
 
 export function useSign(): Sign {
   const { signTypedDataAsync } = useSignTypedData();
-  return useCallback((t) => signTypedDataAsync(t as never), [signTypedDataAsync]);
+  const { address } = useAccount();
+  // always the account the flow began with: if the wallet was switched meanwhile, it stops here
+  return useCallback((t) => signTypedDataAsync({ ...t, account: address } as never), [address, signTypedDataAsync]);
 }
+
+/** The first position a transaction minted to `owner` (a rule that parks mints its second one after it). */
+function mintedId(logs: Log[], owner: string): bigint {
+  const t = parseEventLogs({ abi: positionManagerAbi, eventName: "Transfer", logs, strict: true }).find(
+    (l) => l.address.toLowerCase() === CORE.positionManager.toLowerCase() && l.args.from === ZERO && l.args.to.toLowerCase() === owner.toLowerCase(),
+  );
+  if (!t) throw new Error("The position was opened. Find it on the Pool page.");
+  return t.args.id;
+}
+
+type Target = { pool: Pool; range: [number, number]; rules?: Rules; adv: Advanced };
+export type OpenOrder = Target & {
+  have0: bigint;
+  have1: bigint;
+  swap?: boolean; // false: only what is there, without a swap
+  onOpened?: (id: bigint) => void; // open, with its strategy still to come
+};
 
 export function useOpenPosition(tx: ReturnType<typeof useTx>) {
   const client = usePublicClient() as PublicClient;
   const { address } = useAccount();
-  const sign = useSign();
-  return useCallback(
-    async (o: { pool: Pool; range: [number, number]; have0: bigint; have1: bigint; rules?: Rules; adv: Advanced; swap?: boolean; onSwapped?: (have0: bigint, have1: bigint) => void }) => {
+  const signData = useSign();
+  const { signing } = tx;
+  const sign: Sign = useCallback((t) => signing(t.primaryType === "Permit" ? ASK.signNft : ASK.sign, () => signData(t)), [signing, signData]);
+
+  /** The strategy, on a position that was just opened. */
+  const attach = useCallback(
+    async (id: bigint, o: Target) => {
+      const owner = address!;
+      // the node that answers may be a block behind the one that confirmed the position
+      for (let i = 0; i < 10; i++) {
+        if (await client.readContract({ address: CORE.positionManager, abi: positionManagerAbi, functionName: "ownerOf", args: [id] }).then(() => true, () => false)) break;
+        await new Promise((r) => setTimeout(r, 1000));
+      }
+      const adv = await withMaxCost(client, o.adv, o.rules!);
+      for (const s of await attachCalls(client, { id, pool: o.pool, range: o.range, rules: o.rules!, adv, owner, chainId: CHAIN_ID, subscriber: ZERO }, await deadline(client), sign)) await tx.sendStep(s);
+    },
+    [address, client, sign, tx],
+  );
+
+  const open = useCallback(
+    async (o: OpenOrder): Promise<bigint> => {
       const owner = address!;
       const { pool, range } = o;
       tx.say("Finding the best way in…");
@@ -37,27 +75,34 @@ export function useOpenPosition(tx: ReturnType<typeof useTx>) {
       const mix = o.swap === false ? await remix(client, pool, range, o.have0, o.have1) : await planMix(client, pool, range, o.have0, o.have1);
       if (mix.liquidity === 0n) throw new Error("These amounts are too small to open a position with.");
       const adv = o.rules ? await withMaxCost(client, o.adv, o.rules) : o.adv;
-      const input = { pool, range, mix, rules: o.rules, adv, owner, chainId: CHAIN_ID };
-      const what = o.rules ? "Open the position with its rule" : "Open the position";
+      const input = { pool, range, mix, rules: o.rules, adv, owner, chainId: CHAIN_ID, have0: o.have0, have1: o.have1 };
 
-      if (await tx.canBatch()) {
+      const batch = await tx.canBatch();
+      tx.plan(await openAsks(client, input, batch));
+      if (batch) {
         const steps = [...(await beforeOpen(client, input, await deadline(client), true)), ...(await openCalls(client, input, await deadline(client), sign, true))];
-        return tx.sendBatch(what, steps);
+        const receipts = await tx.sendBatch(o.rules ? ASK.openWithStrategy.label : ASK.open.label, steps);
+        return mintedId(receipts.flatMap((r) => r.logs as unknown as Log[]), owner);
       }
-      const balance = (t: Token) => client.readContract({ address: t.address, abi: erc20Abi, functionName: "balanceOf", args: [owner] });
-      const start = new Map<Token, bigint>();
-      for (const t of [pool.token0, pool.token1]) if (!t.native) start.set(t, await balance(t));
-      for (const s of await beforeOpen(client, input, await deadline(client))) await tx.sendStep(s);
+
       if (mix.swap) {
-        // use what the swap really gave, at the price there is now
-        const now = async (t: Token, had: bigint, planned: bigint) => (t.native ? planned : had + (await balance(t)) - start.get(t)!);
-        const [have0, have1] = [await now(pool.token0, o.have0, mix.max0), await now(pool.token1, o.have1, mix.max1)];
-        o.onSwapped?.(have0, have1); // trying again after a failure below must not swap again
-        input.mix = await remix(client, pool, range, have0, have1);
+        for (const s of (await swapOpenNeeds(client, owner, pool, o.have0, o.have1)).steps) await tx.sendStep(s);
+        const { logs } = await tx.sendStep(await swapOpenCall(client, input, await deadline(client), sign));
+        const id = mintedId(logs, owner);
+        if (o.rules) {
+          o.onOpened?.(id); // trying again after a failure below must not open another one
+          await attach(id, { ...o, adv });
+        }
+        return id;
       }
-      tx.say("One signature may be asked for, then the position itself…");
-      for (const s of await openCalls(client, input, await deadline(client), sign)) await tx.sendStep(s);
+
+      for (const s of await beforeOpen(client, input, await deadline(client))) await tx.sendStep(s);
+      const logs: Log[] = [];
+      for (const s of await openCalls(client, input, await deadline(client), sign)) logs.push(...(await tx.sendStep(s)).logs);
+      return mintedId(logs, owner);
     },
-    [address, client, sign, tx],
+    [address, attach, client, sign, tx],
   );
+
+  return { open, attach };
 }

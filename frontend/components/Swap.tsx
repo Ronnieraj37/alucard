@@ -6,7 +6,7 @@ import { ArrowDown, Info } from "lucide-react";
 import { useMemo, useState } from "react";
 import { type PublicClient } from "viem";
 import { useAccount, usePublicClient, useReadContract } from "wagmi";
-import { Menu, TokenBox, TokenIcon, TokenPill, TxLine } from "@/components/ui";
+import { AskList, Menu, TokenBox, TokenIcon, TokenPill, TxLine } from "@/components/ui";
 import { allowance, closeCall, usdOf } from "@/lib/autopilot";
 import { ruleBookAbi } from "@/lib/generated/abis";
 import { deadline, useOpenPosition } from "@/lib/open";
@@ -14,7 +14,8 @@ import { CORE, MIN_POSITION_USD, POOLS, type Token, TOKENS, fmt, priceAtTick, pr
 import { type Position, usePortfolio } from "@/lib/positions";
 import { minOut as atLeast, quotes, routeLabel, routes, swapCall } from "@/lib/quote";
 import { DEFAULT_ADVANCED, emptyLane, type Rules } from "@/lib/rules";
-import { useConnectWallet, useTokenBalance, useTx } from "@/lib/tx";
+import { useConnectWallet } from "@/lib/connect";
+import { useTokenBalance, useTx } from "@/lib/tx";
 
 const tradable = (t: Token) => TOKENS.filter((x) => x.address !== t.address && routes(t, x).length > 0);
 const sym = (s: string) => s;
@@ -76,9 +77,12 @@ function MarketSwap() {
   const swap = () =>
     tx.run(async () => {
       if (!chosen || !address) return;
-      const steps = [...(await allowance(client, address, tokIn, CORE.swapRouter, chosen.amountIn)), { label: `Swap ${fmt(amt)} ${tokIn.symbol}`, call: swapCall(chosen, minOut, address, await deadline(client)) }];
+      const steps = [...(await allowance(client, address, tokIn, CORE.swapRouter, chosen.amountIn)), { label: `Swap ${fmt(amt)} ${tokIn.symbol}`, why: `You get at least ${fmt(Number(minOut) / 10 ** tokOut.decimals)} ${tokOut.symbol}.`, call: swapCall(chosen, minOut, address, await deadline(client)) }];
       if (steps.length > 1 && (await tx.canBatch())) await tx.sendBatch(steps[1].label, steps);
-      else for (const x of steps) await tx.sendStep(x);
+      else {
+        tx.plan(steps);
+        for (const x of steps) await tx.sendStep(x);
+      }
       setAmount("");
     }, "Swapped");
 
@@ -127,11 +131,7 @@ function MarketSwap() {
       <button className="btn btn-dark m-1 !rounded-[14px] !py-3.5 !text-[15px]" disabled={isConnected && (label !== "Swap" || tx.state.busy)} onClick={isConnected ? swap : connectWallet}>
         {tx.state.busy ? tx.state.message : label}
       </button>
-      {!tx.state.busy && (
-        <div className="px-2 pb-1">
-          <TxLine state={tx.state} />
-        </div>
-      )}
+      <div className="px-2 pb-1">{tx.state.busy ? <AskList list={tx.state.list} /> : <TxLine state={tx.state} />}</div>
       {menu && (
         <Menu
           items={menu === "in" ? TOKENS : tradable(tokIn)}
@@ -205,7 +205,7 @@ function LimitOrder() {
 
   // a limit order is an ordinary position one step wide, just past the price: crossing it sells everything, and its
   // rule then takes it all out before the price can come back
-  const open = useOpenPosition(tx);
+  const { open } = useOpenPosition(tx);
   const place = () =>
     tx.run(async () => {
       if (!bucket) return;
@@ -278,11 +278,7 @@ function LimitOrder() {
       <button className="btn btn-dark m-1 !rounded-[14px] !py-3.5 !text-[15px]" disabled={isConnected && (label !== "Place limit order" || tx.state.busy)} onClick={isConnected ? place : connectWallet}>
         {tx.state.busy ? tx.state.message : label}
       </button>
-      {!tx.state.busy && (
-        <div className="px-2 pb-1">
-          <TxLine state={tx.state} />
-        </div>
-      )}
+      <div className="px-2 pb-1">{tx.state.busy ? <AskList list={tx.state.list} /> : <TxLine state={tx.state} />}</div>
       {menu && (
         <Menu
           items={POOLS.flatMap((p) => [

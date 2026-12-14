@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronRight, Plus, Search, Wallet } from "lucide-react";
+import { ChevronRight, CircleCheck, Plus, Search, Wallet } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -8,10 +8,12 @@ import { type Abi, encodeFunctionData } from "viem";
 import { useAccount } from "wagmi";
 import { Empty, PoolIcons, TxLine } from "@/components/ui";
 import { autopilotAbi } from "@/lib/generated/abis";
+import { useFinished } from "@/lib/history";
 import { type Position, usePortfolio } from "@/lib/positions";
 import { CORE, fmt, maxUsable, minUsable, priceRange } from "@/lib/pools";
-import { type LaneId, describeLane } from "@/lib/rules";
-import { useConnectWallet, useTx } from "@/lib/tx";
+import { type LaneId, atPrices, describeLane } from "@/lib/rules";
+import { useConnectWallet } from "@/lib/connect";
+import { useTx } from "@/lib/tx";
 
 export default function Positions() {
   const { address: connected } = useAccount();
@@ -32,6 +34,8 @@ export default function Positions() {
     }, "Sent to your wallet");
 
   const withRule = data?.positions.filter((p) => p.rule) ?? [];
+  // closed by a strategy and not open any more: otherwise a position whose stop ran would simply be missing here
+  const finished = useFinished(owner).data?.filter((f) => data && ![...data.positions, ...data.others].some((p) => p.id === f.id)) ?? [];
   const without = data?.positions.filter((p) => !p.rule) ?? [];
 
   return (
@@ -108,6 +112,26 @@ export default function Positions() {
           </div>
         </section>
       )}
+      {!!finished.length && (
+        <section>
+          <div className="mb-2 text-[12.5px] font-medium text-[var(--muted)]">Closed by a strategy</div>
+          <div className="list">
+            {finished.slice(0, 5).map((f) => (
+              <Link key={String(f.id)} href={`/pool/${f.id}`}>
+                <div className="row">
+                  <CircleCheck className="h-5 w-5 shrink-0 text-[var(--sage)]" />
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[14px] font-medium text-[var(--ink)]">Position #{String(f.id)}</div>
+                    <div className="text-[12.5px] text-[var(--muted)]">{new Date(f.at * 1000).toLocaleDateString(undefined, { day: "numeric", month: "long" })}</div>
+                  </div>
+                  <span className="text-[13.5px] tabular-nums text-[var(--ink2)]">about {short(f.received)}</span>
+                  <ChevronRight className="h-4 w-4 text-[var(--muted2)]" />
+                </div>
+              </Link>
+            ))}
+          </div>
+        </section>
+      )}
       {!!data?.others.length && (
         <details className="text-[12.5px] text-[var(--muted)]">
           <summary className="cursor-pointer">
@@ -177,7 +201,7 @@ function Row({ p, as }: { p: Position; as: string | null }) {
           <div className="text-[14px] font-medium text-[var(--ink)]">
             {p.pool.base.symbol} / {p.pool.quote.symbol} <span className="font-normal text-[var(--muted)]">{p.pool.key.fee / 10_000}%</span>
           </div>
-          <div className="truncate text-[12.5px] text-[var(--muted)]">{text ?? (full ? "Full range" : `${fmt(lo)} – ${fmt(hi)} ${p.pool.quote.symbol}`)}</div>
+          <div className="truncate text-[12.5px] text-[var(--muted)]">{text ? atPrices(p.pool, text, [lo, hi]) : (full ? "Full range" : `${fmt(lo)} – ${fmt(hi)} ${p.pool.quote.symbol}`)}</div>
         </div>
         {p.usd !== null && <span className="text-[13.5px] tabular-nums text-[var(--ink2)]">{short(p.usd)}</span>}
         <span className={`pill ${status.c}`}>{status.t}</span>

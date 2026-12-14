@@ -174,6 +174,7 @@ export function fmt(n: number, digits = 5): string {
   if (!isFinite(n)) return "–";
   if (n === 0) return "0";
   const abs = Math.abs(n);
+  if (abs >= 1e15) return "over 1,000 trillion"; // test tokens are free to mint
   if (abs >= 1e6) return n.toLocaleString("en-US", { maximumFractionDigits: 0 });
   if (abs >= 1) return n.toLocaleString("en-US", { maximumSignificantDigits: Math.max(digits, Math.ceil(Math.log10(abs)) + 2) });
   return n.toPrecision(Math.min(digits, 4)).replace(/\.?0+$/, "");

@@ -1,11 +1,12 @@
 // The contract's own name for a failure. Uniswap wraps errors of the contracts it calls (WrappedError, around a rule
 // that Autopilot refused, say): they are unwrapped until the innermost one.
 import { type Abi, BaseError, type Hex, decodeAbiParameters, decodeErrorResult } from "viem";
-import { positionManagerAbi } from "./abis-extra";
+import { positionManagerAbi, universalRouterAbi } from "./abis-extra";
 import { autopilotAbi } from "./generated/abis";
 
 const WRAPPED = "0x90bfb865"; // WrappedError(address target, bytes4 selector, bytes reason, bytes details)
-const abi = [...autopilotAbi, ...positionManagerAbi].filter((x) => x.type === "error") as unknown as Abi;
+const FAILED = "0x2c4029e9"; // ExecutionFailed(uint256 commandIndex, bytes message), from the Universal Router
+const abi = [...autopilotAbi, ...positionManagerAbi, ...universalRouterAbi].filter((x) => x.type === "error") as unknown as Abi;
 
 /** The revert data somewhere inside an error, whatever the wallet or node wrapped it in. */
 function revertData(e: unknown): Hex | null {
@@ -31,9 +32,12 @@ function revertData(e: unknown): Hex | null {
 
 export function errorName(e: unknown): string | null {
   let data = revertData(e);
-  for (let i = 0; data && data.startsWith(WRAPPED) && i < 5; i++) {
+  for (let i = 0; data && (data.startsWith(WRAPPED) || data.startsWith(FAILED)) && i < 5; i++) {
     try {
-      const [, , reason] = decodeAbiParameters([{ type: "address" }, { type: "bytes4" }, { type: "bytes" }, { type: "bytes" }], `0x${data.slice(10)}`);
+      const body = `0x${data.slice(10)}` as Hex;
+      const reason = data.startsWith(FAILED)
+        ? decodeAbiParameters([{ type: "uint256" }, { type: "bytes" }], body)[1]
+        : decodeAbiParameters([{ type: "address" }, { type: "bytes4" }, { type: "bytes" }, { type: "bytes" }], body)[2];
       if (reason.length < 10) break;
       data = reason;
     } catch {

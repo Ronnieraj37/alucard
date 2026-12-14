@@ -5,6 +5,27 @@ import { CHAIN_ID } from "./chain";
 /** Uniswap v4 Quoter on the active chain (same PoolManager as our pools). Called with eth_call; it is not a view function. */
 export const QUOTER = (CHAIN_ID === 1301 ? "0x56DCD40A3F2d466F48e7F48bDBE5Cc9B92Ae4472" : "0x61b3f2011a92d183c7dbadbda940a7555ccf9227") as `0x${string}`;
 
+/** Uniswap's Universal Router on the active chain (wired to the same PositionManager as ours): it swaps and opens a
+ * position in one transaction. */
+export const UNIVERSAL_ROUTER = (CHAIN_ID === 1301 ? "0xf70536B3bcC1bD1a972dc186A2cf84cC6da6Be5D" : "0x3A9D48AB9751398BbFa63ad67599Bb04e4BdF98b") as `0x${string}`;
+
+export const universalRouterAbi = [
+  {
+    type: "function",
+    name: "execute",
+    stateMutability: "payable",
+    inputs: [
+      { name: "commands", type: "bytes" },
+      { name: "inputs", type: "bytes[]" },
+      { name: "deadline", type: "uint256" },
+    ],
+    outputs: [],
+  },
+  { type: "error", name: "ExecutionFailed", inputs: [{ type: "uint256" }, { type: "bytes" }] },
+  { type: "error", name: "TransactionDeadlinePassed", inputs: [] },
+  { type: "error", name: "V4TooLittleReceived", inputs: [{ type: "uint256" }, { type: "uint256" }] },
+] as const;
+
 const poolKey = {
   type: "tuple",
   name: "poolKey",
@@ -227,5 +248,5 @@ export const permit2Abi = [
   },
 ] as const;
 
-/** PositionManager action codes (v4-periphery Actions.sol). */
-export const ACTIONS = { DECREASE_LIQUIDITY: 0x01, MINT_POSITION: 0x02, BURN_POSITION: 0x03, TAKE_PAIR: 0x11, CLOSE_CURRENCY: 0x12, SWEEP: 0x14 } as const;
+/** Action codes of the PositionManager and of the router's v4 swaps (v4-periphery Actions.sol). */
+export const ACTIONS = { DECREASE_LIQUIDITY: 0x01, MINT_POSITION: 0x02, BURN_POSITION: 0x03, SWAP_EXACT_IN_SINGLE: 0x06, SWAP_EXACT_IN: 0x07, SETTLE: 0x0b, TAKE: 0x0e, TAKE_PAIR: 0x11, CLOSE_CURRENCY: 0x12, SWEEP: 0x14 } as const;

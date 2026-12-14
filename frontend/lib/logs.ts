@@ -41,6 +41,8 @@ function writeCache(key: string, to: bigint, logs: unknown[]) {
   }
 }
 
+export type PastLog<T> = { args: T; tx: `0x${string}`; block: bigint };
+
 /** Every matching log from `first` to the latest block, in chunks the node accepts, a few at a time. */
 export async function getLogsSince<T extends Omit<NonNullable<GetLogsArgs>, "fromBlock" | "toBlock" | "blockHash">>(first: bigint, params: T) {
   const head = await logsClient.getBlockNumber();
@@ -57,8 +59,8 @@ export async function getLogsSince<T extends Omit<NonNullable<GetLogsArgs>, "fro
     );
     found.push(...part.flat());
   }
-  // keep only what the app reads back (args), so the cache stays small
-  const slim = found.map((l) => ({ args: (l as { args?: unknown }).args }));
+  // keep only what the app reads back, so the cache stays small
+  const slim = (found as { args: unknown; transactionHash: `0x${string}`; blockNumber: bigint }[]).map((l): PastLog<unknown> => ({ args: l.args, tx: l.transactionHash, block: l.blockNumber }));
   const logs = [...(cached?.logs ?? []), ...slim];
   writeCache(key, head, logs);
   return logs;

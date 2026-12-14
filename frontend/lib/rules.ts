@@ -847,6 +847,10 @@ export function describeLane(p: Pool, id: LaneId, lane: Lane, plan?: PlanB): str
   return `${describeWhen(p, id, lane)}: ${steps}${tail}`;
 }
 
+/** The edge of "my range" as a price: "my range (below)" becomes "my range (below 1,930 USDC)". */
+export const atPrices = (p: Pool, text: string, [lo, hi]: [number, number]) =>
+  text.replace(/my range \((below|above)\)/g, (_, side) => `my range (${side} ${fmt(side === "below" ? lo : hi)} ${p.quote.symbol})`);
+
 /** "Comes back when …" lines of a move. */
 export function describeBack(p: Pool, plan: PlanB): string[] {
   return (["down", "up"] as LaneId[])

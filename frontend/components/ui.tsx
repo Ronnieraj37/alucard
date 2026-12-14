@@ -1,7 +1,8 @@
 "use client";
 
-import { ChevronDown } from "lucide-react";
+import { Check, ChevronDown, Loader2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { type Ask } from "@/lib/autopilot";
 import { type Pool, type Token, fmt } from "@/lib/pools";
 import { type TxState } from "@/lib/tx";
 
@@ -9,6 +10,53 @@ export function TxLine({ state }: { state: TxState }) {
   if (state.error) return <div className="text-[12px] text-[var(--rose)]">{state.error}</div>;
   if (state.message) return <div className={`text-[12px] ${state.busy ? "text-[var(--muted)]" : "text-[var(--sage)]"}`}>{state.message}</div>;
   return null;
+}
+
+/** What the wallet asks for, one line each. While it runs: what is done, and what it waits for now. One question needs no list. */
+export function AskList({ list }: { list?: TxState["list"] }) {
+  if (!list || list.asks.length < 2) return null;
+  return (
+    <ol className="asks" aria-live="polite">
+      {list.asks.map((a, i) => {
+        const state = i < list.at ? "done" : i === list.at ? "now" : "next";
+        return (
+          <li key={i} data-state={state} aria-current={state === "now" ? "step" : undefined}>
+            <span className="asks-n">{state === "done" ? <Check className="h-3.5 w-3.5" /> : state === "now" && list.sent ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : i + 1}</span>
+            <span>
+              <b>{a.label}</b>
+              {state === "now" ? <i>{list.sent ? "Sent. Waiting for the block…" : "Confirm in your wallet"}</i> : state === "next" && a.why ? <i>{a.why}</i> : null}
+            </span>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+const times = (n: number) => (n === 1 ? "once" : n === 2 ? "twice" : `${n} times`);
+/** Before anything is sent: how often the wallet will ask, and for what. */
+export function AskPreview({ asks }: { asks: Ask[] }) {
+  const later = asks.filter((a) => !a.first).length;
+  if (asks.length < 2) return <p className="px-1 text-center text-[12.5px] text-[var(--muted)]">Your wallet will ask once.</p>;
+  return (
+    <details className="asks-pre">
+      <summary>
+        Your wallet will ask {times(asks.length)}
+        {later < asks.length ? `. Next time, only ${times(later)}` : ""} <ChevronDown className="h-3.5 w-3.5" />
+      </summary>
+      <ol className="asks">
+        {asks.map((a, i) => (
+          <li key={i} data-state="next">
+            <span className="asks-n">{i + 1}</span>
+            <span>
+              <b>{a.label}</b>
+              <i>{a.why}</i>
+            </span>
+          </li>
+        ))}
+      </ol>
+    </details>
+  );
 }
 
 export function Field({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {

@@ -45,6 +45,22 @@ function after(s: State, pool: Pool, in0: boolean, amountIn: number): number {
   return in0 ? 1 / (1 / s.sp + x / s.L) : s.sp + x / s.L;
 }
 
+/** The same, measured: what Uniswap pays for the next 1% of the swap is the price it ends at. A thin pool holds less away
+ * from today's price, so the simple formula above is far off there. Amounts too small to measure keep the formula. */
+async function priceAfter(client: PublicClient, s: State, pool: Pool, q: Quote): Promise<number> {
+  const at = q.path.indexOf(pool);
+  if (at < 0) return s.sp; // the swap does not touch this pool
+  const before = at ? await quoteRoute(client, q.path.slice(0, at), q.tokenIn, q.amountIn) : null;
+  const [tokenIn, amountIn] = at ? [before?.tokenOut, before?.out] : [q.tokenIn, q.amountIn];
+  if (!tokenIn || !amountIn) return s.sp;
+  const in0 = tokenIn.address === pool.token0.address;
+  const more = amountIn / 100n;
+  const [a, b] = await Promise.all([quoteRoute(client, [pool], tokenIn, amountIn), quoteRoute(client, [pool], tokenIn, amountIn + more)]);
+  if (!a || !b || b.out - a.out < 100_000n || more < 100_000n) return after(s, pool, in0, Number(amountIn));
+  const rate = Number(b.out - a.out) / (Number(more) * (1 - pool.key.fee / 1e6));
+  return Math.sqrt(in0 ? rate : 1 / rate);
+}
+
 /** How to put `have0` and `have1` into `range`: the swap first (null when none is worth it), then the mint. */
 export async function planMix(client: PublicClient, pool: Pool, range: [number, number], have0: bigint, have1: bigint, opts: Partial<MixOptions> = {}): Promise<Mix> {
   const o = { slippageBps: 30, driftBps: driftFor(range), ...opts };
@@ -75,21 +91,21 @@ export async function planMix(client: PublicClient, pool: Pool, range: [number, 
   if (!best) return plain;
   let q: Quote = best;
   // a swap through the position's own pool moves its price, and with it the mix: settle on the amount
-  const through = q.path.includes(pool);
-  const priceAfter = (quote: Quote) => (through ? after(s, pool, in0, Number(quote.amountIn)) : s.sp);
+  let sp = await priceAfter(client, s, pool, q);
   for (let i = 0; i < 5; i++) {
-    const next = solve(priceAfter(q), Number(q.out) / Number(q.amountIn));
+    const next = solve(sp, Number(q.out) / Number(q.amountIn));
     if (Math.abs(next / x - 1) < 1e-4 || next < 1) break;
     x = next;
     const better = await quoteRoute(client, q.path, tokenIn, BigInt(Math.floor(x)));
     if (!better) break;
     q = better;
+    sp = await priceAfter(client, s, pool, q);
   }
   const [n0, n1] = in0 ? [have0 - q.amountIn, have1 + q.out] : [have0 + q.out, have1 - q.amountIn];
   // what the swap gives can be a little less than quoted: plan the mint with the least it may give
   const min = minOut(q.out, o.slippageBps);
   const least = q.out - (q.out * BigInt(Math.min(5, o.slippageBps))) / 10_000n;
   const [m0, m1] = in0 ? [n0, n1 - (q.out - least)] : [n0 - (q.out - least), n1];
-  const mint = mintable(priceAfter(q), range, m0, m1, o.driftBps);
+  const mint = mintable(sp, range, m0, m1, o.driftBps);
   return mint.liquidity > plain.liquidity ? { swap: { ...q, min }, ...mint } : plain;
 }

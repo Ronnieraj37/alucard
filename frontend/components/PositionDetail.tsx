@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { type Abi, type PublicClient, encodeFunctionData } from "viem";
 import { useAccount, usePublicClient } from "wagmi";
+import ClosedPosition from "@/components/ClosedPosition";
 import StrategyEditor from "@/components/StrategyEditor";
 import { Empty, PoolIcons, TxLine } from "@/components/ui";
 import { type Step, attachCalls, closeCall, endCall } from "@/lib/autopilot";
@@ -14,7 +15,7 @@ import { autopilotAbi } from "@/lib/generated/abis";
 import { deadline, useSign, withMaxCost } from "@/lib/open";
 import { type Position, type RuleInfo, type SideMemo, liveLanes, liveSide, usePosition } from "@/lib/positions";
 import { CORE, MIN_POSITION_USD, type Pool, fmt, maxUsable, minUsable, priceAtTick, priceRange } from "@/lib/pools";
-import { type Advanced, DEFAULT_ADVANCED, type Lane, type LaneId, type Rules, describeBack, describeLane, describePlan, whenClause, describeWhen, emptyRules, laneTitle, legPools } from "@/lib/rules";
+import { type Advanced, DEFAULT_ADVANCED, type Lane, type LaneId, type Rules, atPrices, describeBack, describeLane, describePlan, whenClause, describeWhen, emptyRules, laneTitle, legPools } from "@/lib/rules";
 import { useTx } from "@/lib/tx";
 
 const LANES = ["down", "up"] as LaneId[];
@@ -32,7 +33,7 @@ export default function PositionDetail({ id }: { id: bigint }) {
 
   if (q.isLoading) return <Wrap><Empty text="Loading…" /></Wrap>;
   if (q.isError) return <Wrap><Empty text="Couldn't load this position. Check your connection and try again." /></Wrap>;
-  if (!p) return <Wrap><Empty text="This position is closed or does not exist." /></Wrap>;
+  if (!p) return <Wrap><ClosedPosition id={id} /></Wrap>;
   if (!("pool" in p)) return <Wrap><Empty text={`Position #${p.id}: ${p.why}`} /></Wrap>;
 
   const r = p.rule;
@@ -213,7 +214,7 @@ function Sides({ p, r, busy, can, onRun, onPoke }: { p: Position; r: RuleInfo; b
             <div className="flex-1">
               <span className={`mb-1 inline-block rounded-full px-2 py-0.5 text-[12px] font-semibold ${lane === "up" ? "bg-[var(--sage-lt)] text-[var(--sage)]" : "bg-[var(--rose-lt)] text-[var(--rose)]"}`}>{laneTitle(p.pool, lane, L)}</span>
               <div />
-              {text ?? <span className="text-[var(--muted)]">Nothing happens.</span>}
+              {text ? atPrices(p.pool, text, priceRange(p.pool, p.tickLower, p.tickUpper)) : <span className="text-[var(--muted)]">Nothing happens.</span>}
               {r.memo[lane] && <MemoLine m={r.memo[lane]!} pool={p.pool} lane={lane} />}
               {L.trigger && r.lastRun[lane] > 0 && (
                 <div className="mt-1 flex items-center gap-1 text-[12px] text-[var(--muted)]">
@@ -304,7 +305,7 @@ function statusLine(p: Position, inRange: boolean): string {
   const here = inRange ? "In range, earning fees." : "Out of range: not earning fees.";
   if (!r) return here;
   const lanes: { down: Lane; up: Lane } = liveLanes(r);
-  const watch = LANES.filter((l) => lanes[l].trigger).map((l) => whenClause(p.pool, l, lanes[l]));
+  const watch = LANES.filter((l) => lanes[l].trigger).map((l) => atPrices(p.pool, whenClause(p.pool, l, lanes[l]), priceRange(p.pool, p.tickLower, p.tickUpper)));
   const watching = watch.length ? ` Watching: ${watch.join(", or ")}.` : "";
   if (r.ready.down || r.ready.up) return "A step is ready: keepers run it within moments, and anyone can.";
   if (r.status === "waiting") return `Waiting in plain tokens until it comes back.${watching}`;

@@ -59,6 +59,15 @@ export const routeLabel = (q: Quote) => {
   return names.join(" → ");
 };
 
+/** The route as Uniswap's routers take it: the token each pool gives, and the pool's settings. */
+export function hopsOf(q: Quote) {
+  let t = q.tokenIn;
+  return q.path.map((p) => {
+    t = other(p, t);
+    return { intermediateCurrency: t.address, fee: p.key.fee, tickSpacing: p.key.tickSpacing, hooks: p.key.hooks, hookData: "0x" as const };
+  });
+}
+
 /** The swap itself, at no worse than `min`. The router needs an allowance for `tokenIn` (unless it is ETH). */
 export function swapCall(q: Quote, min: bigint, to: `0x${string}`, deadline: bigint): Call {
   const value = q.tokenIn.native ? q.amountIn : 0n;
@@ -67,11 +76,6 @@ export function swapCall(q: Quote, min: bigint, to: `0x${string}`, deadline: big
     const args = [q.amountIn, min, same(q.tokenIn, p.token0), p.key, "0x", to, deadline];
     return { to: CORE.swapRouter, data: encodeFunctionData({ abi: routerAbi as Abi, functionName: "swapExactTokensForTokens", args }), value };
   }
-  let t = q.tokenIn;
-  const path = q.path.map((p) => {
-    t = other(p, t);
-    return { intermediateCurrency: t.address, fee: p.key.fee, tickSpacing: p.key.tickSpacing, hooks: p.key.hooks, hookData: "0x" };
-  });
-  const args = [q.amountIn, min, q.tokenIn.address, path, to, deadline];
+  const args = [q.amountIn, min, q.tokenIn.address, hopsOf(q), to, deadline];
   return { to: CORE.swapRouter, data: encodeFunctionData({ abi: routerAbi as Abi, functionName: "swapExactTokensForTokens", args }), value };
 }

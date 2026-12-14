@@ -4,8 +4,8 @@
 // It refuses any RPC that is not on this machine.
 import { createPublicClient, createWalletClient, erc20Abi, http, parseAbi, parseEther } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
-import { poolManagerAbi, positionManagerAbi } from "../../lib/abis-extra";
-import { type Step, attachCalls, beforeOpen, closeCall, endCall, openCalls, remix, runCostNow, suggestMaxCost } from "../../lib/autopilot";
+import { UNIVERSAL_ROUTER, poolManagerAbi, positionManagerAbi } from "../../lib/abis-extra";
+import { type Step, attachCalls, beforeOpen, closeCall, endCall, openCalls, remix, runCostNow, suggestMaxCost, swapOpenCall, swapOpenNeeds } from "../../lib/autopilot";
 import { CHAIN, CHAIN_ID } from "../../lib/chain";
 import { autopilotAbi, mockAggregatorAbi, pricesAbi, testTokenAbi } from "../../lib/generated/abis";
 import { planMix, poolState } from "../../lib/mix";
@@ -144,6 +144,34 @@ const zeroIs = (t: Token, p: Pool, n: number): [bigint, bigint] => (p.token0.add
 const stop = await open(alice, WETH_USDC, range5, ...zeroIs(usdc, WETH_USDC, 5_000), await T("stopLoss", WETH_USDC, range5));
 check((await client.readContract({ ...posm, functionName: "ownerOf", args: [stop.id] })) === alice.account.address, `position #${stop.id} is Alice's NFT (${stop.steps} transactions the first time, the last one ${stop.gas} gas)`);
 check((await rule(stop.id)).owner === alice.account.address, "its rule is on");
+
+console.log("\nswapping and opening in one transaction, as the app does");
+for (const p of POOLS) {
+  for (const side of ["base", "quote"] as const) {
+    const who = await person();
+    const price = priceAtTick(p, await tickOf(p));
+    const t = p[side];
+    const usd = human(toRaw(1, 18), weth) * priceAtTick(WETH_USDC, await tickOf(WETH_USDC)); // one WETH in dollars
+    const unit = p.quote.symbol === "WETH" ? usd : 1; // dollars per quote token
+    const amount = 300 / (side === "base" ? price * unit : unit);
+    await give(who, t, amount * 1.01);
+    const range = await around(p, 15);
+    const [have0, have1] = zeroIs(t, p, amount);
+    const o = { pool: p, range, mix: await planMix(client, p, range, have0, have1), adv: DEFAULT_ADVANCED, owner: who.account.address, chainId: CHAIN_ID, have0, have1 };
+    const kept = () => Promise.all([p.token0, p.token1].flatMap((x) => [balance(UNIVERSAL_ROUTER, x), balance(CORE.positionManager, x)])).then(String);
+    const before = await kept();
+    try {
+      for (const s of (await swapOpenNeeds(client, o.owner, p, have0, have1)).steps) await send(who, s);
+      const id = await client.readContract({ ...posm, functionName: "nextTokenId" });
+      await send(who, await swapOpenCall(client, o, await deadline(), (x) => who.account.signTypedData(x as never)));
+      const again = await swapOpenNeeds(client, o.owner, p, have0, have1);
+      const mine = (await client.readContract({ ...posm, functionName: "ownerOf", args: [id] })) === o.owner && (await liquidity(id)) === o.mix.liquidity;
+      check(mine && before === (await kept()) && !again.steps.length && !again.details.length, `${p.label}, only ${t.symbol}: opened, nothing kept by the routers, nothing to allow next time`);
+    } catch (e) {
+      check(false, `${p.label}, only ${t.symbol}: ${reason(e)}`);
+    }
+  }
+}
 
 console.log("\nevery template, on one position that exists already");
 const bob = await person();

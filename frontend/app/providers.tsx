@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { WagmiProvider } from "wagmi";
 import { wagmiConfig } from "@/lib/wagmi";
+import ConnectDialog from "@/components/ConnectDialog";
 import { Toaster } from "@/components/Toasts";
 
 // Pages that read nothing chain-specific in their first render: they render on the server too, so their text is in
@@ -22,6 +23,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
     <WagmiProvider config={wagmiConfig}>
       <QueryClientProvider client={client}>{mounted || STATIC(path) ? children : null}
         {mounted && <Toaster />}
+        {mounted && <ConnectDialog />}
       </QueryClientProvider>
     </WagmiProvider>
   );

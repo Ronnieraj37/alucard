@@ -29,5 +29,7 @@ export const HUMAN_ERRORS: Record<string, string> = {
   NoRule: "This position has no rule any more.",
   MaximumAmountExceeded: "The price moved while you were confirming. Try again.",
   SlippageExceeded: "The price moved while you were confirming, so nothing was swapped. Try again.",
+  V4TooLittleReceived: "The price moved while you were confirming, so nothing was swapped. Try again.",
   DeadlinePassed: "This took too long to confirm. Try again.",
+  TransactionDeadlinePassed: "This took too long to confirm. Try again.",
 };

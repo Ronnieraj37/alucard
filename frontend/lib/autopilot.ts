@@ -1,14 +1,28 @@
 // Everything the app sends to open a position and to put a rule on one. Positions are ordinary Uniswap v4 NFTs in the
 // user's wallet; a rule is attached with Uniswap's own `subscribe`, and Autopilot (src/Autopilot.sol) checks it.
 import { type Abi, type PublicClient, encodeAbiParameters, encodeFunctionData, encodePacked, erc20Abi, maxUint256, parseAbi } from "viem";
-import { ACTIONS, permit2Abi, poolManagerAbi, positionManagerAbi } from "./abis-extra";
+import { ACTIONS, UNIVERSAL_ROUTER, permit2Abi, poolManagerAbi, positionManagerAbi, universalRouterAbi } from "./abis-extra";
 import { pricesAbi } from "./generated/abis";
 import { type Mix, driftFor, mintable, poolState } from "./mix";
 import { CORE, type Pool, type Token, ZERO, floorTo, liquidityFor, maxUsable, minUsable, ticksForPct } from "./pools";
-import { type Call, minOut, quotes, swapCall } from "./quote";
+import { type Call, hopsOf, minOut, quotes, swapCall } from "./quote";
 import { type Advanced, type Rules, conditionOf, encodeRules, has, legPools } from "./rules";
 
-export type Step = { label: string; call: Call };
+/** One thing the wallet is asked for, and why, in words for the list beside the button. */
+export type Ask = { label: string; why: string; first?: boolean }; // first: not asked again next time
+export type Step = { label: string; why?: string; first?: boolean; call: Call };
+export const ASK = {
+  sign: { label: "Sign for your tokens", why: "Free. Lets Uniswap use them for this and later deposits, for 30 days.", first: true },
+  signNft: { label: "Sign for the strategy", why: "Free. Lets Alucard carry it out on this position." },
+  open: { label: "Open the position", why: "It goes to your wallet." },
+  swapOpen: { label: "Open the position", why: "Swaps what the range needs and opens it, together. It goes to your wallet." },
+  openWithStrategy: { label: "Open the position with its strategy", why: "Both together. The position goes to your wallet." },
+  attach: { label: "Switch on the strategy", why: "You can change it or take it off whenever you like." },
+  change: { label: "Change the strategy", why: "The position itself stays as it is." },
+  second: { label: "Open the second position", why: "Where the money goes while it is away. Almost empty for now." },
+  batch: { label: "Confirm once", why: "Your wallet does everything together: all of it happens, or none." },
+} satisfies Record<string, Ask>;
+
 const posm = CORE.positionManager;
 const pilot = CORE.autopilot;
 const posmCall = (functionName: string, args: readonly unknown[]) => encodeFunctionData({ abi: positionManagerAbi as unknown as Abi, functionName, args });
@@ -59,7 +73,7 @@ export const smallestSensible = (now: number) => now * 3 * 10;
 
 // ------------------------------------------------------------------ a rule, as Autopilot's Config
 
-const CONFIG = [
+export const CONFIG = [
   {
     type: "tuple",
     components: [
@@ -116,13 +130,15 @@ function waitTokens(pool: Pool, r: Rules): Token[] {
 async function ruleApprovals(client: PublicClient, owner: `0x${string}`, pool: Pool, r: Rules): Promise<Step[]> {
   const steps: Step[] = [];
   if (follows(r) && !(await client.readContract({ address: posm, abi: positionManagerAbi, functionName: "isApprovedForAll", args: [owner, pilot] })))
-    steps.push({ label: "Let Alucard open the next range for you", call: { to: posm, data: posmCall("setApprovalForAll", [pilot, true]), value: 0n } });
+    steps.push({ label: "Let Alucard open the next range for you", why: "Re-ranging opens a new position in your name.", first: true, call: { to: posm, data: posmCall("setApprovalForAll", [pilot, true]), value: 0n } });
   for (const t of waitTokens(pool, r)) {
     const id = BigInt(t.address);
     const has_ = await client.readContract({ address: CORE.poolManager, abi: poolManagerAbi, functionName: "allowance", args: [owner, pilot, id] });
     if (has_ < maxUint256 / 2n)
       steps.push({
         label: `Let Alucard bring your waiting ${t.symbol} back`,
+        why: "It can only go back into your position.",
+        first: true,
         call: { to: CORE.poolManager, data: encodeFunctionData({ abi: poolManagerAbi, functionName: "approve", args: [pilot, id, maxUint256] }), value: 0n },
       });
   }
@@ -135,18 +151,18 @@ export async function allowance(client: PublicClient, owner: `0x${string}`, t: T
   if (t.native || amount === 0n) return [];
   const has_ = await client.readContract({ address: t.address, abi: erc20Abi, functionName: "allowance", args: [owner, spender] });
   if (has_ >= amount) return [];
-  return [{ label: `Approve ${t.symbol}`, call: { to: t.address, data: encodeFunctionData({ abi: erc20Abi, functionName: "approve", args: [spender, maxUint256] }), value: 0n } }];
+  return [{ label: `Allow ${t.symbol}`, why: "Nothing is moved yet.", first: true, call: { to: t.address, data: encodeFunctionData({ abi: erc20Abi, functionName: "approve", args: [spender, maxUint256] }), value: 0n } }];
 }
 
 type Permit2Detail = { token: `0x${string}`; amount: bigint; expiration: number; nonce: number };
-/** The wallet's own allowances to Permit2, and what the PositionManager may then take from it: the missing ones. */
-async function permit2Needs(client: PublicClient, owner: `0x${string}`, need: [Token, bigint][]): Promise<{ steps: Step[]; details: Permit2Detail[] }> {
+/** The wallet's own allowances to Permit2, and what `spender` may then take from it: the missing ones. */
+async function permit2Needs(client: PublicClient, owner: `0x${string}`, need: [Token, bigint][], spender: `0x${string}` = posm): Promise<{ steps: Step[]; details: Permit2Detail[] }> {
   const steps: Step[] = [];
   const details: Permit2Detail[] = [];
   for (const [t, amount] of need) {
     if (t.native || amount === 0n) continue;
     steps.push(...(await allowance(client, owner, t, CORE.permit2, amount)));
-    const [has_, until, nonce] = await client.readContract({ address: CORE.permit2, abi: permit2Abi, functionName: "allowance", args: [owner, t.address, posm] });
+    const [has_, until, nonce] = await client.readContract({ address: CORE.permit2, abi: permit2Abi, functionName: "allowance", args: [owner, t.address, spender] });
     if (has_ < amount || until < Date.now() / 1000 + 900) details.push({ token: t.address, amount: (1n << 160n) - 1n, expiration: Math.floor(Date.now() / 1000) + 30 * 86400, nonce });
   }
   return { steps, details };
@@ -163,9 +179,13 @@ const PERMIT_BATCH = {
   PermitBatch: [{ name: "details", type: "PermitDetails[]" }, { name: "spender", type: "address" }, { name: "sigDeadline", type: "uint256" }],
   PermitDetails: [{ name: "token", type: "address" }, { name: "amount", type: "uint160" }, { name: "expiration", type: "uint48" }, { name: "nonce", type: "uint48" }],
 };
-async function permit2Data(chainId: number, owner: `0x${string}`, details: Permit2Detail[], deadline: bigint, sign: Sign): Promise<`0x${string}`> {
-  const message = { details, spender: posm, sigDeadline: deadline };
+async function signPermit2(chainId: number, details: Permit2Detail[], spender: `0x${string}`, deadline: bigint, sign: Sign) {
+  const message = { details, spender, sigDeadline: deadline };
   const signature = await sign({ domain: { name: "Permit2", chainId, verifyingContract: CORE.permit2 }, types: PERMIT_BATCH, primaryType: "PermitBatch", message });
+  return { message, signature };
+}
+async function permit2Data(chainId: number, owner: `0x${string}`, details: Permit2Detail[], deadline: bigint, sign: Sign): Promise<`0x${string}`> {
+  const { message, signature } = await signPermit2(chainId, details, posm, deadline, sign);
   return posmCall("permitBatch", [owner, message, signature]);
 }
 
@@ -199,7 +219,7 @@ async function parkTopUp(client: PublicClient, owner: `0x${string}`, home: Pool,
     const [q] = await quotes(client, from, t, amount, [park.pool]);
     if (!q || q.out < need) throw new Error(`You need a little ${t.symbol} to open the second position.`);
     steps.push(...(await allowance(client, owner, from, CORE.swapRouter, amount)));
-    steps.push({ label: `Swap a cent of ${from.symbol} for ${t.symbol}`, call: swapCall(q, minOut(q.out, 100), owner, deadline) });
+    steps.push({ label: `Swap a cent of ${from.symbol} for ${t.symbol}`, why: "The second position needs a trace of it.", call: swapCall(q, minOut(q.out, 100), owner, deadline) });
   }
   return steps;
 }
@@ -217,16 +237,18 @@ function unlockData(actions: [number, `0x${string}`][]): `0x${string}` {
   );
 }
 
+const mintAction = (p: MintPart, owner: `0x${string}`): [number, `0x${string}`] => [
+  ACTIONS.MINT_POSITION,
+  encodeAbiParameters(
+    [KEY, { type: "int24" }, { type: "int24" }, { type: "uint256" }, { type: "uint128" }, { type: "uint128" }, { type: "address" }, { type: "bytes" }],
+    [keyOf(p.pool), p.range[0], p.range[1], p.liquidity, p.max0, p.max1, owner, "0x"],
+  ),
+];
+
 /** One PositionManager call that mints these positions to the owner, pays for them and returns unused ETH. */
 export function mintData(parts: MintPart[], owner: `0x${string}`, deadline: bigint): { data: `0x${string}`; value: bigint } {
   const currencies = [...new Set(parts.flatMap((p) => [p.pool.key.currency0, p.pool.key.currency1]))];
-  const actions: [number, `0x${string}`][] = parts.map((p) => [
-    ACTIONS.MINT_POSITION,
-    encodeAbiParameters(
-      [KEY, { type: "int24" }, { type: "int24" }, { type: "uint256" }, { type: "uint128" }, { type: "uint128" }, { type: "address" }, { type: "bytes" }],
-      [keyOf(p.pool), p.range[0], p.range[1], p.liquidity, p.max0, p.max1, owner, "0x"],
-    ),
-  ]);
+  const actions = parts.map((p) => mintAction(p, owner));
   for (const c of currencies) actions.push([ACTIONS.CLOSE_CURRENCY, encodeAbiParameters([{ type: "address" }], [c])]);
   const value = parts.filter((p) => p.pool.token0.native).reduce((s, p) => s + p.max0, 0n);
   if (value > 0n) actions.push([ACTIONS.SWEEP, encodeAbiParameters([{ type: "address" }, { type: "address" }], [ZERO, owner])]);
@@ -273,7 +295,7 @@ export async function beforeOpen(client: PublicClient, o: OpenInput, deadline: b
   if (mix.swap) {
     const { swap } = mix;
     steps.push(...(await allowance(client, owner, swap.tokenIn, CORE.swapRouter, swap.amountIn)));
-    steps.push({ label: `Swap some ${swap.tokenIn.symbol} for ${swap.tokenOut.symbol}`, call: swapCall(swap, swap.min, owner, deadline) });
+    steps.push({ label: `Swap some ${swap.tokenIn.symbol} for ${swap.tokenOut.symbol}`, why: "The range needs both tokens.", call: swapCall(swap, swap.min, owner, deadline) });
   }
   if (park) steps.push(...(await parkTopUp(client, owner, pool, park, deadline)));
   if (o.rules) steps.push(...(await ruleApprovals(client, owner, pool, o.rules)));
@@ -291,7 +313,7 @@ export async function openCalls(client: PublicClient, o: OpenInput, deadline: bi
   const mint = mintData(parts, owner, deadline);
   const { details } = batched ? { details: [] } : await permit2Needs(client, owner, tokensNeeded(parts));
   const first = details.length ? [await permit2Data(o.chainId, owner, details, deadline, sign)] : [];
-  if (!rules) return [{ label: "Open the position", call: { to: posm, data: first.length ? posmCall("multicall", [[...first, mint.data]]) : mint.data, value: mint.value } }];
+  if (!rules) return [{ ...ASK.open, call: { to: posm, data: first.length ? posmCall("multicall", [[...first, mint.data]]) : mint.data, value: mint.value } }];
   const id = await client.readContract({ address: posm, abi: positionManagerAbi, functionName: "nextTokenId" });
   const ids = park ? [id, id + 1n] : [id];
   const subscribe = posmCall("subscribe", [id, pilot, configOf(pool, rules, o.range, o.adv, id + 1n)]);
@@ -303,13 +325,111 @@ export async function openCalls(client: PublicClient, o: OpenInput, deadline: bi
     ];
   const approvals: `0x${string}`[] = [];
   for (const i of ids) approvals.push(mint.value > 0n ? await permitData(o.chainId, i, deadline, sign) : posmCall("approve", [pilot, i]));
-  return [{ label: "Open the position with its rule", call: { to: posm, data: posmCall("multicall", [[...first, mint.data, ...approvals, subscribe]]), value: mint.value } }];
+  return [{ ...ASK.openWithStrategy, call: { to: posm, data: posmCall("multicall", [[...first, mint.data, ...approvals, subscribe]]), value: mint.value } }];
+}
+
+// ------------------------------------------------------------------ swapping and opening in one transaction
+
+// Universal Router commands and placeholders
+const CMD = { PERMIT2_TRANSFER_FROM: 0x02, PERMIT2_PERMIT_BATCH: 0x03, V4_SWAP: 0x10, V4_POSITION_MANAGER_CALL: 0x14 };
+const ROUTER_ITSELF = "0x0000000000000000000000000000000000000002" as const;
+const ADDR = { type: "address" } as const;
+const UINT = { type: "uint256" } as const;
+
+/** What a swap and a mint through the Universal Router take from the wallet: everything put in, of each token. */
+export const swapOpenNeeds = (client: PublicClient, owner: `0x${string}`, pool: Pool, have0: bigint, have1: bigint) =>
+  permit2Needs(client, owner, [[pool.token0, have0], [pool.token1, have1]], UNIVERSAL_ROUTER);
+
+/** One transaction: swap, mint the position to the owner with what the swap gave, send back what is left over. The router
+ * and the PositionManager keep nothing. The mint is sized for the least the swap may give (see planMix), and all of it
+ * reverts if the price moves further than that. */
+export async function swapOpenCall(client: PublicClient, o: OpenInput & { have0: bigint; have1: bigint }, deadline: bigint, sign: Sign): Promise<Step> {
+  const { owner, pool, mix } = o;
+  const swap = mix.swap!;
+  const { details } = await swapOpenNeeds(client, owner, pool, o.have0, o.have1);
+  const cmds: [number, `0x${string}`][] = [];
+  if (details.length) {
+    const { message, signature } = await signPermit2(o.chainId, details, UNIVERSAL_ROUTER, deadline, sign);
+    const detail = { type: "tuple[]", name: "details", components: [{ name: "token", ...ADDR }, { name: "amount", type: "uint160" }, { name: "expiration", type: "uint48" }, { name: "nonce", type: "uint48" }] } as const;
+    cmds.push([CMD.PERMIT2_PERMIT_BATCH, encodeAbiParameters([{ type: "tuple", components: [detail, { name: "spender", ...ADDR }, { name: "sigDeadline", ...UINT }] }, { type: "bytes" }], [message, signature])]);
+  }
+
+  const hops = hopsOf(swap);
+  const one = swap.path.length === 1;
+  const trade = one
+    ? encodeAbiParameters(
+        [{ type: "tuple", components: [{ ...KEY, name: "poolKey" }, { name: "zeroForOne", type: "bool" }, { name: "amountIn", type: "uint128" }, { name: "least", type: "uint128" }, { name: "hookData", type: "bytes" }] }],
+        [{ poolKey: keyOf(swap.path[0]), zeroForOne: swap.tokenIn.address === swap.path[0].token0.address, amountIn: swap.amountIn, least: swap.min, hookData: "0x" }],
+      )
+    : encodeAbiParameters(
+        [
+          {
+            type: "tuple",
+            components: [
+              { name: "currencyIn", ...ADDR },
+              { name: "path", type: "tuple[]", components: [{ name: "intermediateCurrency", ...ADDR }, { name: "fee", type: "uint24" }, { name: "tickSpacing", type: "int24" }, { name: "hooks", ...ADDR }, { name: "hookData", type: "bytes" }] },
+              { name: "amountIn", type: "uint128" },
+              { name: "least", type: "uint128" },
+            ],
+          },
+        ],
+        [{ currencyIn: swap.tokenIn.address, path: hops, amountIn: swap.amountIn, least: swap.min }],
+      );
+  cmds.push([
+    CMD.V4_SWAP,
+    unlockData([
+      [one ? ACTIONS.SWAP_EXACT_IN_SINGLE : ACTIONS.SWAP_EXACT_IN, trade],
+      [ACTIONS.SETTLE, encodeAbiParameters([ADDR, UINT, { type: "bool" }], [swap.tokenIn.address, swap.amountIn, !swap.tokenIn.native])],
+      // ETH stays in the router, which hands all of it on with the next call; a token goes straight to the PositionManager
+      [ACTIONS.TAKE, encodeAbiParameters([ADDR, ADDR, UINT], [swap.tokenOut.address, swap.tokenOut.native ? ROUTER_ITSELF : posm, 0n])],
+    ]),
+  ]);
+  // what was not swapped
+  for (const [t, had] of [[pool.token0, o.have0], [pool.token1, o.have1]] as const) {
+    const rest = had - (t.address === swap.tokenIn.address ? swap.amountIn : 0n);
+    if (!t.native && rest > 0n) cmds.push([CMD.PERMIT2_TRANSFER_FROM, encodeAbiParameters([ADDR, ADDR, { type: "uint160" }], [t.address, posm, rest])]);
+  }
+  const currencies = [pool.key.currency0, pool.key.currency1];
+  const mint = unlockData([
+    mintAction({ pool, range: o.range, liquidity: mix.liquidity, max0: mix.max0, max1: mix.max1 }, owner),
+    ...currencies.map((c): [number, `0x${string}`] => [ACTIONS.SETTLE, encodeAbiParameters([ADDR, UINT, { type: "bool" }], [c, 0n, false])]),
+    ...currencies.map((c): [number, `0x${string}`] => [ACTIONS.SWEEP, encodeAbiParameters([ADDR, ADDR], [c, owner])]),
+  ]);
+  cmds.push([CMD.V4_POSITION_MANAGER_CALL, posmCall("modifyLiquidities", [mint, deadline])]);
+  const data = encodeFunctionData({ abi: universalRouterAbi, functionName: "execute", args: [encodePacked(cmds.map(() => "uint8"), cmds.map(([c]) => c)), cmds.map(([, x]) => x), deadline] });
+  return { ...ASK.swapOpen, call: { to: UNIVERSAL_ROUTER, data, value: pool.token0.native ? o.have0 : 0n } };
 }
 
 /** After a swap: the same plan at the price and with the tokens there are now. */
 export async function remix(client: PublicClient, pool: Pool, range: [number, number], have0: bigint, have1: bigint, driftBps = driftFor(range)): Promise<Mix> {
   const { sp } = await poolState(client, pool);
   return { swap: null, ...mintable(sp, range, have0, have1, driftBps) };
+}
+
+/** Everything the wallet will be asked for, in order, so nobody is surprised. The same steps as open.ts takes. */
+export async function openAsks(client: PublicClient, o: OpenInput & { have0: bigint; have1: bigint }, batched: boolean): Promise<Ask[]> {
+  if (batched) return [ASK.batch];
+  const { owner, pool, mix, rules } = o;
+  const asked = (steps: Step[]): Ask[] => steps.map(({ label, why, first }) => ({ label, why: why ?? "", first }));
+  const far = (await client.getBlock()).timestamp + 1200n; // only to build the calls: none of these is sent
+  const park = rules ? await parkFor(client, pool, rules) : null;
+  if (!mix.swap) {
+    const { details } = await permit2Needs(client, owner, tokensNeeded(park ? [{ pool, ...mix }, park] : [{ pool, ...mix }]));
+    // a transaction that carries ETH cannot also approve the new NFTs: those are signed for
+    const nfts = rules && (pool.token0.native || park?.pool.token0.native) ? (park ? 2 : 1) : 0;
+    return [...asked(await beforeOpen(client, o, far)), ...(details.length ? [ASK.sign] : []), ...Array<Ask>(nfts).fill(ASK.signNft), rules ? ASK.openWithStrategy : ASK.open];
+  }
+  const needs = await swapOpenNeeds(client, owner, pool, o.have0, o.have1);
+  const asks: Ask[] = [...asked(needs.steps), ...(needs.details.length ? [ASK.sign] : []), ASK.swapOpen];
+  if (!rules) return asks;
+  asks.push(...asked(await ruleApprovals(client, owner, pool, rules)));
+  if (park) {
+    const more = await permit2Needs(client, owner, tokensNeeded([park]));
+    asks.push(...asked([...more.steps, ...(await parkTopUp(client, owner, pool, park, far))]).filter((a) => !asks.some((b) => b.label === a.label)));
+    if (more.details.length) asks.push(ASK.sign);
+    if (park.pool.token0.native) asks.push(ASK.second);
+  }
+  return [...asks, ASK.attach];
 }
 
 // ------------------------------------------------------------------ positions that exist already
@@ -332,7 +452,7 @@ export async function attachCalls(client: PublicClient, o: AttachInput, deadline
     value = m.value;
     calls.push(m.data);
     // a transaction with ETH cannot carry the plain approvals below: it goes first, on its own
-    if (value > 0n) steps.push({ label: "Open the second position", call: { to: posm, data: posmCall("multicall", [calls.splice(0)]), value } });
+    if (value > 0n) steps.push({ ...ASK.second, call: { to: posm, data: posmCall("multicall", [calls.splice(0)]), value } });
   }
   const all = await client.readContract({ address: posm, abi: positionManagerAbi, functionName: "isApprovedForAll", args: [owner, pilot] });
   for (const i of [o.id, ...(parkId ? [parkId] : [])]) {
@@ -343,7 +463,7 @@ export async function attachCalls(client: PublicClient, o: AttachInput, deadline
   // a position has one subscriber at a time: an earlier one (our old rule, or another app) is replaced
   if (o.subscriber !== ZERO) calls.push(posmCall("unsubscribe", [o.id]));
   calls.push(posmCall("subscribe", [o.id, pilot, configOf(pool, rules, o.range, o.adv, parkId)]));
-  steps.push({ label: o.subscriber.toLowerCase() === pilot.toLowerCase() ? "Change the rule" : "Attach the rule", call: { to: posm, data: calls.length === 1 ? calls[0] : posmCall("multicall", [calls]), value: 0n } });
+  steps.push({ ...(o.subscriber.toLowerCase() === pilot.toLowerCase() ? ASK.change : ASK.attach), call: { to: posm, data: calls.length === 1 ? calls[0] : posmCall("multicall", [calls]), value: 0n } });
   return steps;
 }
 
