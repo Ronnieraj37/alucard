@@ -62,7 +62,7 @@ function Hero() {
       <div className="lo-wrap lo-hero-grid">
         <div className="lo-hero-copy">
           <motion.p className="lo-eyebrow" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 1, ease: EASE }}>
-            Built on Uniswap v4
+            Uniswap v4 · live on testnet
           </motion.p>
           <motion.h1 className="lo-h1" initial={{ opacity: 0, y: 24, filter: "blur(8px)" }} animate={{ opacity: 1, y: 0, filter: "blur(0px)" }} transition={{ duration: 1.1, delay: 0.1, ease: EASE }}>
             Your liquidity,
@@ -150,7 +150,8 @@ function HowItWorks() {
           ))}
         </div>
         <p className="lo-fine">
-          For positions worth $10 or more in pools of tokens with a Chainlink price. <Link href="/docs#existing">Is mine supported?</Link>
+          For positions worth $10 or more in pools of tokens with a Chainlink price. <Link href="/docs#existing">Is mine supported?</Link> We also replayed 508 real LP
+          positions with five of these rules: <Link href="/study">see what changed, for better and worse</Link>.
         </p>
       </div>
     </section>
@@ -163,8 +164,11 @@ function Footer() {
       <span className="flex items-center gap-2 text-[var(--ink)]">
         <Mark size={20} /> Alucard
       </span>
-      <span>Testnet only</span>
+      <span>Testnet only, with free test tokens. Not audited yet</span>
       <span className="flex gap-5">
+        <Link href="/study" className="hover:text-[var(--ink)]">
+          Study
+        </Link>
         <Link href="/docs" className="hover:text-[var(--ink)]">
           Docs
         </Link>

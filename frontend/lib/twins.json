@@ -1,0 +1,1 @@
+{"chainId":11155111,"at":1797229357,"scale":50,"list":[{"real":1421814,"usd":187324,"twin":43167,"rule":"trailingStop"},{"real":1421811,"usd":42542,"twin":43168,"rule":"stopLoss"},{"real":1421808,"usd":191323,"twin":43169,"rule":"follow"},{"real":1421667,"usd":111215,"twin":43170,"rule":"exitRange"},{"real":1421628,"usd":80406,"twin":43171,"rule":"compoundFees"}]}

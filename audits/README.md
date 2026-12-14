@@ -13,6 +13,7 @@ so those findings do not apply (they are in git history, commit `2e2928f`).
 | `src/libraries/MixPlanner.sol` | where a deposit's swap must stop: walks the pool's liquidity tick by tick |
 | `src/Prices.sol` | Chainlink feeds, gas price |
 | `src/lens/Scanner.sol` | a view for keepers |
+| `src/reactive/*.sol` | a backup keeper woken by Reactive Network: no rights over rules or positions, holds only its own running money |
 | `src/base/ReentrancyLock.sol`, `src/libraries/OrderState.sol`, `src/libraries/PriceMath.sol` | the lock, packing, math |
 | `src/interfaces/*` | every external function, error and event, documented (`IAutopilot`, `IRuleBook`, `IPrices`, `IScanner`, `IAlucardCondition`) |
 
