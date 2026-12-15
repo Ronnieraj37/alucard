@@ -1,5 +1,6 @@
 "use client";
 
+import { useAppKit } from "@reown/appkit/react";
 import { ChevronRight, CircleCheck, Plus, Search, Wallet } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -12,12 +13,11 @@ import { useFinished } from "@/lib/history";
 import { type Position, usePortfolio } from "@/lib/positions";
 import { CORE, fmt, isFull, priceRange } from "@/lib/pools";
 import { LANES, atPrices, describeLane } from "@/lib/rules";
-import { useConnectWallet } from "@/lib/connect";
 import { useTx } from "@/lib/tx";
 
 export default function Positions() {
   const { address: connected } = useAccount();
-  const connectWallet = useConnectWallet();
+  const { open: connect } = useAppKit();
   // Read-only view of any wallet: /pool?as=0x...
   const [viewAs, setViewAs] = useState<string | null>(null);
   useEffect(() => setViewAs(new URLSearchParams(window.location.search).get("as")), []);
@@ -71,7 +71,7 @@ export default function Positions() {
 
       {!owner && (
         <Empty text="Connect your wallet to see your Uniswap positions, including the ones you opened elsewhere.">
-          <button className="btn btn-dark !rounded-full" onClick={connectWallet}>
+          <button className="btn btn-dark !rounded-full" onClick={() => connect()}>
             Connect wallet
           </button>
         </Empty>

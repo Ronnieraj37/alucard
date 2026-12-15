@@ -1,5 +1,6 @@
 "use client";
 
+import { useAppKit } from "@reown/appkit/react";
 import { useQuery } from "@tanstack/react-query";
 import { CHAIN_ID, CHAINS } from "@/lib/chain";
 import { ArrowDown, Info } from "lucide-react";
@@ -14,7 +15,6 @@ import { CORE, MIN_POSITION_USD, POOLS, type Token, TOKENS, fmt, priceAtTick, pr
 import { type Position, usePortfolio } from "@/lib/positions";
 import { minOut as atLeast, quotes, routeLabel, routes, swapCall } from "@/lib/quote";
 import { DEFAULT_ADVANCED, emptyLane, type Rules } from "@/lib/rules";
-import { useConnectWallet } from "@/lib/connect";
 import { useTokenBalance, useTx } from "@/lib/tx";
 
 const tradable = (t: Token) => TOKENS.filter((x) => x.address !== t.address && routes(t, x).length > 0);
@@ -44,7 +44,7 @@ export default function Swap() {
 
 function MarketSwap() {
   const { address, isConnected } = useAccount();
-  const connectWallet = useConnectWallet();
+  const { open: connect } = useAppKit();
   const client = usePublicClient() as PublicClient;
   const [tokIn, setTokIn] = useState(TOKENS.find((t) => t.symbol === "WETH")!);
   const [tokOut, setTokOut] = useState(TOKENS.find((t) => t.symbol === "USDC")!);
@@ -127,7 +127,7 @@ function MarketSwap() {
           </div>
         </div>
       )}
-      <button className="btn btn-dark m-1 !rounded-[14px] !py-3.5 !text-[15px]" disabled={isConnected && (label !== "Swap" || tx.state.busy)} onClick={isConnected ? swap : connectWallet}>
+      <button className="btn btn-dark m-1 !rounded-[14px] !py-3.5 !text-[15px]" disabled={isConnected && (label !== "Swap" || tx.state.busy)} onClick={isConnected ? swap : () => connect()}>
         {tx.state.busy ? tx.state.message : label}
       </button>
       <div className="px-2 pb-1">{tx.state.busy ? <AskList list={tx.state.list} /> : <TxLine state={tx.state} />}</div>
@@ -159,7 +159,7 @@ function MarketSwap() {
 
 function LimitOrder() {
   const { isConnected } = useAccount();
-  const connectWallet = useConnectWallet();
+  const { open: connect } = useAppKit();
   const client = usePublicClient() as PublicClient;
   const [poolIndex, setPoolIndex] = useState(POOLS[0].index);
   const pool = POOLS.find((p) => p.index === poolIndex)!;
@@ -272,7 +272,7 @@ function LimitOrder() {
           </span>
         </div>
       )}
-      <button className="btn btn-dark m-1 !rounded-[14px] !py-3.5 !text-[15px]" disabled={isConnected && (label !== "Place limit order" || tx.state.busy)} onClick={isConnected ? place : connectWallet}>
+      <button className="btn btn-dark m-1 !rounded-[14px] !py-3.5 !text-[15px]" disabled={isConnected && (label !== "Place limit order" || tx.state.busy)} onClick={isConnected ? place : () => connect()}>
         {tx.state.busy ? tx.state.message : label}
       </button>
       <div className="px-2 pb-1">{tx.state.busy ? <AskList list={tx.state.list} /> : <TxLine state={tx.state} />}</div>

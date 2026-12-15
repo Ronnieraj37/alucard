@@ -1,5 +1,6 @@
 "use client";
 
+import { useAppKit } from "@reown/appkit/react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowRightLeft, ChevronDown, CircleCheck, Droplets, Fuel, Pencil } from "lucide-react";
 import { useRouter } from "next/navigation";
@@ -35,7 +36,6 @@ import {
 } from "@/lib/pools";
 import { routeLabel } from "@/lib/quote";
 import { type Advanced, type Rules, DEFAULT_ADVANCED, LANES, TEMPLATES, allErrors, atPrices, backLaneOf, describeLane, emptyRules, has, isValid, laneTitle, validate, whenClause } from "@/lib/rules";
-import { useConnectWallet } from "@/lib/connect";
 import { useTokenBalance, useTx } from "@/lib/tx";
 
 type Preset = "2" | "5" | "15" | "full";
@@ -49,7 +49,7 @@ const QUICK: [string, string][] = [
 
 export default function AddLiquidity() {
   const router = useRouter();
-  const connectWallet = useConnectWallet();
+  const { open: connect } = useAppKit();
   const { address, isConnected } = useAccount();
   const client = usePublicClient() as PublicClient;
   const [poolIndex, setPoolIndex] = useState(POOLS[0].index);
@@ -404,7 +404,7 @@ export default function AddLiquidity() {
         <button
           className="btn btn-dark w-full !rounded-[14px] !py-3.5 !text-[15px]"
           disabled={isConnected && (!m || short || tx.state.busy || tooSmall || !!ruleProblem)}
-          onClick={isConnected ? submit : connectWallet}
+          onClick={isConnected ? submit : () => connect()}
         >
           {tx.state.busy ? (tx.state.list && tx.state.list.asks.length > 1 ? `Step ${tx.state.list.at + 1} of ${tx.state.list.asks.length}` : tx.state.message) : buttonText}
         </button>

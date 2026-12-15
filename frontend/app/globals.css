@@ -344,11 +344,7 @@ a > .row:hover, button.row:hover{ background: rgba(255, 255, 255, 0.04); }
 .asks-pre[open] .asks{ padding-top: 10px; }
 
 /* a small window above the page: in the middle on a computer, at the bottom of the screen on a phone */
-.sheet{ width: min(400px, calc(100vw - 32px)); max-width: none; margin: auto; padding: 0; border: 0; border-radius: 20px; color: var(--ink); background: var(--white); box-shadow: inset 0 0 0 1px var(--line), 0 30px 80px -20px rgba(0, 0, 0, 0.9); }
-.sheet::backdrop{ background: rgba(3, 4, 16, 0.7); }
-.sheet[open]{ animation: menu-in 0.16s ease-out; }
-@media (max-width: 640px){ .sheet{ width: 100vw; margin: auto 0 0; border-radius: 20px 20px 0 0; padding-bottom: env(safe-area-inset-bottom); } }
-@media (prefers-reduced-motion: reduce){ .sheet[open]{ animation: none; } .asks-pre summary svg{ transition: none; } }
+@media (prefers-reduced-motion: reduce){ .asks-pre summary svg{ transition: none; } }
 
 /* the network switch in the header */
 .net-btn{ display: inline-flex; align-items: center; gap: 7px; height: 38px; padding: 0 12px; border-radius: 999px; font-size: 13.5px; font-weight: 600; color: var(--ink2);

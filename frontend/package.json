@@ -13,9 +13,10 @@
     "setup:api": "python3 -m venv .venv && .venv/bin/pip install -r requirements.txt"
   },
   "dependencies": {
+    "@reown/appkit": "2.0.0",
+    "@reown/appkit-adapter-wagmi": "2.0.0",
     "@tanstack/react-query": "5.108.7",
     "@vercel/analytics": "2.0.1",
-    "@walletconnect/ethereum-provider": "2.26.2",
     "framer-motion": "15.0.2",
     "lucide-react": "1.91.0",
     "next": "16.5.1",

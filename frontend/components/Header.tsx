@@ -1,5 +1,6 @@
 "use client";
 
+import { useAppKit } from "@reown/appkit/react";
 import { Check, ChevronDown, Copy, Droplets, LogOut, Wallet } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { APP_NAME } from "@/lib/brand";
@@ -9,7 +10,6 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useAccount, useDisconnect, useSwitchChain } from "wagmi";
 import { CHAIN_ID, CHAINS, type ChainId, SUPPORTED, setChain } from "@/lib/chain";
-import { useConnectWallet } from "@/lib/connect";
 import { useTx } from "@/lib/tx";
 
 const NAV = [
@@ -23,7 +23,7 @@ const NAV = [
 export default function Header() {
   const path = usePathname();
   const { address, chainId, isConnected } = useAccount();
-  const connectWallet = useConnectWallet();
+  const { open: connect } = useAppKit();
   const { disconnect } = useDisconnect();
   const { switchChain } = useSwitchChain();
   const tx = useTx();
@@ -84,7 +84,7 @@ export default function Header() {
           ) : isConnected ? (
             <WalletMenu address={address!} onFaucet={tx.faucet} busy={tx.state.busy} onDisconnect={() => disconnect()} />
           ) : (
-            <button className="btn btn-dark !rounded-full !py-2 max-sm:!px-3 max-sm:!text-[13px]" onClick={connectWallet}>
+            <button className="btn btn-dark !rounded-full !py-2 max-sm:!px-3 max-sm:!text-[13px]" onClick={() => connect()}>
               Connect
             </button>
           )}

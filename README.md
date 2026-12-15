@@ -106,4 +106,5 @@ deployments/    addresses
 `test/utils/` comes from Uniswap's [v4-template](https://github.com/uniswapfoundation/v4-template). Built on
 [Uniswap v4](https://github.com/Uniswap), [OpenZeppelin](https://github.com/openzeppelin/uniswap-hooks),
 [hookmate](https://github.com/akshatmittal/hookmate) and [forge-std](https://github.com/foundry-rs/forge-std). The backtest
-replays public Ethereum mainnet swap data.
+replays public Ethereum mainnet swap data. Wallets connect through
+[Reown AppKit](https://github.com/reown-com/appkit): Portions © 2025 Reown, Inc. All Rights Reserved.
