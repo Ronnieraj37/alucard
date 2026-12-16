@@ -861,10 +861,17 @@ export function describeBack(p: Pool, plan: PlanB): string[] {
 
 // ---------------------------------------------------------------- templates
 
+export type TemplateGroup = "Protect" | "Take profit" | "Keep earning" | "Fees";
+export const TEMPLATE_GROUPS: TemplateGroup[] = ["Protect", "Take profit", "Keep earning", "Fees"];
+
 export type Template = {
   id: string;
   name: string;
+  group: TemplateGroup;
+  /** One line; {base} and {quote} are this pool's tokens (see hintOf). */
   hint: string;
+  /** A few words, for the one-tap choices on the deposit page. */
+  short: string;
   /** null when this pool cannot use the template (no pool to park in, say). */
   build: (p: Pool, price: number, range: [number, number]) => Rules | null;
 };
@@ -876,7 +883,9 @@ export const TEMPLATES: Template[] = [
   {
     id: "exitRange",
     name: "Exit when out of range",
-    hint: "Withdraw everything when the price leaves the range, either way. Both tokens go to your wallet",
+    group: "Protect",
+    hint: "Withdraw everything when the price leaves the range, either way. The tokens go to your wallet",
+    short: "Withdraw if it leaves the range",
     build: (_p, _price, [a, b]) =>
       a === b || b - a > 1_700_000 // a full range is never left
         ? null
@@ -885,13 +894,17 @@ export const TEMPLATES: Template[] = [
   {
     id: "takeProfit",
     name: "Take profit",
-    hint: "Withdraw when the price rises out of range, in both tokens",
+    group: "Take profit",
+    hint: "Withdraw everything when {base} rises above the range (it is all {quote} by then)",
+    short: "Withdraw above the range",
     build: () => ({ down: emptyLane(), up: { trigger: leave(), actions: exitTo(null), repeat: false } }),
   },
   {
     id: "otherPool",
     name: "Move to another pool while out of range",
-    hint: "Below the range: move the money into another pool; come back once the price is 1% back inside the range",
+    group: "Keep earning",
+    hint: "Below the range: earn in another pool; come back once the price is 1% back inside the range",
+    short: "Earn elsewhere, then come back",
     build: (p) => {
       const q = defaultPark(p);
       if (!q) return null;
@@ -904,8 +917,10 @@ export const TEMPLATES: Template[] = [
   },
   {
     id: "waitReenter",
-    name: "Hold the stable token, come back on a turn",
-    hint: "Below the range: hold the stable token; come back once the price has risen 10% from its low and is back in your range",
+    name: "Wait in {quote}, come back on a turn",
+    group: "Keep earning",
+    hint: "Below the range: hold {quote}; come back once {base} has risen 10% from its low and is back in your range",
+    short: "Wait in {quote}, then come back",
     build: () => ({
       down: { trigger: leave(), actions: [{ kind: "move", to: "quote" }], repeat: false },
       up: emptyLane(),
@@ -918,25 +933,33 @@ export const TEMPLATES: Template[] = [
   {
     id: "stopLoss",
     name: "Stop loss",
-    hint: "Exit to the stable token if the price falls",
+    group: "Protect",
+    hint: "Withdraw and sell for {quote} if {base} falls below the range",
+    short: "Sell for {quote} below the range",
     build: () => ({ down: { trigger: leave(), actions: exitTo("quote"), repeat: false }, up: emptyLane() }),
   },
   {
     id: "confirmedStop",
     name: "Confirmed stop loss",
-    hint: "Exit only if the price stays below the range for 30 minutes in a row",
+    group: "Protect",
+    hint: "A stop loss that waits until {base} has stayed below the range for 30 minutes in a row",
+    short: "Stop loss, after 30 minutes below",
     build: () => ({ down: { trigger: leave(), actions: exitTo("quote"), repeat: false, holdMinutes: 30 }, up: emptyLane() }),
   },
   {
     id: "trailingStop",
     name: "Trailing stop",
-    hint: "Exit to the stable token if the price falls 5% from its high",
+    group: "Protect",
+    hint: "Withdraw and sell for {quote} if {base} falls 5% from its highest price",
+    short: "Sell for {quote} 5% under the high",
     build: () => ({ down: { trigger: { kind: "trail", trailPct: 5 }, actions: exitTo("quote"), repeat: false }, up: emptyLane() }),
   },
   {
     id: "follow",
     name: "Auto re-range",
-    hint: "Re-centre the range around the price whenever it leaves",
+    group: "Keep earning",
+    hint: "Move the range to the price whenever the price leaves it, so it keeps earning fees",
+    short: "Move the range to the price",
     build: () => ({
       down: { trigger: leave(1), actions: [{ kind: "follow", widthPct: 5 }], repeat: true },
       up: { trigger: leave(1), actions: [{ kind: "follow", widthPct: 5 }], repeat: true },
@@ -945,19 +968,25 @@ export const TEMPLATES: Template[] = [
   {
     id: "compound",
     name: "Auto-compound",
-    hint: "Reinvest fees every day",
+    group: "Fees",
+    hint: "Put the fees earned back into the position every day",
+    short: "Reinvest fees daily",
     build: () => ({ down: emptyLane(), up: { trigger: { kind: "timer", hours: 24 }, actions: [{ kind: "readd" }], repeat: true } }),
   },
   {
     id: "compoundFees",
     name: "Compound when fees add up",
-    hint: "Reinvest once fees reach 0.5% of the position",
+    group: "Fees",
+    hint: "Put the fees back in once they reach 0.5% of the position",
+    short: "Reinvest fees at 0.5%",
     build: () => ({ down: emptyLane(), up: { trigger: { kind: "fees", feesPct: 0.5 }, actions: [{ kind: "readd" }], repeat: true } }),
   },
   {
     id: "aprExit",
     name: "Leave when fees dry up",
-    hint: "Withdraw if the position earns less than 5% a year",
+    group: "Fees",
+    hint: "Withdraw everything if the position earns less than 5% a year",
+    short: "Withdraw under 5% a year",
     build: (p) => {
       const lane: Lane = { trigger: { kind: "apr", aprPct: 5 }, actions: exitTo(null), repeat: false };
       return contractSide(p, "down") === "lower" ? { down: lane, up: emptyLane() } : { down: emptyLane(), up: lane };
@@ -966,7 +995,9 @@ export const TEMPLATES: Template[] = [
   {
     id: "ladder",
     name: "Take profit in steps",
-    hint: "Withdraw 25% every 5% up, at most 4 times",
+    group: "Take profit",
+    hint: "Withdraw 25% each time {base} rises another 5%, at most 4 times",
+    short: "25% out every 5% up",
     build: (p, price, range) => ({
       down: emptyLane(),
       up: { trigger: { kind: "price", price: outside(p, price, range, "up", 5) }, actions: [{ kind: "withdraw", pct: 25 }], repeat: true, stepPct: 5, maxRuns: 4 },
@@ -974,14 +1005,19 @@ export const TEMPLATES: Template[] = [
   },
   {
     id: "bracket",
-    name: "Exit both ways",
-    hint: "Take profit above, stop loss below",
+    name: "Stop loss and take profit",
+    group: "Protect",
+    hint: "Sell for {quote} if {base} falls 10%; withdraw if it rises 10%",
+    short: "Out 10% down or 10% up",
     build: (p, price, range) => ({
       down: { trigger: { kind: "price", price: outside(p, price, range, "down", 10) }, actions: exitTo("quote"), repeat: false },
       up: { trigger: { kind: "price", price: outside(p, price, range, "up", 10) }, actions: exitTo(null), repeat: false },
     }),
   },
 ];
+
+/** A template's words for this pool: {base} and {quote} become its tokens. */
+export const inPool = (p: Pool, s: string) => s.replaceAll("{base}", p.base.symbol).replaceAll("{quote}", p.quote.symbol);
 
 /** A price `pct`% away from now in the lane's direction, and at least 2% past the range's edge (a level inside the
  * range would fire at once). */

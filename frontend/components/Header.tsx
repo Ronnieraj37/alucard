@@ -16,7 +16,6 @@ const NAV = [
   { href: "/swap", label: "Swap" },
   { href: "/pool", label: "Pool" },
   { href: "/keeper", label: "Keeper" },
-  { href: "/study", label: "Study" },
   { href: "/docs", label: "Docs" },
 ];
 
@@ -132,7 +131,7 @@ function WalletMenu({ address, busy, onFaucet, onDisconnect }: { address: string
 /** The network the app is on, and the others it is deployed on. */
 /** On a phone the header has room for three links: the others are one tap away. */
 /** On a phone the bar holds Swap and Pool; these sit under More. */
-const PHONE_MORE = ["/keeper", "/study", "/docs"];
+const PHONE_MORE = ["/keeper", "/docs"];
 
 function MoreMenu({ path }: { path: string }) {
   const { open, setOpen, ref } = useMenu();

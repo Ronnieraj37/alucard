@@ -36,7 +36,8 @@
 
 /* what is where in the ring */
 .lo-marks{ position: absolute; inset: 0; overflow: hidden; pointer-events: none; font-size: 12.5px; }
-.lo-marks > span{ position: absolute; left: 0; top: 0; transition: opacity 0.4s; will-change: transform; }
+/* hidden until the sky places them (it sets their opacity): before that they would sit in the top-left corner */
+.lo-marks > span{ position: absolute; left: 0; top: 0; opacity: 0; transition: opacity 0.4s; will-change: transform; }
 .lo-marks b{ position: absolute; left: 0; top: 10px; transform: translateX(-50%); padding: 3px 9px; border-radius: 999px; font-weight: 500; white-space: nowrap; color: var(--ink2); background: rgba(5, 7, 26, 0.72); }
 .lo-marks .rule b{ color: #ffc98f; }
 .lo-marks .price b{ top: 16px; padding: 5px 12px; font-size: 14px; color: #140a2e; background: linear-gradient(180deg, #fff, #eadfff); }

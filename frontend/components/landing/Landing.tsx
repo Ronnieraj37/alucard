@@ -26,9 +26,6 @@ function Nav() {
           <span className="text-[15px] font-semibold tracking-tight">Alucard</span>
         </Link>
         <nav className="flex items-center gap-0.5">
-          <Link href="/study" className="lo-navlink max-sm:hidden">
-            Study
-          </Link>
           <Link href="/docs" className="lo-navlink max-[380px]:hidden">
             Docs
           </Link>
@@ -92,7 +89,7 @@ function Real() {
         <div className="lo-panel mt-10 p-5 sm:p-8">
           <Endings auto />
         </div>
-        <Link href="/study" className="lo-more">
+        <Link href="/docs#study" className="lo-more">
           See every position and how we did it <ArrowRight className="h-4 w-4" />
         </Link>
       </div>
@@ -152,7 +149,7 @@ function Footer() {
           <Mark size={20} /> Alucard
         </span>
         <nav className="flex flex-wrap gap-x-5 gap-y-2" aria-label="Footer">
-          <Link href="/study">Study</Link>
+          <Link href="/docs#study">Real results</Link>
           <Link href="/docs">Docs</Link>
           <Link href="/keeper">Run rules for others</Link>
           <a href={GITHUB} target="_blank" rel="noreferrer">

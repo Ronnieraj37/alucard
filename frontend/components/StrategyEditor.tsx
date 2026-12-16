@@ -61,6 +61,9 @@ import {
   type TriggerKind,
   type Validation,
   TEMPLATES,
+  TEMPLATE_GROUPS,
+  type Template,
+  inPool,
   allErrors,
   backLaneOf,
   contractSide,
@@ -420,7 +423,7 @@ export default function StrategyEditor(p: StrategyEditorProps) {
             <span className="max-md:hidden">Ask Alucard</span>
           </button>
         )}
-        {!moved && usable.length > 0 && <TemplatesMenu items={usable} current={template} onPick={applyTemplate} />}
+        {!moved && usable.length > 0 && <TemplatesMenu pool={pool} items={usable} current={template} onPick={applyTemplate} />}
         <Pop label="" icon={Settings2} title="Settings" iconOnly>
           <AdvancedFields value={advanced} onChange={setAdvanced} />
         </Pop>
@@ -461,15 +464,36 @@ export default function StrategyEditor(p: StrategyEditorProps) {
             ))}
           </div>
           {empty && !moved && (
-            <p className="fl-hint mt-10">
-              Add a condition to a side, pick a template, or{" "}
-              {!planLocked && (
-                <button className="underline decoration-[var(--line)] underline-offset-4 hover:text-[var(--ink)]" onClick={() => setChat(true)}>
-                  ask Alucard
-                </button>
-              )}
-              .
-            </p>
+            <section className="fl-start" aria-label="Start from a template">
+              <p className="fl-hint">
+                Add a condition to a side above,{" "}
+                {!planLocked && (
+                  <>
+                    <button className="underline decoration-[var(--line)] underline-offset-4 hover:text-[var(--ink)]" onClick={() => setChat(true)}>
+                      ask Alucard
+                    </button>
+                    ,{" "}
+                  </>
+                )}
+                or start from one of these:
+              </p>
+              {TEMPLATE_GROUPS.map((g) => {
+                const list = usable.filter((t) => t.group === g);
+                return list.length ? (
+                  <div key={g} className="mt-5">
+                    <div className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-[var(--muted2)]">{g}</div>
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      {list.map((tpl) => (
+                        <button key={tpl.id} className="fl-tpl" onClick={() => applyTemplate(tpl.id)}>
+                          <span className="block text-[13.5px] font-medium text-[var(--ink)]">{inPool(pool, tpl.name)}</span>
+                          <span className="mt-0.5 block text-[12.5px] leading-snug text-[var(--muted)]">{inPool(pool, tpl.hint)}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : null;
+              })}
+            </section>
           )}
         </div>
       </main>
@@ -539,7 +563,7 @@ function Pop({
 }
 
 /** The template list in the top bar: a quiet button and a menu. */
-function TemplatesMenu({ items, current, onPick }: { items: { id: string; name: string; hint: string }[]; current: string; onPick: (id: string) => void }) {
+function TemplatesMenu({ pool, items, current, onPick }: { pool: Pool; items: Template[]; current: string; onPick: (id: string) => void }) {
   const { open, setOpen, ref } = useMenu();
   return (
     <div ref={ref} className="relative shrink-0">
@@ -548,20 +572,28 @@ function TemplatesMenu({ items, current, onPick }: { items: { id: string; name: 
       </button>
       {open && (
         <div className="ed-menu" role="menu">
-          {items.map((t) => (
-            <button
-              key={t.id}
-              role="menuitem"
-              className={`ed-menu-item ${current === t.id ? "on" : ""}`}
-              onClick={() => {
-                setOpen(false);
-                onPick(t.id);
-              }}
-            >
-              <span className="block text-[13px] font-medium text-[var(--ink)]">{t.name}</span>
-              <span className="block text-[12px] text-[var(--muted)]">{t.hint}</span>
-            </button>
-          ))}
+          {TEMPLATE_GROUPS.map((g) => {
+            const list = items.filter((t) => t.group === g);
+            return list.length ? (
+              <div key={g} role="group" aria-label={g}>
+                <div className="px-2.5 pb-1 pt-2.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--muted2)]">{g}</div>
+                {list.map((t) => (
+                  <button
+                    key={t.id}
+                    role="menuitem"
+                    className={`ed-menu-item ${current === t.id ? "on" : ""}`}
+                    onClick={() => {
+                      setOpen(false);
+                      onPick(t.id);
+                    }}
+                  >
+                    <span className="block text-[13px] font-medium text-[var(--ink)]">{inPool(pool, t.name)}</span>
+                    <span className="block text-[12px] text-[var(--muted)]">{inPool(pool, t.hint)}</span>
+                  </button>
+                ))}
+              </div>
+            ) : null;
+          })}
         </div>
       )}
     </div>
@@ -897,7 +929,7 @@ function AddMenu(c: ColumnProps & { second: boolean; onClose: () => void }) {
     const steps = why(stepOptions(pool, rules, lane).filter((o) => o.id !== "move" || !c.planLocked || !!rules.plan));
     if (steps.length) groups.push([L.actions.length ? "Then also…" : "Then…", steps]);
     const more = why(moreOptions(rules, lane));
-    if (more.length) groups.push(["More", more]);
+    if (more.length) groups.push(["Refine the condition", more]);
   }
 
   const pick = (o: Option) => {

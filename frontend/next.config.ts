@@ -12,6 +12,7 @@ const nextConfig: NextConfig = {
     return [
       { source: "/slides", destination: "/", permanent: false },
       { source: "/favicon.ico", destination: "/icon.svg", permanent: true },
+      { source: "/study", destination: "/docs#study", permanent: true }, // the study is a section of the docs now
     ];
   },
   // a wallet app must not be shown inside another site's page, where clicks could be stolen (clickjacking)

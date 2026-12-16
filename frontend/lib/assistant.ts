@@ -15,6 +15,7 @@ import {
   MAX_HOLD_MINUTES,
   MAX_RUNS,
   TEMPLATES,
+  inPool,
   LANES,
   allErrors,
   defaultWidthPct,
@@ -217,7 +218,7 @@ export function buildPrompt(req: AssistantRequest, own: Pool, problems?: string[
   const ticks = req.ticks ?? [0, 0];
   const examples = TEMPLATES.map((t) => {
     const r = t.build(own, req.price, ticks);
-    return r ? `"${t.name}" (${t.hint}):\n${JSON.stringify(r)}` : null;
+    return r ? `"${inPool(own, t.name)}" (${inPool(own, t.hint)}):\n${JSON.stringify(r)}` : null;
   })
     .filter(Boolean)
     .slice(0, 8)

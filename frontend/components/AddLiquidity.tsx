@@ -35,18 +35,13 @@ import {
   toRaw,
 } from "@/lib/pools";
 import { routeLabel } from "@/lib/quote";
-import { type Advanced, type Rules, DEFAULT_ADVANCED, LANES, TEMPLATES, allErrors, atPrices, backLaneOf, describeLane, emptyRules, has, isValid, laneTitle, validate, whenClause } from "@/lib/rules";
+import { type Advanced, type Rules, DEFAULT_ADVANCED, LANES, TEMPLATES, allErrors, atPrices, backLaneOf, describeLane, emptyRules, has, inPool, isValid, laneTitle, validate, whenClause } from "@/lib/rules";
 import { useTokenBalance, useTx } from "@/lib/tx";
 import { FEE_TEXT } from "@/lib/facts";
 
 type Preset = "2" | "5" | "15" | "full";
-/** The strategies offered in one tap. Everything else is in the editor. */
-const QUICK: [string, string][] = [
-  ["stopLoss", "Stop loss"],
-  ["takeProfit", "Take profit"],
-  ["exitRange", "Exit either way"],
-  ["trailingStop", "Trailing stop"],
-];
+/** The strategies offered in one tap (templates from lib/rules). The rest, and building your own, are in the editor. */
+const QUICK = ["stopLoss", "trailingStop", "takeProfit", "exitRange", "follow", "compound"];
 
 export default function AddLiquidity() {
   const router = useRouter();
@@ -304,24 +299,23 @@ export default function AddLiquidity() {
         <div>
           <div className="mb-2 flex items-baseline justify-between gap-3">
             <div className="label">While you are away</div>
-            <span className="text-[12px] text-[var(--muted)]">Optional</span>
+            <span className="text-[12px] text-[var(--muted)]">Optional · change it any time</span>
           </div>
-          <div className="flex flex-wrap gap-1.5">
-            <button className="chip tap" data-on={!hasRules} onClick={() => pickQuick(null)}>
-              Nothing
-            </button>
-            {QUICK.map(([id, name]) => {
+          <div className="grid grid-cols-2 gap-1.5" role="radiogroup" aria-label="What happens while you are away">
+            <Choice on={!hasRules} name="Nothing" text="Just the position" onPick={() => pickQuick(null)} />
+            {QUICK.map((id) => {
+              const tpl = TEMPLATES.find((x) => x.id === id)!;
               const fits = !!quickRules(id);
-              return (
-                <button key={id} className="chip tap" data-on={quick === id} disabled={!fits} title={fits ? undefined : "Not for this range"} onClick={() => pickQuick(id)}>
-                  {name}
-                </button>
-              );
+              return <Choice key={id} on={quick === id} name={inPool(pool, tpl.name)} text={fits ? inPool(pool, tpl.short) : "Not for this range"} disabled={!fits} onPick={() => pickQuick(id)} />;
             })}
-            <button className="chip tap" data-on={hasRules && quick === null} disabled={!ticks} onClick={() => setEditor(true)}>
-              <Pencil className="mr-1 inline h-3 w-3" />
-              {hasRules ? (quick ? "Change it" : "My own: edit") : "Build my own"}
-            </button>
+            <Choice
+              on={hasRules && quick === null}
+              name={hasRules && quick === null ? "Your own" : "More, or your own"}
+              text={hasRules && quick === null ? "Open it to change it" : `${TEMPLATES.length} templates and a builder`}
+              icon
+              disabled={!ticks}
+              onPick={() => setEditor(true)}
+            />
           </div>
           {hasRules && (
             <div className="mt-2 flex flex-col gap-1 rounded-[12px] bg-[var(--line2)] p-3">
@@ -336,6 +330,11 @@ export default function AddLiquidity() {
                   </div>
                 ) : null;
               })}
+              {quick && (
+                <button className="self-start text-[12.5px] font-medium text-[var(--ink)] underline decoration-[var(--line)] underline-offset-4 hover:decoration-[var(--glow)]" onClick={() => setEditor(true)}>
+                  Adjust it
+                </button>
+              )}
               {ruleProblem ? (
                 <div className="text-[12px] text-[var(--amber)]">⚠ {ruleProblem}</div>
               ) : (
@@ -494,4 +493,17 @@ function trim(n: number) {
   if (!isFinite(n)) return "";
   if (n === 0) return "0";
   return n >= 1 ? String(Number(n.toPrecision(8))) : String(Number(n.toPrecision(6)));
+}
+
+/** One choice of what happens while the owner is away: its name, and what it does in a few words. */
+function Choice({ on, name, text, disabled, icon, onPick }: { on: boolean; name: string; text: string; disabled?: boolean; icon?: boolean; onPick: () => void }) {
+  return (
+    <button role="radio" aria-checked={on} className="choice" data-on={on} disabled={disabled} onClick={onPick}>
+      <span className="flex items-center gap-1 text-[13px] font-medium text-[var(--ink)]">
+        {icon && <Pencil className="h-3 w-3" />}
+        {name}
+      </span>
+      <span className="text-[12px] leading-snug text-[var(--muted)]">{text}</span>
+    </button>
+  );
 }

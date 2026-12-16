@@ -1,12 +1,16 @@
 "use client";
 
 import { ArrowLeftRight, Bot, FlaskConical, KeyRound, Layers, ShieldCheck, Target, Wallet, Waypoints } from "lucide-react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { DEPLOYMENTS } from "@/lib/deployments";
 import { BAND, FEE, GAS_LIMIT, KEEPER_MARGIN_PCT, MIN_POSITION_USD } from "@/lib/facts";
 import { POOLS } from "@/lib/pools";
 import { Callout, Cards, Code, Dev, Kbd, Section, Shot, Steps } from "./ui";
 import { Architecture, BitMap, Decoder, RangeSides } from "./visuals";
+
+// the study carries its own data (about 50 KB): it loads with its section, not with the rest of the docs
+const Study = dynamic(() => import("@/components/Study"));
 
 const A = ({ a, explorer }: { a: string; explorer: string }) => (
   <a href={`${explorer}/address/${a}`} target="_blank" rel="noreferrer" className="font-mono text-[12.5px]">
@@ -554,6 +558,17 @@ export const SECTIONS: DocSection[] = [
             <a href="#backtest-api">Backtest API</a>. Tests: <code>frontend/api/test_chain_history.py</code>.
           </p>
         </Dev>
+      </Section>
+    ),
+  },
+  {
+    id: "study",
+    title: "Real results",
+    group: "guide",
+    keywords: "study research results evidence real lp positions replay trailing stop ethereum",
+    render: () => (
+      <Section id="study" title="What real LPs would have got" lead="Real Uniswap positions, replayed with and without a strategy. Every result is shown, good and bad.">
+        <Study />
       </Section>
     ),
   },

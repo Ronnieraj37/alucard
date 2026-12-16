@@ -197,6 +197,9 @@ select.input option{ background: var(--white); color: var(--ink); }
   .doc tr:has(> td:nth-child(2):last-child) > td:first-child{ font-weight: 600; color: var(--ink); margin-bottom: 2px; }
   .doc thead:has(> tr > th:nth-child(2):last-child){ display: none; }
 }
+/* the study inside the docs: its cards hold their own headings */
+.doc .study .card h3:first-child{ margin-top: 0; }
+.doc .study h3{ margin-top: 0; }
 .doc .lead{ font-size: 17px; color: var(--muted); margin-top: 4px; }
 
 /* the strategy editor's Add menu opens in place under its button */
@@ -218,7 +221,7 @@ select.input option{ background: var(--white); color: var(--ink); }
 .ed-ghost:hover:not(:disabled){ background: var(--line2); color: var(--ink); }
 .ed-ghost:disabled{ opacity: 0.45; cursor: not-allowed; }
 .ed-menu{ position: absolute; right: 0; top: calc(100% + 6px); z-index: 50; width: 320px; max-height: 70vh; overflow-y: auto; padding: 6px; border-radius: 12px;
-  background: rgba(10, 12, 36, 0.97); box-shadow: inset 0 0 0 1px var(--line), inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 30px 60px -30px rgba(0, 0, 0, 0.9); animation: menu-in 0.12s ease-out; }
+  background: #0a0c24; box-shadow: inset 0 0 0 1px var(--line), inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 30px 60px -30px rgba(0, 0, 0, 0.9); animation: menu-in 0.12s ease-out; }
 @media (max-width: 640px){ .ed-top{ gap: 4px; padding: 0 8px 0 6px; } .ed-top .ed-menu{ position: fixed; left: 10px; right: 10px; top: 62px; width: auto !important; } }
 .ed-top > *{ flex-shrink: 0; }
 .ed-top > .min-w-0{ flex-shrink: 1; }
@@ -266,6 +269,11 @@ select.input option{ background: var(--white); color: var(--ink); }
 .fl-flow{ margin: 0 auto; display: flex; max-width: 760px; flex-direction: column; align-items: center; padding: 48px 24px 140px; }
 .fl-root{ display: flex; width: 340px; max-width: 100%; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 16px; background: var(--white); box-shadow: inset 0 0 0 1px rgba(247, 168, 207, 0.4); }
 .fl-hint{ margin-top: 14px; font-size: 12.5px; color: var(--muted); text-align: center; }
+/* an empty strategy: the templates, to start from one */
+.fl-start{ width: 100%; max-width: 640px; margin: 40px auto 0; }
+.fl-tpl{ display: block; width: 100%; padding: 11px 13px; border-radius: 12px; text-align: left; background: rgba(255, 255, 255, 0.025); box-shadow: inset 0 0 0 1px var(--line); transition: background-color 0.15s, box-shadow 0.15s; }
+.fl-tpl:hover{ background: rgba(255, 255, 255, 0.06); box-shadow: inset 0 0 0 1px rgba(247, 168, 207, 0.45); }
+.fl-tpl:focus-visible{ outline: 2px solid var(--glow); outline-offset: 2px; }
 .fl-split{ position: relative; width: calc(50% + 16px); height: 28px; }
 .fl-split::before{ content: ""; position: absolute; left: 50%; top: 0; height: 12px; width: 1px; background: rgba(247, 168, 207, 0.4); }
 .fl-split::after{ content: ""; position: absolute; left: 0; right: 0; top: 12px; height: 16px; border: 1px solid rgba(247, 168, 207, 0.4); border-bottom: 0; border-radius: 12px 12px 0 0; }
@@ -331,6 +339,12 @@ a > .row:hover, button.row:hover{ background: rgba(255, 255, 255, 0.04); }
 
 /* a chip that is easy to hit with a thumb */
 .chip.tap{ min-height: 34px; padding: 6px 13px; font-size: 13px; }
+/* a choice with a line saying what it does (the strategies on the deposit page) */
+.choice{ display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-height: 56px; padding: 9px 12px; border-radius: 12px; text-align: left; box-shadow: inset 0 0 0 1px var(--line); transition: background-color 0.15s, box-shadow 0.15s; }
+.choice:hover:not(:disabled){ background: rgba(255, 255, 255, 0.04); }
+.choice[data-on="true"]{ background: rgba(255, 255, 255, 0.08); box-shadow: inset 0 0 0 1.5px rgba(247, 168, 207, 0.6); }
+.choice:disabled{ opacity: 0.45; cursor: not-allowed; }
+.choice:focus-visible{ outline: 2px solid var(--glow); outline-offset: 2px; }
 @media (pointer: coarse){ .chip.tap{ min-height: 42px; padding: 8px 14px; } }
 
 /* what the wallet asks for, one line each */

@@ -25,24 +25,20 @@ const LIMIT = 25; // the chart runs from -25% to +25%
 const day = (t: number) => new Date(t * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
 const money = (n: number) => `$${n.toLocaleString("en-US")}`;
 
+/** The study, as a section of the docs (it used to be its own page, /study, which now leads here). */
 export default function Study() {
   const alone = stat("alone");
   const trail = stat("trailingStop");
   return (
-    <div className="mx-auto flex max-w-[860px] flex-col gap-10 px-4 py-8">
-      <header>
-        <h1 className="page-h">
-          What real LPs <em>would have got.</em>
-        </h1>
-        <p className="mt-4 max-w-[640px] text-[15px] text-[var(--ink2)]">
-          We took {study.picked} real ETH/USDC positions from Uniswap on Ethereum, {day(study.from_)} to {day(study.to)} 2026, and replayed every swap: once as they
-          were, and once with each of five rules. No rule was better for most of them. A trailing stop made the bad endings much smaller, and the good ones too.
-        </p>
-      </header>
+    <div className="study mt-6 flex flex-col gap-10">
+      <p>
+        We took {study.picked} real ETH/USDC positions from Uniswap on Ethereum, {day(study.from_)} to {day(study.to)} 2026, and replayed every swap: once as they
+        were, and once with each of five rules. No rule was better for most of them. A trailing stop made the bad endings much smaller, and the good ones too.
+      </p>
 
       <section>
         <div className="card mb-3 p-5 sm:p-6">
-          <h2 className="text-[26px] leading-tight">Every one of them</h2>
+          <h3>Every one of them</h3>
           <p className="mb-5 mt-1 text-[13px] text-[var(--muted)]">One line per position, from the worst ending to the best. Pick a rule to see what it would have changed.</p>
           <Endings />
         </div>
@@ -57,7 +53,7 @@ export default function Study() {
       <Twins />
 
       <section className="text-[13.5px] leading-relaxed text-[var(--muted)]">
-        <h2 className="mb-2 text-[16px] font-medium text-[var(--ink)]">How it was done</h2>
+        <h3>How it was done</h3>
         <ul className="flex list-disc flex-col gap-1.5 pl-5">
           <li>
             <b className="font-medium text-[var(--ink2)]">Every position that fits, none picked by hand:</b> opened in range with $10,000 or more, held at least 3 days, never
@@ -106,7 +102,7 @@ function Spread() {
   const ticks = [-20, -10, 0, 10, 20];
   return (
     <section>
-      <h2 className="text-[18px] font-medium">How they ended, in dollars</h2>
+      <h3>How they ended, in dollars</h3>
       <p className="mt-1 text-[13px] text-[var(--muted)]">9 in 10 positions are inside the bar, half are inside its thick part. The white line is the middle one.</p>
       <div className="card mt-4 p-4 sm:p-5">
         <div className="flex flex-col">
@@ -203,7 +199,7 @@ function Find() {
   const shown = all ? found : found.slice(0, 10);
   return (
     <section>
-      <h2 className="text-[18px] font-medium">Was yours one of them?</h2>
+      <h3>Was yours one of them?</h3>
       <p className="mt-1 text-[13px] text-[var(--muted)]">Look it up by its number: the token ID of a Uniswap v3 position.</p>
       <div className="mt-4 flex flex-wrap items-center gap-2">
         <input className="input !w-44" inputMode="numeric" aria-label="Position number" placeholder="e.g. 1357144" value={q} onChange={(e) => setQ(e.target.value)} />
@@ -267,7 +263,7 @@ function Twins() {
   const chain = CHAINS[twins.chainId as ChainId];
   return (
     <section>
-      <h2 className="text-[18px] font-medium">Copies on the testnet</h2>
+      <h3>Copies on the testnet</h3>
       <p className="mt-1 text-[13px] text-[var(--muted)]">
         On {day(twins.at)} we copied the {twins.list.length} newest positions of that pool to {chain.label}: the same range, about {`1/${twins.scale}`} of the size, with a rule on each. Nobody trades on
         a testnet, so they earn almost nothing; watch them to see the rules act.
