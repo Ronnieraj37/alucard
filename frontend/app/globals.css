@@ -190,6 +190,13 @@ select.input option{ background: var(--white); color: var(--ink); }
 .doc td code{ white-space: nowrap; }
 .doc p code, .doc li code{ overflow-wrap: anywhere; }
 .doc table{ display: block; overflow-x: auto; }
+/* on a phone a two-column table (a name and what it means) reads as a list: the name above its meaning */
+@media (max-width: 640px){
+  .doc tr:has(> td:nth-child(2):last-child){ display: block; padding: 8px 0; border-bottom: 1px solid var(--line2); }
+  .doc tr:has(> td:nth-child(2):last-child) > td{ display: block; padding: 0 2px; border: 0; }
+  .doc tr:has(> td:nth-child(2):last-child) > td:first-child{ font-weight: 600; color: var(--ink); margin-bottom: 2px; }
+  .doc thead:has(> tr > th:nth-child(2):last-child){ display: none; }
+}
 .doc .lead{ font-size: 17px; color: var(--muted); margin-top: 4px; }
 
 /* the strategy editor's Add menu opens in place under its button */

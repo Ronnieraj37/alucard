@@ -54,11 +54,13 @@ export async function keep(e: Env, log: (l: string) => void = console.log, dry =
   round.rules = Number(count);
 
   /** What is due in [from, from + n): read again on failure, then in halves, down to single rules. */
+  let unread = 0;
   const scan = async (from: bigint, n: bigint): Promise<readonly Due[]> => {
     try {
       return await retry(() => client.readContract({ address: core.scanner, abi: scannerAbi, functionName: "scan", args: [core.autopilot, from, n] }));
     } catch (err) {
       if (n === 1n) {
+        unread++;
         round.waits.push(`rule at ${from}: could not be read (${reason(err)})`);
         return [];
       }
@@ -108,6 +110,8 @@ export async function keep(e: Env, log: (l: string) => void = console.log, dry =
       }
     }
   }
+  // a round that could read none of the rules is a failed round (the status page turns unhealthy), not a quiet one
+  if (round.rules > 0 && unread === round.rules) throw new Error(`none of the ${round.rules} rules could be read`);
   round.due = jobs.length;
   if (dry || !e.wallet || !e.account) {
     if (jobs.length || pokes.length) log(`${round.rules} rules, ${jobs.length} due, ${pokes.length} to poke (nothing sent)`);
@@ -117,9 +121,12 @@ export async function keep(e: Env, log: (l: string) => void = console.log, dry =
   const [ethOk, ethUsd] = await retry(() => client.readContract({ address: core.prices, abi: pricesAbi, functionName: "usd", args: [ZERO, 10n ** 18n] }));
   const usdPerWei = ethOk ? Number(ethUsd) / 1e8 / 1e18 : 0;
 
-  /** Simulate on the latest block (someone else may have been first), then send. Null = it waits. */
-  const send = async (what: string, functionName: "poke" | "run" | "runTogether", args: readonly unknown[], capUsd: number) => {
+  const ran = new Set<bigint>(); // ran, or sent and not confirmed yet: never sent again in this round
+  /** Simulate on the latest block (someone else may have been first), then send. Null = it waits; false = a group to split;
+   * "sent" = it was sent but not confirmed, so nothing of it may be sent again until a later round has seen what it did. */
+  const send = async (what: string, functionName: "poke" | "run" | "runTogether", args: readonly unknown[], capUsd: number, ids: bigint[] = []) => {
     const call = { ...pilot, account, functionName, args } as never;
+    let hash: `0x${string}` | undefined;
     try {
       const gas = await client.estimateContractGas(call);
       const fees = await bid(e);
@@ -130,7 +137,7 @@ export async function keep(e: Env, log: (l: string) => void = console.log, dry =
         round.waits.push(`${what}: gas is $${cost.toFixed(3)}, its owners pay up to $${capUsd.toFixed(2)}`);
         return functionName === "runTogether" ? false : null; // a group is tried again in halves
       }
-      const hash = await wallet.writeContract({ ...(call as object), gas: (gas * 13n) / 10n, chain: wallet.chain, maxFeePerGas: fees.max, maxPriorityFeePerGas: fees.tip } as never);
+      hash = await wallet.writeContract({ ...(call as object), gas: (gas * 13n) / 10n, chain: wallet.chain, maxFeePerGas: fees.max, maxPriorityFeePerGas: fees.tip } as never);
       const receipt = await client.waitForTransactionReceipt({ hash });
       const posted = (receipt as { l1Fee?: bigint | null }).l1Fee ?? 0n;
       round.spentUsd += Number(receipt.gasUsed * receipt.effectiveGasPrice + posted) * usdPerWei;
@@ -144,26 +151,30 @@ export async function keep(e: Env, log: (l: string) => void = console.log, dry =
       return runs;
     } catch (err) {
       const why = reason(err);
+      if (hash) {
+        for (const id of ids) ran.add(id);
+        round.waits.push(`${what}: sent ${hash}, not confirmed yet (${why})`);
+        return "sent" as const;
+      }
       // a group whose members cannot all sell inside their limits is tried again in halves by the caller
       if (functionName !== "runTogether") round.waits.push(`${what}: waits (${why})`);
       return why === "SlippageLimit" || why === "BadGroup" || why === "NotWorthIt" || functionName === "runTogether" ? false : null;
     }
   };
 
-  const ran = new Set<bigint>();
   const counted = (runs: readonly { args: { id: bigint } }[]) => {
     for (const r of runs) ran.add(r.args.id);
     round.ran += runs.length;
   };
   const single = async (j: Job) => {
-    const runs = await send(`run #${j.id}`, "run", [j.id, j.upper, account.address], j.maxCostUsd);
-    if (runs) counted(runs);
+    const runs = await send(`run #${j.id}`, "run", [j.id, j.upper, account.address], j.maxCostUsd, [j.id]);
+    if (Array.isArray(runs)) counted(runs);
   };
   const together = async (js: Job[]): Promise<void> => {
     if (js.length === 1) return single(js[0]);
     const cap = js.reduce((s, j) => s + j.maxCostUsd, 0);
-    const runs = await send(`run ${js.length} together (${js.map((j) => `#${j.id}`).join(" ")})`, "runTogether", [js.map((j) => j.id), js[0].upper, account.address], cap);
-    if (runs) counted(runs);
+    const runs = await send(`run ${js.length} together (${js.map((j) => `#${j.id}`).join(" ")})`, "runTogether", [js.map((j) => j.id), js[0].upper, account.address], cap, js.map((j) => j.id));
+    if (Array.isArray(runs)) counted(runs);
     else if (runs === false) {
       const half = Math.ceil(js.length / 2);
       await together(js.slice(0, half));
@@ -192,6 +203,8 @@ export async function keep(e: Env, log: (l: string) => void = console.log, dry =
   }
   await runAll(others);
 
-  for (const p of pokes) if (await send(`poke #${p.id}`, "poke", [p.id, p.upper], 0.05)) round.pokes++;
+  // pokes are unpaid: without an ETH price their gas cannot be held under the budget, so they wait
+  if (!ethOk && pokes.length) round.waits.push(`${pokes.length} pokes: no ETH price to budget their gas`);
+  else for (const p of pokes) if (Array.isArray(await send(`poke #${p.id}`, "poke", [p.id, p.upper], 0.05, [p.id]))) round.pokes++;
   return round;
 }

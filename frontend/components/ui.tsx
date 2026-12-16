@@ -2,8 +2,12 @@
 
 import { Check, ChevronDown, Loader2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { formatUnits } from "viem";
+import { useReadContracts } from "wagmi";
+import { pricesAbi, ruleBookAbi } from "@/lib/generated/abis";
 import { type Ask } from "@/lib/autopilot";
-import { type Pool, type Token, fmt } from "@/lib/pools";
+import { CHAIN_ID } from "@/lib/chain";
+import { CORE, type Pool, type Token, fmt, pctForTicks, priceAtTick } from "@/lib/pools";
 import { type TxState } from "@/lib/tx";
 
 export function TxLine({ state }: { state: TxState }) {
@@ -133,6 +137,7 @@ export function TokenBox({
   dim?: string;
 }) {
   const have = balance === undefined ? undefined : Number(balance) / 10 ** token.decimals;
+  const all = balance === undefined ? "" : formatUnits(balance, token.decimals); // exact: the whole balance, never a wei more
   return (
     <div className="rounded-[12px] bg-[var(--paper)] p-4 shadow-[inset_0_0_0_1px_var(--line2)]">
       {label !== token.symbol && <div className="mb-1 text-[13px] text-[var(--muted)]">{label}</div>}
@@ -143,14 +148,17 @@ export function TokenBox({
           inputMode="decimal"
           value={value}
           readOnly={readOnly}
-          onChange={(e) => onChange?.(e.target.value.replace(",", "."))}
+          onChange={(e) => {
+            const v = e.target.value.replace(",", ".");
+            if (/^\d*\.?\d*$/.test(v)) onChange?.(v); // digits and one dot, nothing else
+          }}
         />
         {right ?? <TokenPill token={token} />}
       </div>
       <div className="mt-1 flex justify-between text-[12px] text-[var(--muted)]">
         <span>{dim ?? ""}</span>
         {have !== undefined && (
-          <button className="hover:text-[var(--ink)]" onClick={() => onChange?.(String(have))} disabled={readOnly}>
+          <button className="hover:text-[var(--ink)]" onClick={() => onChange?.(all)} disabled={readOnly}>
             Balance {fmt(have)}
           </button>
         )}
@@ -236,5 +244,31 @@ export function Empty({ text, children }: { text: string; children?: React.React
       {text}
       {children}
     </div>
+  );
+}
+
+/** Strategies run only while a pool's price is near Chainlink's: say so when it is not, and by how much. */
+export function BandNote({ pool }: { pool: Pool }) {
+  const { data } = useReadContracts({
+    contracts: [
+      { chainId: CHAIN_ID, address: CORE.ruleBook, abi: ruleBookAbi, functionName: "tickOf", args: [pool.index] },
+      { chainId: CHAIN_ID, address: CORE.prices, abi: pricesAbi, functionName: "pairTick", args: [pool.key.currency0, pool.key.currency1] },
+      { chainId: CHAIN_ID, address: CORE.prices, abi: pricesAbi, functionName: "bandOf", args: [pool.key.currency0, pool.key.currency1] },
+    ],
+    query: { refetchInterval: 30_000 },
+  });
+  const [near, link, band] = data ?? [];
+  if (near?.status !== "success" || link?.status !== "success" || near.result[0]) return null;
+  const width = band?.status === "success" ? `within ${+pctForTicks(band.result).toFixed(1)}%` : "near it";
+  const text = link.result[0]
+    ? (() => {
+        const off = (priceAtTick(pool, near.result[1]) / priceAtTick(pool, link.result[1]) - 1) * 100;
+        return `This pool's price is ${Math.abs(off).toFixed(1)}% ${off < 0 ? "below" : "above"} Chainlink's. Strategies here wait until it is back ${width}; swaps and deposits still use the pool's price.`;
+      })()
+    : "Chainlink has no fresh price for this pair right now, so strategies here wait.";
+  return (
+    <p role="status" className="rounded-[10px] bg-[var(--amber-lt)] px-3 py-2 text-[12.5px] text-[var(--amber)]">
+      {text}
+    </p>
   );
 }

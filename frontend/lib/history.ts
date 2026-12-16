@@ -5,11 +5,13 @@
 import { useQuery } from "@tanstack/react-query";
 import { type PublicClient, decodeAbiParameters, erc20Abi, parseAbiItem, parseEventLogs } from "viem";
 import { usePublicClient } from "wagmi";
+import { CHAIN_ID } from "./chain";
 import { CONFIG } from "./autopilot";
 import { positionManagerAbi } from "./abis-extra";
 import { type PastLog, getLogsSince } from "./logs";
 import { CORE, type Pool, TOKENS, type Token, ZERO, poolByIndex } from "./pools";
 import { LANES, contractSide, decodeStrategy, describeLane, laneTitle } from "./rules";
+import { ACT, decodeSide } from "./side";
 
 const RAN = parseAbiItem("event Ran(uint256 indexed id, address indexed owner, bool upper, uint8 actions, address payTo, uint256 value, uint256 fee, uint256 cost, uint256 live)");
 const RULE_SET = parseAbiItem("event RuleSet(uint256 indexed id, address indexed owner, uint24 indexed pool, bytes config)");
@@ -17,8 +19,7 @@ const FOLLOWED = parseAbiItem("event Followed(uint256 indexed id, uint256 indexe
 const TRANSFER = parseAbiItem("event Transfer(address indexed from, address indexed to, uint256 indexed id)");
 
 type Ran = { id: bigint; owner: `0x${string}`; upper: boolean; actions: number; payTo: `0x${string}`; value: bigint; fee: bigint; cost: bigint };
-const [REMOVE, ADD, MOVE] = [2, 8, 16]; // ACT_* in src/libraries/OrderState.sol
-const closes = (r: Ran) => (r.actions & REMOVE) !== 0 && (r.actions & (ADD | MOVE)) === 0;
+const closes = (r: Ran) => (r.actions & ACT.REMOVE) !== 0 && (r.actions & (ACT.ADD | ACT.MOVE)) === 0;
 const usd = (x: bigint) => Number(x) / 1e8;
 const since = BigInt(CORE.deployBlock);
 const past = <T,>(params: object) => getLogsSince(since, params as never) as Promise<PastLog<T>[]>;
@@ -74,7 +75,20 @@ export async function loadPast(client: PublicClient, id: bigint): Promise<Past |
 
   const { value, fee, cost, upper } = run!.args;
   const money = { received: usd(value - fee - cost), fee: usd(fee), gas: usd(cost) };
-  return { how: "strategy", ...base, usd: money, ...wordsOf(pool, sets.at(-1)?.args.config, upper) };
+  const config = sets.at(-1)?.args.config;
+  // ETH is token0: a run that sold everything into token1 sent none of it
+  return { how: "strategy", ...base, gotEth: base.gotEth && !soldAllTo1(config, upper), usd: money, ...wordsOf(pool, config, upper) };
+}
+
+function soldAllTo1(config: `0x${string}` | undefined, upper: boolean): boolean {
+  if (!config) return false;
+  try {
+    const [c] = decodeAbiParameters(CONFIG, config);
+    const s = decodeSide(upper ? c.upper : c.lower);
+    return !!(s.actions & ACT.SWAP) && s.swapToToken1;
+  } catch {
+    return false;
+  }
 }
 
 /** The side that ran, in the words the owner saw when they set it. */
@@ -92,14 +106,14 @@ function wordsOf(pool: Pool | undefined, config: `0x${string}` | undefined, uppe
 }
 
 export function usePast(id: bigint, enabled: boolean) {
-  const client = usePublicClient();
+  const client = usePublicClient({ chainId: CHAIN_ID });
   return useQuery({ queryKey: ["past", String(id)], enabled: enabled && !!client, staleTime: 60_000, queryFn: () => loadPast(client as PublicClient, id) });
 }
 
 export type Finished = { id: bigint; received: number; at: number };
 /** Positions an owner's strategies closed, newest first. */
 export function useFinished(owner?: `0x${string}`) {
-  const client = usePublicClient();
+  const client = usePublicClient({ chainId: CHAIN_ID });
   return useQuery({
     queryKey: ["finished", owner],
     enabled: !!owner && !!client,

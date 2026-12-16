@@ -189,6 +189,26 @@ def test_rerange_both_ways_follows_the_new_range():
     assert -600 < fired[1][0] < 300  # past the new bottom (about 360 - 60), long before the old bottom (-600)
 
 
+def test_request_limits() -> None:
+    """A public request can neither run forever nor give NaN: bad numbers are refused before any work."""
+    import backtest
+
+    for bad in ({"mode": "windows", "everyDays": 0}, {"mode": "windows", "everyDays": -1}, {"mode": "windows", "everyDays": 0.5},
+                {"days": "nan"}, {"depositUsd": float("inf")}, {"slippagePct": -1}, {"range": {"loPct": -150, "hiPct": 5}},
+                {"ticks": [100, 50]}, [1, 2], {"everyDays": True}, {"days": 10 ** 400}, {"range": {"full": "false", "loPct": "NaN"}},
+                {"range": {"loPct": 5, "hiPct": -5}}, {"range": {"loPct": 5, "hiPct": 5}}):
+        try:
+            backtest.check(bad)
+        except ValueError:
+            continue
+        raise AssertionError(f"accepted {bad}")
+    backtest.check({"mode": "windows", "windowDays": 30, "everyDays": 7, "days": 90, "range": {"loPct": -5, "hiPct": 5}, "ticks": [-60, 60]})
+    wide = backtest.check({"days": None, "range": {"loPct": -99.5, "hiPct": 400}, "depositUsd": "250"})
+    assert "days" not in wide and wide["depositUsd"] == 250.0 and wide["range"]["loPct"] == -99.5, wide
+    loose = backtest.check({"days": 365, "range": None, "ticks": None})  # a year is shortened later, as before
+    assert loose == {"days": 365.0}, loose
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:

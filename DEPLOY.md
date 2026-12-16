@@ -37,8 +37,9 @@ Every push to the main branch redeploys. After a new contract deployment: `cd fr
 
 ## 2. The bot
 
-One process per chain, in a loop: on a testnet it first trades the pools onto Chainlink's price (nobody else does there),
-then it runs every rule that is due and moves trailing stops along. It keeps no state: stop it, move it or run two of
+One process per chain, in a loop: on a testnet it first trades the pools onto Chainlink's price unless started with `--no-arb`,
+then it runs every rule that is due and moves trailing stops along. When a pool is more than 2% from Chainlink (0.5% for two stablecoins),
+strategies there wait, and the app shows a notice on the deposit and position pages. It keeps no state: stop it, move it or run two of
 them, and nothing is lost. It sends a transaction only when a simulation says it works and the gas it gets back covers it.
 
 ```bash
@@ -115,7 +116,7 @@ npm run dev           # terminal 2: app on localhost:3000 (forwards /api/backtes
   slippage limit, put back or follow, moves and the way back, repeat.
   Fees use lp_study's validated swap replay.
 - **Checks**: `forge test --match-path test/autopilot/Autopilot.parity.t.sol` (2,000 replays: the engine runs each rule at the same moments as the
-  contract and ends with the same money, within 0.1%; without sales into one token, other pools, fee conditions and gas) and `frontend/api/test_chain_history.py`.
+  contract and ends with the same money, required within 0.1% for every case with a largest measured gap of about 0.002%; without sales into one token, other pools, fee conditions and gas) and `frontend/api/test_chain_history.py`.
 - **Newer dates**: rerun `lp_study/fetch.py` for a new window, then `export_backtest.py`, commit, push.
 - **Caching**: requests are GETs. Mainnet history never changes: a one-year CDN cache. Our pools: one hour.
 

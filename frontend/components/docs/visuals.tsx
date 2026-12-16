@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { usePublicClient } from "wagmi";
+import { CHAIN_ID } from "@/lib/chain";
 import { autopilotAbi } from "@/lib/generated/abis";
 import { CORE, poolByIndex } from "@/lib/pools";
 
@@ -229,7 +230,7 @@ function decodeSide(h: bigint) {
 }
 
 export function Decoder() {
-  const client = usePublicClient();
+  const client = usePublicClient({ chainId: CHAIN_ID });
   const [texts, setTexts] = useState<{ lower: string; upper: string }>({ lower: "", upper: "" });
   const [orderId, setOrderId] = useState("1");
   const [note, setNote] = useState("Paste a side's state word, or load an order.");

@@ -32,7 +32,8 @@ Alucard runs the LP's own strategy on a Uniswap v4 position they hold, new or ex
 - Backtest: every real mainnet swap of the same pair (ETH/USDC, WBTC/USDC, WBTC/WETH, USDC/USDT, DAI/USDC, LINK/WETH), or the pool's own Chainlink price path.
 - Assistant: Gemini, server-side; produces only the editor's types, validated like a hand-built strategy; never signs.
 - Stack: Next.js, wagmi/viem, Tailwind; Python (numpy) backtest function and a Gemini route on Vercel.
-- Decided: 0.05% of what a run moves, at most $20; positions from $10; external audit, then mainnet.
+- Decided: our fee is 0.15% of an exit, 0.05% of a move or re-range, 2% of fees put back, never more than $100; positions
+  from $10; external audit, then mainnet.
 
 ## Brand Commitments
 

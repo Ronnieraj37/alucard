@@ -13,8 +13,7 @@ export const CORE = deployment.core as {
   deployBlock: number;
 };
 
-/** The smallest position a rule can be attached to (Autopilot.minPosition). */
-export const MIN_POSITION_USD = 10;
+export { MIN_POSITION_USD } from "./facts";
 
 export const ZERO = "0x0000000000000000000000000000000000000000" as const;
 
@@ -129,8 +128,8 @@ export const floorTo = (t: number, s: number) => Math.floor(t / s) * s;
 export function rangeAround(p: Pool, tick: number, pct: number | "full"): [number, number] {
   const s = p.key.tickSpacing;
   if (pct === "full") return [minUsable(s), maxUsable(s)];
-  const up = Math.round(Math.log(1 + pct / 100) / LN);
-  const down = Math.round(-Math.log(1 - pct / 100) / LN);
+  // ticks rise with token0's price: when the base is token1, its price rises as ticks fall
+  const [up, down] = [Math.round(Math.log(1 + pct / 100) / LN), Math.round(-Math.log(1 - pct / 100) / LN)][p.baseIs0 ? "slice" : "reverse"]() as [number, number];
   return [Math.max(minUsable(s), floorTo(tick - down, s)), Math.min(maxUsable(s), floorTo(tick + up, s) + s)];
 }
 
@@ -184,4 +183,12 @@ export function fmt(n: number, digits = 5): string {
 
 export const dollars = (n: number) => `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-export const toRaw = (amount: number, decimals: number) => BigInt(Math.floor(amount * 10 ** Math.min(decimals, 12))) * 10n ** BigInt(Math.max(0, decimals - 12));
+/** An amount in the token's smallest unit. Text (what the user typed, or a balance) is read exactly; a number is
+ * rounded down at 12 decimals. Anything that is not a plain amount is 0. */
+export function toRaw(amount: number | string, decimals: number): bigint {
+  if (typeof amount === "number") return Number.isFinite(amount) && amount > 0 ? BigInt(Math.floor(amount * 10 ** Math.min(decimals, 12))) * 10n ** BigInt(Math.max(0, decimals - 12)) : 0n;
+  if (/e/i.test(amount)) return toRaw(Number(amount), decimals); // 1e-7, as JavaScript writes small numbers
+  const m = /^\s*(\d*)(?:\.(\d*))?\s*$/.exec(amount);
+  if (!m || !(m[1] || m[2])) return 0n;
+  return BigInt((m[1] || "0") + (m[2] ?? "").slice(0, decimals).padEnd(decimals, "0"));
+}

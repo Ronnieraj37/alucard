@@ -4,7 +4,7 @@
 // that is rate-limited is skipped for a minute and the next one is tried). The answer is coerced into the editor's
 // types and checked with the editor's own validation; one retry feeds the refusal back. Nothing here signs anything.
 import { NextResponse } from "next/server";
-import { type AssistantReply, type AssistantRequest, buildPrompt, coerceRules, problemsOf, summarize } from "@/lib/assistant";
+import { type AssistantReply, type AssistantRequest, buildPrompt, cleanNote, coerceRules, problemsOf, removedSides, summarize } from "@/lib/assistant";
 import { poolByIndex } from "@/lib/pools";
 
 export const runtime = "nodejs";
@@ -20,14 +20,25 @@ const resting = new Map<string, number>(); // key → until (ms)
 const busyModel = new Map<string, number>(); // model → until (ms)
 let next = 0;
 
-// a few requests a minute per visitor is plenty for a builder
+// a few requests a minute per visitor is plenty for a builder; a request over the limit is not counted again
 const hits = new Map<string, number[]>();
 function limited(ip: string) {
   const now = Date.now();
+  if (hits.size > 5_000) for (const [k, v] of hits) if (now - (v.at(-1) ?? 0) > 60_000) hits.delete(k);
   const h = (hits.get(ip) ?? []).filter((t) => now - t < 60_000);
-  h.push(now);
-  hits.set(ip, h);
-  return h.length > 12;
+  if (h.length >= 12) return true;
+  hits.set(ip, [...h, now]);
+  return false;
+}
+// and a ceiling per server instance per day, so one script cannot spend the keys: past it, the assistant rests. Each
+// Vercel instance counts on its own (a shared count needs a store such as Redis); Gemini's own per-key quotas stay the
+// hard limit behind it.
+const DAILY = Number(process.env.ASSISTANT_DAILY_CALLS ?? 2_000);
+let day = { date: "", calls: 0 };
+function spend() {
+  const today = new Date().toISOString().slice(0, 10);
+  if (day.date !== today) day = { date: today, calls: 0 };
+  return ++day.calls <= DAILY;
 }
 
 async function gemini(prompt: string): Promise<string> {
@@ -37,12 +48,13 @@ async function gemini(prompt: string): Promise<string> {
     for (let i = 0; i < KEYS.length; i++) {
       const key = KEYS[(next + i) % KEYS.length];
       if ((resting.get(key) ?? 0) > Date.now()) continue;
+      if (!spend()) throw new Error("the daily limit of assistant calls is reached"); // every call to Gemini counts
       const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
         method: "POST",
         headers: { "content-type": "application/json", "x-goog-api-key": key },
         body: JSON.stringify({
           contents: [{ role: "user", parts: [{ text: prompt }] }],
-          generationConfig: { temperature: 0.1, responseMimeType: "application/json" },
+          generationConfig: { temperature: 0.1, responseMimeType: "application/json", maxOutputTokens: 2048 },
         }),
         signal: AbortSignal.timeout(15_000),
       }).catch((e: Error) => ({ ok: false, status: 0, text: async () => e.message }) as Response);
@@ -77,7 +89,8 @@ function parse(text: string): Out {
 
 export async function POST(req: Request) {
   const reply = (r: AssistantReply, status = 200) => NextResponse.json(r, { status });
-  const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "local";
+  // the platform's own header: a visitor can add hops at the front of x-forwarded-for, not at its end
+  const ip = req.headers.get("x-real-ip") || req.headers.get("x-forwarded-for")?.split(",").at(-1)?.trim() || "local";
   if (limited(ip)) return reply({ ok: false, error: "Too many requests. Try again in a minute." }, 429);
   if (!KEYS.length) return reply({ ok: false, error: "The assistant is not set up on this server." }, 503);
 
@@ -91,6 +104,8 @@ export async function POST(req: Request) {
   const text = String(body.text ?? "").trim();
   if (!own || !text || !(Number(body.price) > 0)) return reply({ ok: false, error: "Bad request." }, 400);
   if (text.length > 600) return reply({ ok: false, error: "Please keep it under 600 characters." }, 400);
+  if (body.current !== undefined && JSON.stringify(body.current).length > 8_000) return reply({ ok: false, error: "Bad request." }, 400);
+  if (body.ticks != null && !(Array.isArray(body.ticks) && body.ticks.length === 2 && body.ticks.every(Number.isInteger))) return reply({ ok: false, error: "Bad request." }, 400);
   body.history = (Array.isArray(body.history) ? body.history : [])
     .filter((t) => t && (t.role === "user" || t.role === "assistant") && typeof t.text === "string")
     .slice(-10)
@@ -109,27 +124,15 @@ export async function POST(req: Request) {
     if (problems.length) {
       prompt = buildPrompt({ ...body, text }, own, problems, JSON.stringify(out.rules));
       const again = parse(await gemini(prompt));
-      if (!again.rules) return reply({ ok: true, kind: "build", rules, summary: summarize(own, rules), problems, note: out.note || undefined });
+      if (!again.rules) return reply({ ok: true, kind: "build", rules, summary: summarize(own, rules), problems, note: cleanNote(out.note), removed: removedSides(own, body.current, rules) });
       const r2 = coerceRules(again.rules, own);
       const p2 = problemsOf(own, r2, body.ticks);
       if (p2.length <= problems.length) [out, rules, problems] = [again, r2, p2];
     }
-    // a change keeps what it was not asked to change: a side the answer left empty keeps its steps (and the move
-    // they use), unless the user asked to remove or replace them
-    if (body.current && !/\b(remove|clear|delete|replace|instead|only|start over|reset|drop)\b/i.test(text)) {
-      for (const lane of ["down", "up"] as const) {
-        if (!rules[lane].trigger && body.current[lane]?.trigger) {
-          rules = { ...rules, [lane]: body.current[lane] };
-          if (!rules.plan && body.current.plan && body.current[lane].actions?.some((x) => x.kind === "move")) rules = { ...rules, plan: body.current.plan };
-        }
-      }
-      problems = problemsOf(own, rules, body.ticks);
-    }
+    // the model returns the whole strategy; a side it took off is named to the owner (worked out here, not by the model)
     if (!rules.down.trigger && !rules.up.trigger)
-      return reply({ ok: false, error: out.note || "I could not turn that into a strategy. Try naming when (a price, leaving the range, a % drop) and what to do." });
-    // the model's note is shown as is, so drop it if it slipped into internal words
-    const note = out.note && !/\b(lanes?|park(ed|ing)?|plan|trigger2?|readd|downside|upside|checker)\b/i.test(out.note) ? out.note : undefined;
-    return reply({ ok: true, kind: "build", rules, summary: summarize(own, rules), problems, note });
+      return reply({ ok: false, error: "I could not turn that into a strategy. Try naming when (a price, leaving the range, a % drop) and what to do." });
+    return reply({ ok: true, kind: "build", rules, summary: summarize(own, rules), problems, note: cleanNote(out.note), removed: removedSides(own, body.current, rules) });
   } catch (e) {
     console.error("assistant:", (e as Error).message);
     return reply({ ok: false, error: "The assistant is unavailable right now. Build it with the cards, or try again." }, 502);

@@ -8,8 +8,8 @@ import { type Abi, type PublicClient, encodeFunctionData } from "viem";
 import { useAccount, usePublicClient } from "wagmi";
 import ClosedPosition from "@/components/ClosedPosition";
 import StrategyEditor from "@/components/StrategyEditor";
-import { Empty, PoolIcons, TxLine } from "@/components/ui";
-import { type Step, attachCalls, closeCall, endCall } from "@/lib/autopilot";
+import { BandNote, Empty, PoolIcons, TxLine } from "@/components/ui";
+import { type Step, attachCalls, burnMins, closeCall, endCall } from "@/lib/autopilot";
 import { CHAIN_ID } from "@/lib/chain";
 import { autopilotAbi } from "@/lib/generated/abis";
 import { deadline, useSign, withMaxCost } from "@/lib/open";
@@ -17,17 +17,19 @@ import { type Position, type RuleInfo, type SideMemo, liveLanes, liveSide, usePo
 import { CORE, MIN_POSITION_USD, type Pool, dollars, fmt, isFull, priceAtTick, priceRange } from "@/lib/pools";
 import { type Advanced, DEFAULT_ADVANCED, LANES, type Lane, type LaneId, type Rules, atPrices, describeBack, describeLane, describePlan, whenClause, describeWhen, emptyRules, laneTitle, legPools } from "@/lib/rules";
 import { useTx } from "@/lib/tx";
+import { FEE_TEXT } from "@/lib/facts";
 
 const pilotCall = (functionName: string, args: readonly unknown[]) => ({ to: CORE.autopilot, data: encodeFunctionData({ abi: autopilotAbi as Abi, functionName, args }), value: 0n });
 
 export default function PositionDetail({ id }: { id: bigint }) {
   const router = useRouter();
   const { address } = useAccount();
-  const client = usePublicClient() as PublicClient;
+  const client = usePublicClient({ chainId: CHAIN_ID }) as PublicClient;
   const sign = useSign();
   const q = usePosition(id);
   const tx = useTx();
   const [editor, setEditor] = useState(false);
+  const [tried, setTried] = useState(false); // the editor shows how saving went, not an older error of this page
   const p = q.data;
 
   if (q.isLoading) return <Wrap><Empty text="Loading…" /></Wrap>;
@@ -70,7 +72,14 @@ export default function PositionDetail({ id }: { id: bigint }) {
     }, "Strategy saved");
   const close = () =>
     tx.run(async () => {
-      const parts = [{ id: p.id, pool: p.pool }, ...(r?.parkId && r.rules.plan?.parkPool ? [{ id: r.parkId, pool: legPools(p.pool, r.rules.plan).away }] : [])];
+      // whichever position holds the money keeps to the strategy's slippage (0.5% without one); the other holds about a cent
+      const slip = Math.round((r?.advanced.slippagePct ?? 0.5) * 100);
+      const parked = r?.status === "parked";
+      const park = r?.parkId && r.rules.plan?.parkPool ? { id: r.parkId, pool: legPools(p.pool, r.rules.plan).away } : null;
+      const parts = [
+        { id: p.id, pool: p.pool, mins: parked ? undefined : await burnMins(client, p.id, p.pool, slip) },
+        ...(park ? [{ ...park, mins: parked ? await burnMins(client, park.id, park.pool, slip) : undefined }] : []),
+      ];
       const steps: Step[] = [{ label: "Withdraw everything", call: closeCall(parts, address!, await deadline(client)) }];
       if (r?.status === "waiting") steps.push({ label: "Take the waiting tokens out", call: pilotCall("cashOut", [[BigInt(p.pool.token0.address), BigInt(p.pool.token1.address)], address]) });
       await sendAll("Withdraw everything", steps);
@@ -93,6 +102,7 @@ export default function PositionDetail({ id }: { id: bigint }) {
       </div>
 
       <p className="-mt-1 text-[14px] text-[var(--ink2)]">{statusLine(p, inRange)}</p>
+      {r && <BandNote pool={live} />}
 
       {/* the position at a glance: one strip */}
       <div className="card grid gap-3 p-4 sm:grid-cols-3">
@@ -133,7 +143,7 @@ export default function PositionDetail({ id }: { id: bigint }) {
           <div className="font-semibold">{away ? "Away: coming back" : "Strategy"}</div>
           {!!r?.expiry && <span className="text-[12px] text-[var(--muted)]">· expires {new Date(r.expiry * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}</span>}
           {mine && r && !away && (
-            <button className="btn btn-light ml-auto !py-1.5" onClick={() => setEditor(true)}>
+            <button className="btn btn-light ml-auto !py-1.5" onClick={() => (setEditor(true), setTried(false))}>
               <Pencil className="h-3.5 w-3.5" /> Edit
             </button>
           )}
@@ -151,7 +161,7 @@ export default function PositionDetail({ id }: { id: bigint }) {
             {small ? (
               <p className="text-[12.5px] text-[var(--amber)]">Strategies need a position of ${MIN_POSITION_USD} or more.</p>
             ) : (
-              <button className="btn btn-dark" disabled={!mine} onClick={() => setEditor(true)}>
+              <button className="btn btn-dark" disabled={!mine} onClick={() => (setEditor(true), setTried(false))}>
                 <Sparkles className="h-3.5 w-3.5" /> Add a strategy
               </button>
             )}
@@ -161,7 +171,7 @@ export default function PositionDetail({ id }: { id: bigint }) {
         {r && (
           <div className="mt-3 flex items-start gap-1.5 border-t border-[var(--line2)] pt-3 text-[12.5px] leading-relaxed text-[var(--muted)]">
             <Fuel className="mt-[3px] h-3.5 w-3.5 shrink-0" />
-            <span>A run costs its gas, never over {dollars(r.advanced.maxCostUsd)}, plus our fee: 0.15% of an exit, 0.05% of a move or re-range, 2% of fees put back ($100 at most). Both are taken from what it moves.</span>
+            <span>A run costs its gas, never over {dollars(r.advanced.maxCostUsd)}, plus our fee: {FEE_TEXT}. Both are taken from what it moves.</span>
           </div>
         )}
       </div>
@@ -190,8 +200,9 @@ export default function PositionDetail({ id }: { id: bigint }) {
           saveLabel={tx.state.busy ? "Saving…" : r ? "Save strategy" : "Add this strategy"}
           range={full ? { full: true } : { loPct: (lo / price - 1) * 100, hiPct: (hi / price - 1) * 100 }}
           busy={tx.state.busy}
+          status={!tried ? null : tx.state.error ? { text: tx.state.error, error: true } : tx.state.busy && tx.state.message ? { text: tx.state.message, error: false } : null}
           onClose={() => setEditor(false)}
-          onSave={save}
+          onSave={(r, a) => (setTried(true), save(r, a))}
         />
       )}
     </Wrap>

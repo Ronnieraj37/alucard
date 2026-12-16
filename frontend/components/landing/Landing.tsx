@@ -11,6 +11,7 @@ import { Mark } from "@/components/Mark";
 import { P_MAX, P_MIN, RULES } from "@/components/cosmos/sim";
 import { useSky } from "@/components/cosmos/useSky";
 import { pct, stat, study } from "@/lib/study";
+import { FEE, KEEPER_MARGIN_PCT, MIN_POSITION_USD } from "@/lib/facts";
 
 const EASE = [0.22, 1, 0.36, 1] as const;
 const GITHUB = "https://github.com/Ronnieraj37/alucard";
@@ -46,7 +47,7 @@ function Nav() {
 const RUN = [
   { t: "The price gets there", d: "Chainlink has to agree, so nobody can trip your rule by pushing the pool around for a moment." },
   { t: "The rule is due", d: "Our bot looks at every rule every few seconds. It has no special rights." },
-  { t: "Anyone runs it", d: "Whoever does is paid the gas and 20% on top, so it does not depend on us being awake." },
+  { t: "Anyone runs it", d: `Whoever does is paid the gas and ${KEEPER_MARGIN_PCT}% on top, so it does not depend on us being awake.` },
   { t: "You get the tokens", d: "The contract checks everything again, does what you signed, and sends the result to your wallet." },
 ];
 
@@ -114,7 +115,7 @@ function Costs() {
           Nothing happens, <em>nothing to pay.</em>
         </h2>
         <p className="lo-p mt-6">
-          We take a fee only when a rule runs, and never more than $100 for one run. The gas of that run comes on top, up to the limit you sign. The contract fixes all of it, so nobody can raise it later.
+          We take a fee only when a rule runs, and never more than ${FEE.capUsd} for one run. The gas of that run comes on top, up to the limit you sign. The contract fixes all of it, so nobody can raise it later.
         </p>
         <dl className="lo-costs lo-panel">
           {COSTS.map((c) => (
@@ -129,7 +130,7 @@ function Costs() {
           ))}
         </dl>
         <p className="lo-fine">
-          For positions worth $10 or more, in pools of tokens with a Chainlink price. <Link href="/docs#existing">Is mine supported?</Link>
+          For positions worth ${MIN_POSITION_USD} or more, in pools of tokens with a Chainlink price. <Link href="/docs#existing">Is mine supported?</Link>
         </p>
       </div>
     </section>

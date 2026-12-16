@@ -5,7 +5,7 @@ import { ChevronRight, CircleCheck, Plus, Search, Wallet } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { type Abi, encodeFunctionData } from "viem";
+import { type Abi, encodeFunctionData, isAddress } from "viem";
 import { useAccount } from "wagmi";
 import { Empty, PoolIcons, TxLine } from "@/components/ui";
 import { autopilotAbi } from "@/lib/generated/abis";
@@ -21,7 +21,8 @@ export default function Positions() {
   // Read-only view of any wallet: /pool?as=0x...
   const [viewAs, setViewAs] = useState<string | null>(null);
   useEffect(() => setViewAs(new URLSearchParams(window.location.search).get("as")), []);
-  const owner = (viewAs as `0x${string}` | null) ?? connected;
+  const badView = viewAs !== null && !isAddress(viewAs);
+  const owner = badView ? undefined : ((viewAs as `0x${string}` | null) ?? connected);
   const q = usePortfolio(owner);
   const tx = useTx();
   const data = q.data;
@@ -45,9 +46,12 @@ export default function Positions() {
           <h1 className="page-h">
             Your <em>positions.</em>
           </h1>
-          {viewAs && (
+          {viewAs !== null && (
             <div className="mt-2 text-[12px] text-[var(--muted)]">
-              Viewing {viewAs.slice(0, 6)}…{viewAs.slice(-4)} (read-only)
+              {badView ? "That is not a wallet address." : `Viewing ${viewAs.slice(0, 6)}…${viewAs.slice(-4)} (read-only).`}{" "}
+              <Link href="/pool" className="underline hover:text-[var(--ink)]" onClick={() => setViewAs(null)}>
+                {connected ? "Back to my wallet" : "Leave"}
+              </Link>
             </div>
           )}
         </div>
@@ -69,7 +73,7 @@ export default function Positions() {
         </div>
       ))}
 
-      {!owner && (
+      {!owner && !badView && (
         <Empty text="Connect your wallet to see your Uniswap positions, including the ones you opened elsewhere.">
           <button className="btn btn-dark !rounded-full" onClick={() => connect()}>
             Connect wallet
@@ -84,7 +88,7 @@ export default function Positions() {
           </button>
         </Empty>
       )}
-      {data && data.positions.length === 0 && (
+      {data && data.positions.length === 0 && data.others.length === 0 && (
         <Empty text="No open Uniswap v4 positions in this wallet.">
           <Link href="/pool/new" className="btn btn-dark !rounded-full">
             <Plus className="h-4 w-4" /> New position

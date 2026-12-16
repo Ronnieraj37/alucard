@@ -5,12 +5,13 @@
   "scripts": {
     "sync": "node scripts/sync.mjs",
     "dev": "next dev -p 3000",
-    "build": "next build",
+    "build": "tsx scripts/check-facts.ts && next build",
     "start": "next start",
     "bot": "tsx scripts/bot/bot.ts",
     "typecheck": "tsc --noEmit",
     "dev:api": ".venv/bin/python api/backtest.py",
-    "setup:api": "python3 -m venv .venv && .venv/bin/pip install -r requirements.txt"
+    "setup:api": "python3 -m venv .venv && .venv/bin/pip install -r requirements.txt",
+    "check": "tsc --noEmit && tsx scripts/check-facts.ts && ([ ! -x .venv/bin/python ] || .venv/bin/python -I api/test_chain_history.py)"
   },
   "dependencies": {
     "@reown/appkit": "2.0.0",

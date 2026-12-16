@@ -4,7 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { withHeadroom } from "@/lib/gas";
 import { useCallback, useRef, useState } from "react";
 import { encodeFunctionData } from "viem";
-import { useAccount, useBalance, useConfig, usePublicClient, useReadContract, useSendTransaction } from "wagmi";
+import { useAccount, useBalance, useConfig, usePublicClient, useReadContract, useSendTransaction, useSwitchChain } from "wagmi";
 import { getCapabilities, sendCalls, waitForCallsStatus } from "wagmi/actions";
 import { type Ask, type Step } from "./autopilot";
 import { CHAIN_ID } from "./chain";
@@ -31,19 +31,24 @@ function arrive(list: TxState["list"], ask: Ask): TxState["list"] {
   return { asks: [...list.asks.slice(0, at), ask, ...list.asks.slice(at)], at, sent: false };
 }
 
-/** A transaction that was sent may still go through: never say it failed, or the user sends a second one. */
+/** Once a transaction is sent, any trouble while waiting for it (a timeout, the network not answering) means it may still
+ * go through: never say it failed, or the user sends a second one. */
+export const SENT_NOT_CONFIRMED = "It was sent, but the network has not confirmed it yet. Look at it in your wallet before you try again.";
 function notYet(e: unknown): never {
-  if (/^WaitFor(TransactionReceipt|CallsStatus)TimeoutError$/.test((e as Error)?.name)) throw new Error("It was sent, but the network has not confirmed it yet. Look at it in your wallet before you try again.");
-  throw e;
+  if ((e as Error)?.message === CANCELLED || (e as Error)?.message === REPLACED) throw e;
+  throw new Error(SENT_NOT_CONFIRMED);
 }
+const CANCELLED = "You cancelled it in your wallet.";
+const REPLACED = "Your wallet replaced it with another transaction, so it did not run.";
 
 /** Run one or more writes in order, waiting for each to be mined, with a plain status line for the user. */
 export function useTx() {
-  const client = usePublicClient();
+  const client = usePublicClient({ chainId: CHAIN_ID });
   const config = useConfig();
   const queries = useQueryClient();
   const { sendTransactionAsync } = useSendTransaction();
-  const { address, connector } = useAccount();
+  const { address, connector, chainId } = useAccount();
+  const { switchChainAsync } = useSwitchChain();
   const [state, setState] = useState<TxState>({ busy: false, message: null, error: null, hash: null });
   // a list on the page already says how each step goes: it gets one notice, at the end
   const listed = useRef<{ hash?: string } | null>(null);
@@ -58,10 +63,22 @@ export function useTx() {
       const hash = await sendTransactionAsync({ ...call, gas, account: address, chainId: CHAIN_ID as never });
       setState((s) => ({ ...s, message: `${label}: waiting for the block…`, hash, list: s.list && { ...s.list, sent: true } }));
       const id = listed.current ? undefined : toast({ tone: "pending", title: `${label}: submitted`, body: "Waiting for the block…", hash });
-      const receipt = await client!.waitForTransactionReceipt({ hash, timeout: 600_000 }).catch(notYet);
+      // a wallet can speed a transaction up (same call, fine), or cancel or replace it (another call: ours did not run)
+      let swapped: string | null = null;
+      const receipt = await client!
+        .waitForTransactionReceipt({ hash, timeout: 600_000, onReplaced: (r) => (swapped = r.reason === "repriced" ? null : r.reason === "cancelled" ? CANCELLED : REPLACED) })
+        .catch((e) => {
+          if (!listed.current) toast({ id, tone: "error", title: `${label}: not confirmed yet`, body: SENT_NOT_CONFIRMED, hash });
+          return notYet(e);
+        });
+      if (swapped) {
+        if (!listed.current) toast({ id, tone: "error", title: `${label}: not run`, body: swapped, hash: receipt.transactionHash });
+        throw new Error(swapped);
+      }
       const ok = receipt.status === "success";
-      if (listed.current && ok) listed.current.hash = hash;
-      else toast({ id, tone: ok ? "ok" : "error", title: `${label}: ${ok ? "confirmed" : "failed on-chain"}`, hash });
+      const mined = receipt.transactionHash; // a sped-up transaction is mined under its new hash
+      if (listed.current && ok) listed.current.hash = mined;
+      else toast({ id, tone: ok ? "ok" : "error", title: `${label}: ${ok ? "confirmed" : "failed on-chain"}`, hash: mined });
       if (!ok) throw new Error(`${label} failed on-chain`);
       return receipt;
     },
@@ -86,7 +103,12 @@ export function useTx() {
       const { id } = await sendCalls(config, { account: address, calls: steps.map((s) => s.call), forceAtomic: true, chainId: CHAIN_ID as never });
       setState((s) => ({ ...s, message: "Sent. Waiting for the network…" }));
       const slow = setTimeout(() => setState((s) => ({ ...s, message: "Still waiting. Check the request in your wallet…" })), 45_000);
-      const r = await waitForCallsStatus(config, { id, timeout: 600_000 }).catch(notYet).finally(() => clearTimeout(slow));
+      const r = await waitForCallsStatus(config, { id, timeout: 600_000 })
+        .catch((e) => {
+          if (!listed.current) toast({ tone: "error", title: `${label}: not confirmed yet`, body: SENT_NOT_CONFIRMED });
+          return notYet(e);
+        })
+        .finally(() => clearTimeout(slow));
       const hash = r.receipts?.at(-1)?.transactionHash;
       const ok = r.status === "success";
       toast({ tone: ok ? "ok" : "error", title: `${label}: ${ok ? "confirmed" : "failed on-chain"}`, hash });
@@ -113,6 +135,11 @@ export function useTx() {
 
   const run = useCallback(async (fn: () => Promise<unknown>, done = "Done") => {
     try {
+      // a wallet on another network is asked to switch first, for every action in the app
+      if (address && chainId !== CHAIN_ID) {
+        setState((s) => ({ ...s, busy: true, message: "Switch the network in your wallet…", error: null }));
+        await switchChainAsync({ chainId: CHAIN_ID as never });
+      }
       await fn();
       setState({ busy: false, message: done, error: null, hash: null });
       if (listed.current) toast({ tone: "ok", title: done, hash: listed.current.hash });
@@ -121,13 +148,14 @@ export function useTx() {
       const msg = explain(e);
       setState({ busy: false, message: null, error: msg, hash: null });
       // a failure on-chain already has its own notice, and a list shows the reason under itself; any other refusal gets one here
-      if (!listed.current && !(e instanceof Error && e.message.endsWith("failed on-chain"))) toast({ tone: "error", title: "Not sent", body: msg });
+      const told = e instanceof Error && (e.message.endsWith("failed on-chain") || [CANCELLED, REPLACED, SENT_NOT_CONFIRMED].includes(e.message));
+      if (!listed.current && !told) toast({ tone: "error", title: "Not sent", body: msg });
       return false;
     } finally {
       listed.current = null;
       queries.invalidateQueries(); // balances, positions and prices on screen: also after a failure halfway
     }
-  }, [queries]);
+  }, [address, chainId, queries, switchChainAsync]);
 
   /** Test tokens: one transaction, the faucet contract mints every one of them to the caller. */
   const faucet = () => run(() => sendStep({ label: "Get test tokens", call: { to: CORE.faucet, data: encodeFunctionData({ abi: faucetAbi, functionName: "drip" }), value: 0n } }), "Added 100 tWETH, 5 tWBTC, 500k tUSDC/tUSDT/tDAI, 20k tLINK");
@@ -147,8 +175,9 @@ export function explain(e: unknown): string {
 /** Balance of a token (native ETH or ERC20) for the connected wallet. */
 export function useTokenBalance(token: Token): bigint | undefined {
   const { address } = useAccount();
-  const native = useBalance({ address, query: { enabled: !!address && !!token.native } });
+  const native = useBalance({ chainId: CHAIN_ID, address, query: { enabled: !!address && !!token.native } });
   const erc20 = useReadContract({
+    chainId: CHAIN_ID,
     address: token.address,
     abi: testTokenAbi,
     functionName: "balanceOf",

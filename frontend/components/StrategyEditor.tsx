@@ -273,6 +273,8 @@ export type StrategyEditorProps = {
   initialAdvanced: Advanced;
   saveLabel: string;
   busy?: boolean;
+  /** What saving is doing now, or why it did not go through: shown in the editor, which covers the page. */
+  status?: { text: string; error: boolean } | null;
   /** The position's range relative to the current price, for backtests. */
   range?: BacktestRange;
   /** The position's range in ticks: checks the ways back and places default price levels outside it. */
@@ -434,6 +436,11 @@ export default function StrategyEditor(p: StrategyEditorProps) {
         </button>
       </header>
 
+      {p.status && (
+        <p role={p.status.error ? "alert" : "status"} className={`px-4 py-2 text-center text-[13px] ${p.status.error ? "bg-[var(--rose-lt)] text-[var(--rose)]" : "text-[var(--muted)]"}`}>
+          {p.status.text}
+        </p>
+      )}
       {/* the canvas: the position, then what happens if the price falls or rises */}
       <main className={`fl-canvas min-h-0 flex-1 overflow-auto ${chat ? "side-chat" : open ? "side-step" : ""}`}>
         <div className="fl-flow">
@@ -1161,9 +1168,10 @@ const IMPL_SLOT = "0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d3
 function CardFields({ pool, lane, t, onChange }: { pool: Pool; lane: LaneId; t: Trigger; onChange: (t: Trigger) => void }) {
   const raw = (t.contract ?? "").trim();
   const addr = isAddress(raw) ? (raw as `0x${string}`) : undefined;
-  const code = useBytecode({ address: addr, query: { enabled: !!addr } });
+  const code = useBytecode({ chainId: CHAIN_ID, address: addr, query: { enabled: !!addr } });
   const hasCode = !!code.data && code.data !== "0x";
   const answer = useReadContract({
+    chainId: CHAIN_ID,
     address: addr,
     abi: CONDITION_ABI,
     functionName: "isMet",
@@ -1219,7 +1227,7 @@ function CardFields({ pool, lane, t, onChange }: { pool: Pool; lane: LaneId; t: 
 function TriggerFields({ pool, price, lane, t, onChange }: { pool: Pool; price: number; lane: LaneId; t: Trigger; onChange: (t: Trigger) => void }) {
   const num = (s: string) => (s === "" ? NaN : Number(s));
   const w = watchedBy(pool, t);
-  const { data: wState } = useReadContract({ address: CORE.ruleBook, abi: ruleBookAbi, functionName: "poolState", args: [w.index] });
+  const { data: wState } = useReadContract({ chainId: CHAIN_ID, address: CORE.ruleBook, abi: ruleBookAbi, functionName: "poolState", args: [w.index] });
   const wPrice = wState ? priceAtTick(w, Number(wState[1])) : price;
 
   const from = wPrice;
@@ -1322,7 +1330,7 @@ function AdvancedFields({ value, onChange }: { value: Advanced; onChange: (a: Ad
         <Suffix value={value.slippagePct} suffix="%" onChange={(x) => onChange({ ...value, slippagePct: Math.min(10, Math.max(0.1, Number(x))) })} />
       </Field>
       <Field label="Rule expires after" hint="Then it stops running; the position stays yours. 0 = never">
-        <Suffix value={value.expiryDays} suffix="days" onChange={(x) => onChange({ ...value, expiryDays: Math.max(0, Number(x)) })} />
+        <Suffix value={value.expiryDays} suffix="days" onChange={(x) => onChange({ ...value, expiryDays: Math.max(0, Number(x)), expiresAt: undefined })} />
       </Field>
       <p className="text-[12px] text-[var(--muted)]">
         Prices count only near Chainlink, and no step sells into a push.{" "}

@@ -10,7 +10,7 @@ import { errorName } from "./errors";
 import { autopilotAbi, pricesAbi, ruleBookAbi } from "./generated/abis";
 import { getLogsSince } from "./logs";
 import { CORE, type Pool, TOKENS, type Token, ZERO, amountsFor, makePool, poolByIndex, priceAtTick, rememberPool, sqrtFromX96, tokenByAddress } from "./pools";
-import { type Advanced, type ChainPlan, type Lane, type LaneId, type Rules, decodeStrategy, legPools, markBackIn, slotsOf, withCondition } from "./rules";
+import { type Advanced, type ChainPlan, type Lane, type LaneId, type Rules, daysLeft, decodeStrategy, legPools, markBackIn, slotsOf, withCondition } from "./rules";
 import { CHECK, LEG, decodeSide } from "./side";
 import { HUMAN_ERRORS } from "./human";
 
@@ -230,7 +230,11 @@ async function ruleInfo(client: PublicClient, id: bigint, pool: Pool, live: Pool
     return client
       .simulateContract({ ...pilot, functionName: "run", args: [id, liveSide(info, lane), CORE.autopilot], account: r.owner as `0x${string}` })
       .then(() => null)
-      .catch((e) => HUMAN_ERRORS[errorName(e) ?? ""] ?? null);
+      // a step is "ready" only when its run would go through: any other answer says why not, or that it could not be checked
+      .catch((e) => {
+        const name = errorName(e);
+        return name ? (HUMAN_ERRORS[name] ?? `The contract would refuse it now (${name}).`) : "It could not be checked just now; it will be again in a moment.";
+      });
   };
   const memo = async (lane: LaneId): Promise<SideMemo | null> => {
     const up = liveSide(info, lane);
@@ -245,7 +249,7 @@ async function ruleInfo(client: PublicClient, id: bigint, pool: Pool, live: Pool
   const gone = [whys.down, whys.up].find((w) => w === "OwnerChanged" || w === "NotApproved" || w === "Expired");
   return {
     rules,
-    advanced: { maxCostUsd: r.maxCostCents / 100, slippagePct: r.slippage / 10, expiryDays: r.expiry ? Math.max(1, Math.round((r.expiry - Date.now() / 1000) / 86400)) : 0 },
+    advanced: { maxCostUsd: r.maxCostCents / 100, slippagePct: r.slippage / 10, expiryDays: r.expiry ? daysLeft(r.expiry) : 0, expiresAt: r.expiry || undefined },
     expiry: r.expiry,
     status,
     livePool: live,
@@ -304,11 +308,11 @@ export async function loadPortfolio(client: PublicClient, owner: `0x${string}`):
 }
 
 export function usePortfolio(owner?: `0x${string}`) {
-  const client = usePublicClient();
+  const client = usePublicClient({ chainId: CHAIN_ID });
   return useQuery({ queryKey: ["portfolio", owner], enabled: !!owner && !!client, queryFn: () => loadPortfolio(client as PublicClient, owner!), refetchInterval: 60_000 });
 }
 
 export function usePosition(id: bigint) {
-  const client = usePublicClient();
+  const client = usePublicClient({ chainId: CHAIN_ID });
   return useQuery({ queryKey: ["position", String(id)], enabled: !!client, queryFn: () => loadPosition(client as PublicClient, id), refetchInterval: 20_000 });
 }

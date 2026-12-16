@@ -1,6 +1,6 @@
 # For reviewers
 
-Version 2 has had no audit, by people or by AI agents. Version 1 was reviewed by AI agents; its contracts are no longer here,
+Version 2 has had no professional audit; it was reviewed internally by several AI models before release (not an audit). Version 1 was reviewed by AI agents; its contracts are no longer here,
 so those findings do not apply (they are in git history, commit `2e2928f`).
 
 ## Scope
@@ -25,7 +25,8 @@ Solidity 0.8.30, `via_ir`, `optimizer_runs = 1` (for the 24,576-byte limit), Can
 
 1. Only the owner's signature (or someone the owner approved at Uniswap) attaches a rule, and only the owner changes it.
 2. A run sends the owner's money only to: the owner, the owner's own positions, the owner's balance in the PoolManager, the
-   treasury (0.15% of an exit, 0.05% of a move, 2% of fees when only they move, at most $100), and the runner (gas, within the owner's limit and 10% of what moves).
+   treasury (0.15% of an exit, 0.05% of a move or re-range, 2% of fees when only they move, at most $100), and the runner (gas plus 20%,
+   within the owner's limit, 10% of what moves, and at most 2% of the fees when only fees move).
 3. Transferring the NFT, unsubscribing, taking the approval back or expiry stops a rule. Nothing here can stop the owner from
    doing that, or from withdrawing.
 4. Between runs Autopilot holds only protocol fees (`earned`) and payouts that could not be delivered (`owed`).
@@ -62,7 +63,7 @@ Accepted for now. Better ideas are welcome.
   of the position. A push inside the owner's slippage can still cost up to that slippage.
 - **Runs only in their own unlock.** Uniswap's PositionManager keeps one running balance per currency for everyone in a
   transaction. `runTogether` used to work inside someone else's unlock, and a caller could leave the PositionManager owing
-  tokens and have the members' exits pay for it (found in the multi-AI review; `test/autopilot/Autopilot.isolation.t.sol`). Now every run
+  tokens and have the members' exits pay for it (found in the internal multi-AI review before release; `test/autopilot/Autopilot.isolation.t.sol`). Now every run
   opens its own unlock, and `Steps` refuses to touch the PositionManager unless it owes and is owed nothing.
 - **Deposits put in nearly everything.** Before money goes into a range it is swapped to the range's mix. The stop
   used to be planned with the liquidity at the price alone, so liquidity that changed on the way (a cliff, or one placed

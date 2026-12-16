@@ -4,9 +4,9 @@ import { type Abi, type PublicClient, encodeAbiParameters, encodeFunctionData, e
 import { ACTIONS, UNIVERSAL_ROUTER, permit2Abi, poolManagerAbi, positionManagerAbi, universalRouterAbi } from "./abis-extra";
 import { pricesAbi } from "./generated/abis";
 import { type Mix, driftFor, mintable, poolState } from "./mix";
-import { CORE, type Pool, type Token, ZERO, floorTo, liquidityFor, maxUsable, minUsable, ticksForPct } from "./pools";
+import { CORE, type Pool, type Token, ZERO, amountsFor, floorTo, liquidityFor, maxUsable, minUsable, ticksForPct } from "./pools";
 import { type Call, hopsOf, minOut, quotes, swapCall } from "./quote";
-import { type Advanced, type Rules, conditionOf, encodeRules, has, legPools } from "./rules";
+import { type Advanced, type Rules, conditionOf, encodeRules, expiryOf, has, legPools } from "./rules";
 
 /** One thing the wallet is asked for, and why, in words for the list beside the button. */
 export type Ask = { label: string; why: string; first?: boolean }; // first: not asked again next time
@@ -68,7 +68,7 @@ export async function runCostNow(client: PublicClient, r: Rules): Promise<number
  * on a bad day, when gas is expensive), and at least 25 cents. Only the real cost is ever charged. */
 export const suggestMaxCost = (now: number) => Math.max(0.25, Math.ceil(now * 10 * 100) / 100);
 
-/** A run never costs more than 10% of what it moves; below this value, keepers may wait for cheaper gas. */
+/** A run's gas is capped at a share of what it moves (MAX_COST_BPS); below this value, keepers may wait for cheaper gas. */
 export const smallestSensible = (now: number) => now * 3 * 10;
 
 // ------------------------------------------------------------------ a rule, as Autopilot's Config
@@ -101,7 +101,7 @@ export function configOf(pool: Pool, r: Rules, range: [number, number], adv: Adv
       upper: enc.upper,
       slippage: Math.min(100, Math.max(1, Math.round(adv.slippagePct * 10))),
       maxCostCents: Math.min(2 ** 24 - 1, Math.max(1, Math.ceil(adv.maxCostUsd * 100))),
-      expiry: adv.expiryDays > 0 ? Math.floor(Date.now() / 1000) + Math.round(adv.expiryDays * 86400) : 0,
+      expiry: expiryOf(adv),
       condition: conditionOf(r) ?? ZERO,
       legs,
       parkId: legs === 2 ? parkId : 0n,
@@ -469,9 +469,24 @@ export async function attachCalls(client: PublicClient, o: AttachInput, deadline
 export const endCall = (id: bigint): Call => ({ to: posm, data: posmCall("unsubscribe", [id]), value: 0n });
 
 /** Close positions at Uniswap: everything in them, with the fees, to the owner. Also ends their rules. */
-export function closeCall(parts: { id: bigint; pool: Pool }[], owner: `0x${string}`, deadline: bigint): Call {
-  const actions: [number, `0x${string}`][] = parts.flatMap(({ id, pool }) => [
-    [ACTIONS.BURN_POSITION, encodeAbiParameters([{ type: "uint256" }, { type: "uint128" }, { type: "uint128" }, { type: "bytes" }], [id, 0n, 0n, "0x"])] as [number, `0x${string}`],
+/** The least a withdrawal may give of each token: what the position holds if the price moves `bps` either way before it is
+ * mined (Uniswap's own app does the same). Without it, someone could push the price just before and take the difference. */
+export async function burnMins(client: PublicClient, id: bigint, pool: Pool, bps = 50): Promise<[bigint, bigint]> {
+  const [{ sp }, [, info], L] = await Promise.all([
+    poolState(client, pool),
+    client.readContract({ address: posm, abi: positionManagerAbi, functionName: "getPoolAndPositionInfo", args: [id] }),
+    client.readContract({ address: posm, abi: positionManagerAbi, functionName: "getPositionLiquidity", args: [id] }),
+  ]);
+  const [tl, tu] = [Number(BigInt.asIntN(24, info >> 8n)), Number(BigInt.asIntN(24, info >> 32n))];
+  const [least0] = amountsFor(sp * Math.sqrt(1 + bps / 10_000), tl, tu, Number(L)); // token0 is fewest at the highest price
+  const [, least1] = amountsFor(sp * Math.sqrt(1 - bps / 10_000), tl, tu, Number(L));
+  const floor = (x: number) => BigInt(Math.max(0, Math.floor(x * 0.99999))); // room for the float maths
+  return [floor(least0), floor(least1)];
+}
+
+export function closeCall(parts: { id: bigint; pool: Pool; mins?: [bigint, bigint] }[], owner: `0x${string}`, deadline: bigint): Call {
+  const actions: [number, `0x${string}`][] = parts.flatMap(({ id, pool, mins = [0n, 0n] }) => [
+    [ACTIONS.BURN_POSITION, encodeAbiParameters([{ type: "uint256" }, { type: "uint128" }, { type: "uint128" }, { type: "bytes" }], [id, mins[0], mins[1], "0x"])] as [number, `0x${string}`],
     [ACTIONS.TAKE_PAIR, encodeAbiParameters([{ type: "address" }, { type: "address" }, { type: "address" }], [pool.key.currency0, pool.key.currency1, owner])] as [number, `0x${string}`],
   ]);
   return { to: posm, data: posmCall("modifyLiquidities", [unlockData(actions), deadline]), value: 0n };

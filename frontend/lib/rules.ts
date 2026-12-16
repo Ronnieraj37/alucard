@@ -68,7 +68,17 @@ export type Rules = { down: Lane; up: Lane; plan?: PlanB };
 
 /** What an owner may tune. `maxCostUsd` is the most one run may charge for its gas (0 = choose it for me, from today's gas
  * price, see suggestMaxCost); `expiryDays` 0 = the rule stays until they remove it. */
-export type Advanced = { maxCostUsd: number; slippagePct: number; expiryDays: number };
+export type Advanced = { maxCostUsd: number; slippagePct: number; expiryDays: number; expiresAt?: number };
+
+/** Whole days left until `at` (seconds), at least 1. */
+export const daysLeft = (at: number) => Math.max(1, Math.round((at - Date.now() / 1000) / 86_400));
+/** When a rule saved now ends: exactly the end it already has (editing the days field clears it, to start again from
+ *  now), else that many days from now. A saved end never moves by itself: one already past is refused by the contract
+ *  ("an expiry in the future") until the owner sets the days again. */
+export function expiryOf(adv: Advanced): number {
+  if (!(adv.expiryDays > 0)) return 0;
+  return adv.expiresAt ?? Math.floor(Date.now() / 1000) + Math.round(adv.expiryDays * 86_400);
+}
 export const DEFAULT_ADVANCED: Advanced = { maxCostUsd: 0, slippagePct: 1, expiryDays: 0 };
 
 export const ACTION_ORDER: ActionKind[] = ["collect", "withdraw", "convert", "readd", "follow", "move"];

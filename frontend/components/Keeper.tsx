@@ -1,22 +1,25 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
+import Link from "next/link";
 import { Bot, Play, RefreshCw } from "lucide-react";
 import { type Abi, type PublicClient, encodeFunctionData } from "viem";
 import { useAccount, usePublicClient } from "wagmi";
+import { CHAIN_ID } from "@/lib/chain";
 import { Empty, TxLine } from "@/components/ui";
 import { autopilotAbi, scannerAbi } from "@/lib/generated/abis";
 import { CORE } from "@/lib/pools";
 import { liveLanes, liveSide, loadPosition } from "@/lib/positions";
 import { LANES, describeLane, describeWhen } from "@/lib/rules";
 import { useTx } from "@/lib/tx";
+import { KEEPER_MARGIN_PCT } from "@/lib/facts";
 
 type Item = { id: bigint; upper: boolean; text: string; label: string };
 const call = (functionName: string, args: readonly unknown[]) => ({ to: CORE.autopilot, data: encodeFunctionData({ abi: autopilotAbi as Abi, functionName, args }), value: 0n });
 
 /** Anyone can run a rule once its condition is true, and is paid the gas and a margin by its owner. */
 export default function Keeper() {
-  const client = usePublicClient() as PublicClient;
+  const client = usePublicClient({ chainId: CHAIN_ID }) as PublicClient;
   const { address } = useAccount();
   const tx = useTx();
   const q = useQuery({
@@ -65,13 +68,22 @@ export default function Keeper() {
       <div className="flex items-start gap-3">
         <div>
           <h1 className="page-h">The <em>keeper.</em></h1>
-          <div className="page-sub mt-3">Anyone can run a step that is ready. Its owner pays you the gas and 20% on top. Our bot does it all day; you can too, or run your own with one command.</div>
+          <div className="page-sub mt-3">Anyone can run a step that is ready. Its owner pays you the gas and {KEEPER_MARGIN_PCT}% on top. Our bot does it all day; you can too, or <Link href="/docs#keepers" className="underline">run your own with one command</Link>.</div>
         </div>
         <button className="btn btn-light ml-auto !p-2" onClick={() => q.refetch()} title="Refresh">
           <RefreshCw className={`h-4 w-4 ${q.isFetching ? "animate-spin" : ""}`} />
         </button>
       </div>
-      <div className="text-[12.5px] font-medium text-[var(--muted)]">{q.data ? `${q.data.ready.length} ready to run · ${q.data.open} watched` : "Checking…"}</div>
+      <div className="text-[12.5px] font-medium text-[var(--muted)]">{q.data ? `${q.data.ready.length} ready to run · ${q.data.open} watched` : q.isError ? (
+          <>
+            The network did not answer.{" "}
+            <button className="underline hover:text-[var(--ink)]" onClick={() => q.refetch()}>
+              Try again
+            </button>
+          </>
+        ) : (
+          "Checking…"
+        )}</div>
       {q.data && q.data.ready.length === 0 && <Empty text="Nothing to run right now. Steps show up here the moment their condition is true." />}
       {!!q.data?.ready.length && (
         <div className="list">

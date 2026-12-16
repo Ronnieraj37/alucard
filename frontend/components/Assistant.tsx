@@ -26,10 +26,12 @@ type SpeechCtor = new () => {
 type Msg =
   | { role: "user"; text: string }
   | { role: "assistant"; kind: "ask"; text: string; options: string[] }
-  | { role: "assistant"; kind: "build"; text: string; summary: string[]; note?: string; problems: string[]; before: Rules; undone?: boolean }
+  | { role: "assistant"; kind: "build"; text: string; summary: string[]; note?: string; problems: string[]; removed: string[]; before: Rules; applied: Rules; undone?: boolean }
   | { role: "assistant"; kind: "error"; text: string };
 
 /** What the server sees of the thread: plain text turns. */
+const same = (a: Rules, b: Rules) => JSON.stringify(a) === JSON.stringify(b);
+
 const turnsOf = (msgs: Msg[]): Turn[] =>
   msgs.map((m) =>
     m.role === "user"
@@ -62,6 +64,14 @@ export default function Assistant({
   const rec = useRef<InstanceType<SpeechCtor> | null>(null);
   const thread = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
+  // the request on its way: a newer one, a new conversation or closing the panel drops it, so a late answer changes nothing
+  const pending = useRef<AbortController | null>(null);
+  useEffect(() => () => pending.current?.abort(), []);
+  // the steps as they are now: an answer to a question about older steps must not overwrite edits made since
+  const now = useRef(rules);
+  useEffect(() => {
+    now.current = rules;
+  }, [rules]);
 
   useEffect(() => {
     setCanSpeak(!!speech());
@@ -91,6 +101,7 @@ export default function Assistant({
 
   const empty = !rules.down.trigger && !rules.up.trigger;
   const last = msgs[msgs.length - 1];
+  const lastBuild = msgs.findLast((m) => m.role === "assistant" && m.kind === "build");
 
   async function send(t = text) {
     const q = t.trim();
@@ -99,15 +110,21 @@ export default function Assistant({
     setMsgs((m) => [...m, { role: "user", text: q }]);
     setText("");
     setBusy(true);
+    pending.current?.abort();
+    const ctl = (pending.current = new AbortController());
     try {
       const res = await fetch("/api/assistant", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ text: q, poolIndex: pool.index, price, ticks, current: empty ? undefined : rules, history }),
+        signal: ctl.signal,
       });
       const r = (await res.json()) as AssistantReply;
+      if (ctl.signal.aborted) return;
       if (!r.ok) setMsgs((m) => [...m, { role: "assistant", kind: "error", text: r.error }]);
       else if (r.kind === "ask") setMsgs((m) => [...m, { role: "assistant", kind: "ask", text: r.question, options: r.options }]);
+      else if (!same(now.current, rules))
+        setMsgs((m) => [...m, { role: "assistant", kind: "error", text: "You changed the steps while I was working, so I left them as they are. Ask again to build on them." }]);
       else {
         const before = rules;
         onApply(r.rules);
@@ -120,15 +137,20 @@ export default function Assistant({
             summary: r.summary,
             note: r.note,
             problems: r.problems,
+            removed: r.removed ?? [],
             before,
+            applied: r.rules,
           },
         ]);
       }
     } catch {
-      setMsgs((m) => [...m, { role: "assistant", kind: "error", text: "The assistant is unavailable right now. Try again, or build it step by step." }]);
+      if (!ctl.signal.aborted) setMsgs((m) => [...m, { role: "assistant", kind: "error", text: "The assistant is unavailable right now. Try again, or build it step by step." }]);
     } finally {
-      setBusy(false);
-      input.current?.focus();
+      if (pending.current === ctl) {
+        pending.current = null;
+        setBusy(false);
+        input.current?.focus();
+      }
     }
   }
 
@@ -139,7 +161,7 @@ export default function Assistant({
     const r = new C();
     r.lang = "en-US";
     r.interimResults = true;
-    r.onresult = (e) => setText(Array.from(e.results, (x) => x[0].transcript).join(" "));
+    r.onresult = (e) => setText(Array.from(e.results, (x) => x[0].transcript).join(" ").slice(0, 600));
     r.onend = () => setListening(false);
     r.onerror = () => setListening(false);
     rec.current = r;
@@ -154,7 +176,17 @@ export default function Assistant({
         <span className="text-[13.5px] font-semibold">Assistant</span>
         <span className="flex-1" />
         {msgs.length > 0 && (
-          <button className="ed-icon" onClick={() => setMsgs([])} disabled={busy} title="New conversation" aria-label="New conversation">
+          <button
+            className="ed-icon"
+            onClick={() => {
+              pending.current?.abort();
+              pending.current = null;
+              setBusy(false);
+              setMsgs([]);
+            }}
+            title="New conversation (the steps stay as they are)"
+            aria-label="New conversation"
+          >
             <RotateCcw className="h-4 w-4" />
           </button>
         )}
@@ -200,10 +232,13 @@ export default function Assistant({
                       </li>
                     ))}
                   </ul>
+                  {m.removed.length > 0 && <p className="mt-2 text-[12.5px] text-[var(--amber)]">Taken off: {m.removed.join(" ")}</p>}
                   {m.problems.length > 0 && <p className="mt-2 text-[12.5px] text-[var(--amber)]">{m.problems.join(" ")}</p>}
                   {m.note && <p className="mt-2 text-[12.5px] text-[var(--muted)]">{m.note}</p>}
                   <div className="mt-2.5 flex flex-wrap gap-1.5">
-                    {!m.undone ? (
+                    {m.undone ? (
+                      <span className="text-[12.5px] text-[var(--muted)]">Undone.</span>
+                    ) : m === lastBuild && same(rules, m.applied) ? (
                       <button
                         className="ai-chip"
                         onClick={() => {
@@ -213,10 +248,8 @@ export default function Assistant({
                       >
                         <Undo2 className="h-3.5 w-3.5" /> Undo
                       </button>
-                    ) : (
-                      <span className="text-[12.5px] text-[var(--muted)]">Undone.</span>
-                    )}
-                    {onBacktest && !m.undone && m.problems.length === 0 && m === last && (
+                    ) : null}
+                    {onBacktest && !m.undone && m.problems.length === 0 && m === last && same(rules, m.applied) && (
                       <button className="ai-chip" onClick={onBacktest}>
                         Replay on real history
                       </button>

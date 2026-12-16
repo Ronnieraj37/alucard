@@ -7,6 +7,7 @@ import { CHAINS, type ChainId } from "@/lib/chain";
 import Endings from "@/components/Endings";
 import { ROWS, pct, stat, study } from "@/lib/study";
 import twins from "@/lib/twins.json";
+import { FEE_TEXT } from "@/lib/facts";
 
 const NAME: Record<string, { name: string; what: string }> = {
   alone: { name: "As it was", what: "no rule" },
@@ -67,7 +68,7 @@ export default function Study() {
             within 5% of what the owner really collected.
           </li>
           <li>Each ends when its owner really closed it, or on {day(study.to)}. Money a rule took out earlier waits, in the tokens it left in, until then.</li>
-          <li>Costs are in: our fees (0.15% of an exit, 0.05% of a re-range, 2% of fees put back), the gas of every run and its swaps. Results are in dollars, so they include what ETH itself did.</li>
+          <li>Costs are in: our fees ({FEE_TEXT}), the gas of every run and its swaps. Results are in dollars, so they include what ETH itself did.</li>
           <li>It is one pool over six months. Another market would give other numbers, and the past does not tell you what comes next.</li>
         </ul>
         <p className="mt-3">

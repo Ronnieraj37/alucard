@@ -29,7 +29,7 @@ import {
 export type Turn = { role: "user" | "assistant"; text: string };
 export type AssistantRequest = { text: string; poolIndex: number; price: number; ticks?: [number, number]; current?: Rules; history?: Turn[] };
 export type AssistantReply =
-  | { ok: true; kind: "build"; rules: Rules; summary: string[]; note?: string; problems: string[] }
+  | { ok: true; kind: "build"; rules: Rules; summary: string[]; note?: string; problems: string[]; removed?: string[] }
   | { ok: true; kind: "ask"; question: string; options: string[] }
   | { ok: false; error: string };
 
@@ -83,14 +83,14 @@ function trigger(x: unknown, own: Pool): Trigger | null {
   return t;
 }
 
-function action(x: unknown): Action | null {
+function action(x: unknown, own: Pool): Action | null {
   if (!x || typeof x !== "object") return null;
   const o = x as Record<string, unknown>;
   const kind = o.kind as ActionKind;
   if (!ACTIONS.includes(kind)) return null;
   const a: Action = { kind };
   if (kind === "withdraw") a.pct = Math.round(num(o.pct, 1, 100) ?? 100);
-  if (kind === "convert") a.to = o.to === "base" ? "base" : "quote";
+  if (kind === "convert") a.to = o.to === "base" || o.to === own.base.symbol ? "base" : "quote"; // a token's name is fine too
   if (kind === "move" && (o.to === "base" || o.to === "quote")) a.to = o.to;
   if (kind === "follow") a.widthPct = num(o.widthPct, 0.1, 50) ?? 5;
   return a;
@@ -102,7 +102,7 @@ function lane(x: unknown, own: Pool, back = false): Lane {
   const t = trigger(o.trigger, own);
   if (!t) return emptyLane();
   const seen = new Set<ActionKind>();
-  let actions = (Array.isArray(o.actions) ? o.actions : []).map(action).filter((a): a is Action => !!a && !seen.has(a.kind) && !!seen.add(a.kind));
+  let actions = (Array.isArray(o.actions) ? o.actions : []).map((a) => action(a, own)).filter((a): a is Action => !!a && !seen.has(a.kind) && !!seen.add(a.kind));
   if (back) actions = [{ kind: "move" }]; // a way back only moves the money back
   const l: Lane = { trigger: t, actions, repeat: back ? true : o.repeat === true };
   const t2 = trigger(o.trigger2, own);
@@ -233,7 +233,7 @@ the user can click, each a complete answer in their words. Examples:
 - "Protect me if ETH crashes" says neither: ask {"ask": {"question": "What should happen if ETH falls?",
   "options": ["Exit to USDC when it leaves my range", "Move into USDT/USDC and come back when it recovers", "Trailing stop: exit if it falls 8% from its high"]}}
 Never ask about gas cost, slippage, expiry, range widths or margins (they have defaults). After two questions, build
-with sensible defaults and say what you assumed in "note". Profit taken in the base token is sold for the quote token.`,
+with sensible defaults and say what you assumed in "note".`,
     `Position: ${own.label}. Base token ${own.base.symbol}, quote ${own.quote.symbol}. Now 1 ${own.base.symbol} = ${fmt(req.price)} ${own.quote.symbol}.` +
       (range ? ` Range ${fmt(range[0])} – ${fmt(range[1])} ${own.quote.symbol}.` : ""),
     `Pools the money can move into (share a token): ${others.join("; ") || "none (use where: \"wait\")"}.`,
@@ -241,7 +241,9 @@ with sensible defaults and say what you assumed in "note". Profit taken in the b
     SCHEMA,
     RULES_OF_THUMB,
     `Examples for this pool:\n${examples}`,
-    req.current ? `The current strategy (change it only as asked; keep the rest):\n${JSON.stringify(req.current)}` : "",
+    req.current
+      ? `The current strategy. Return the WHOLE strategy: copy every side the user did not ask to change exactly as it is; leave a side empty only to remove it:\n${JSON.stringify(req.current)}`
+      : "",
     previous && problems?.length ? `Your previous answer:\n${previous}\nThe editor refused it: ${problems.join(" ")} Fix that.` : "",
     `Answer with one JSON object, either {"rules": Rules, "note": "one short sentence on what you assumed or could not do, or empty"}
 or {"ask": {"question": "...", "options": ["...", "..."]}}.`,
@@ -255,6 +257,25 @@ or {"ask": {"question": "...", "options": ["...", "..."]}}.`,
   ]
     .filter(Boolean)
     .join("\n\n");
+}
+
+/** The sides a change took off, in the owner's words: worked out here, never left to the model to say. */
+export function removedSides(own: Pool, before: Rules | undefined, after: Rules): string[] {
+  if (!before || typeof before !== "object") return [];
+  return LANES.filter((l) => before[l]?.trigger && !after[l].trigger).map((l) => {
+    try {
+      return describeLane(own, l, before[l], before.plan) ?? l;
+    } catch {
+      return `the ${l} side`; // a strategy the editor did not make: still named, never a failed reply
+    }
+  });
+}
+
+/** What the model may say in its own words: short, and in the owner's words, not the editor's. */
+export function cleanNote(note: unknown): string | undefined {
+  if (typeof note !== "string" || !note.trim()) return undefined;
+  if (/\b(lanes?|park(ed|ing)?|plan|trigger2?|readd|downside|upside|checker)\b/i.test(note)) return undefined;
+  return note.trim().slice(0, 200);
 }
 
 export function summarize(own: Pool, r: Rules): string[] {

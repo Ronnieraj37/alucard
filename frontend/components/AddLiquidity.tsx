@@ -8,7 +8,7 @@ import { useEffect, useState } from "react";
 import { type PublicClient } from "viem";
 import { useAccount, usePublicClient, useReadContract } from "wagmi";
 import StrategyEditor from "@/components/StrategyEditor";
-import { AskList, AskPreview, Menu, PoolIcons, TokenBox, TxLine } from "@/components/ui";
+import { AskList, AskPreview, BandNote, Menu, PoolIcons, TokenBox, TxLine } from "@/components/ui";
 import { openAsks, remix, runCostNow, smallestSensible, suggestMaxCost, usdOf } from "@/lib/autopilot";
 import { CHAIN_ID } from "@/lib/chain";
 import { ruleBookAbi } from "@/lib/generated/abis";
@@ -37,6 +37,7 @@ import {
 import { routeLabel } from "@/lib/quote";
 import { type Advanced, type Rules, DEFAULT_ADVANCED, LANES, TEMPLATES, allErrors, atPrices, backLaneOf, describeLane, emptyRules, has, isValid, laneTitle, validate, whenClause } from "@/lib/rules";
 import { useTokenBalance, useTx } from "@/lib/tx";
+import { FEE_TEXT } from "@/lib/facts";
 
 type Preset = "2" | "5" | "15" | "full";
 /** The strategies offered in one tap. Everything else is in the editor. */
@@ -51,12 +52,12 @@ export default function AddLiquidity() {
   const router = useRouter();
   const { open: connect } = useAppKit();
   const { address, isConnected } = useAccount();
-  const client = usePublicClient() as PublicClient;
+  const client = usePublicClient({ chainId: CHAIN_ID }) as PublicClient;
   const [poolIndex, setPoolIndex] = useState(POOLS[0].index);
   const pool = poolByIndex(poolIndex)!;
   const [poolMenu, setPoolMenu] = useState(false);
 
-  const { data: state } = useReadContract({ address: CORE.ruleBook, abi: ruleBookAbi, functionName: "poolState", args: [poolIndex], query: { refetchInterval: 15_000 } });
+  const { data: state } = useReadContract({ chainId: CHAIN_ID, address: CORE.ruleBook, abi: ruleBookAbi, functionName: "poolState", args: [poolIndex], query: { refetchInterval: 15_000 } });
   const tick = state ? Number(state[1]) : undefined;
   const sp = state ? sqrtFromX96(state[0]) : undefined;
   const price = tick !== undefined ? priceAtTick(pool, tick) : 0;
@@ -122,13 +123,13 @@ export default function AddLiquidity() {
   const [amtBase, amtQuote] = [parseFloat(texts.base) || 0, parseFloat(texts.quote) || 0];
   const base0 = pool.base.address === pool.token0.address;
   const [raw0, raw1] = base0
-    ? [toRaw(amtBase, pool.base.decimals), toRaw(amtQuote, pool.quote.decimals)]
-    : [toRaw(amtQuote, pool.quote.decimals), toRaw(amtBase, pool.base.decimals)];
+    ? [toRaw(texts.base, pool.base.decimals), toRaw(texts.quote, pool.quote.decimals)]
+    : [toRaw(texts.quote, pool.quote.decimals), toRaw(texts.base, pool.base.decimals)];
   const balBase = useTokenBalance(pool.base);
   const balQuote = useTokenBalance(pool.quote);
   const entered = amtBase > 0 || amtQuote > 0;
-  const shortBase = balBase !== undefined && toRaw(amtBase, pool.base.decimals) > balBase;
-  const shortQuote = balQuote !== undefined && toRaw(amtQuote, pool.quote.decimals) > balQuote;
+  const shortBase = balBase !== undefined && toRaw(texts.base, pool.base.decimals) > balBase;
+  const shortQuote = balQuote !== undefined && toRaw(texts.quote, pool.quote.decimals) > balQuote;
   const short = shortBase || shortQuote;
   // the token that was filled in is not there: say how to go on with the other one alone
   const lacks = own || only || shortBase === shortQuote ? null : lead === "base" && shortQuote ? [pool.quote, pool.base] : lead === "quote" && shortBase ? [pool.base, pool.quote] : null;
@@ -269,6 +270,9 @@ export default function AddLiquidity() {
           <div className="mt-1.5 text-[12px] text-[var(--muted)]">
             Current price: <b className="text-[var(--ink)]">{price > 0 ? `${fmt(price)} ${pool.quote.symbol}` : "loading…"}</b> per {pool.base.symbol}
           </div>
+          <div className="mt-2 empty:hidden">
+            <BandNote pool={pool} />
+          </div>
         </div>
 
         {/* range */}
@@ -340,7 +344,7 @@ export default function AddLiquidity() {
                     <Fuel className="mr-1 inline h-3.5 w-3.5" />
                     It costs nothing until it runs
                   </summary>
-                  Then it costs its gas, {cost.data === undefined ? "…" : `about ${usd(cost.data)} today`} and never over {usd(maxCost)}, plus our fee: 0.15% of an exit, 0.05% of a move or re-range, 2% of fees put back ($100 at most). Both are taken from what it moves.
+                  Then it costs its gas, {cost.data === undefined ? "…" : `about ${usd(cost.data)} today`} and never over {usd(maxCost)}, plus our fee: {FEE_TEXT}. Both are taken from what it moves.
                 </details>
               )}
             </div>

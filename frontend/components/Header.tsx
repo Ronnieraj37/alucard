@@ -53,12 +53,13 @@ export default function Header() {
               key={n.href}
               href={n.href}
               aria-current={path.startsWith(n.href) ? "page" : undefined}
-              className={`rounded-full px-2 py-1.5 text-[13px] transition-colors sm:px-3.5 sm:py-2 sm:text-sm ${n.href === "/docs" || n.href === "/study" ? "max-sm:hidden " : ""}${path.startsWith(n.href) ? "bg-white/10 text-white" : "text-[var(--muted)] hover:bg-white/5 hover:text-white"}`}
+              className={`rounded-full px-2 py-1.5 text-[13px] transition-colors sm:px-3.5 sm:py-2 sm:text-sm ${PHONE_MORE.includes(n.href) ? "max-sm:hidden " : ""}${path.startsWith(n.href) ? "bg-white/10 text-white" : "text-[var(--muted)] hover:bg-white/5 hover:text-white"}`}
             >
               {n.label}
             </Link>
           ))}
         </nav>
+        <MoreMenu path={path} />
         {mounted && (
         <div className="ml-auto flex items-center gap-1 sm:gap-2">
           <span className="hidden lg:contents">
@@ -79,7 +80,7 @@ export default function Header() {
           )}
           {wrongChain ? (
             <button className="btn btn-dark !rounded-full max-sm:!px-3 max-sm:!text-[13px]" onClick={() => switchChain({ chainId: CHAIN_ID })}>
-              <span className="hidden sm:inline">Switch to</span> {CHAINS[CHAIN_ID].short}
+              Switch<span className="hidden sm:inline"> to {CHAINS[CHAIN_ID].short}</span>
             </button>
           ) : isConnected ? (
             <WalletMenu address={address!} onFaucet={tx.faucet} busy={tx.state.busy} onDisconnect={() => disconnect()} />
@@ -129,6 +130,37 @@ function WalletMenu({ address, busy, onFaucet, onDisconnect }: { address: string
 }
 
 /** The network the app is on, and the others it is deployed on. */
+/** On a phone the header has room for three links: the others are one tap away. */
+/** On a phone the bar holds Swap and Pool; these sit under More. */
+const PHONE_MORE = ["/keeper", "/study", "/docs"];
+
+function MoreMenu({ path }: { path: string }) {
+  const { open, setOpen, ref } = useMenu();
+  const more = NAV.filter((n) => PHONE_MORE.includes(n.href));
+  return (
+    <div ref={ref} className="relative sm:hidden">
+      <button
+        className={`flex items-center gap-0.5 rounded-full px-2 py-1.5 text-[13px] ${more.some((n) => path.startsWith(n.href)) ? "bg-white/10 text-white" : "text-[var(--muted)]"}`}
+        onClick={() => setOpen((o) => !o)}
+        aria-haspopup="menu"
+        aria-expanded={open}
+      >
+        More <ChevronDown className="h-3.5 w-3.5 opacity-60" />
+      </button>
+      {open && (
+        <div className="net-menu !left-0 !right-auto !w-[160px]" role="menu">
+          {more.map((n) => (
+            <Link key={n.href} href={n.href} role="menuitem" className="net-item" aria-current={path.startsWith(n.href) ? "page" : undefined} onClick={() => setOpen(false)}>
+              <span className="flex-1 text-left">{n.label}</span>
+              {path.startsWith(n.href) && <Check className="h-4 w-4 text-[var(--glow)]" />}
+            </Link>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function NetworkMenu({ onPick }: { onPick: (id: ChainId) => void }) {
   const { open, setOpen, ref } = useMenu();
   return (

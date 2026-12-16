@@ -101,7 +101,7 @@ export default function Backtest({
   advanced: Advanced;
   onClose: () => void;
 }) {
-  const client = usePublicClient();
+  const client = usePublicClient({ chainId: CHAIN_ID });
   const histories = historiesFor(pool);
   const HISTORY = [
     ...histories.map((h) => ({ key: h.key, label: h.label, hint: h.hint })),

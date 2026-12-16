@@ -45,7 +45,7 @@ export type OpenOrder = Target & {
 };
 
 export function useOpenPosition(tx: ReturnType<typeof useTx>) {
-  const client = usePublicClient() as PublicClient;
+  const client = usePublicClient({ chainId: CHAIN_ID }) as PublicClient;
   const { address } = useAccount();
   const signData = useSign();
   const { signing } = tx;

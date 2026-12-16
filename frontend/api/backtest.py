@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import base64
 import json
+import math
 import os
 import sys
 import traceback
@@ -26,16 +27,82 @@ import _engine  # noqa: E402
 MAX_DAYS = 200
 
 
+# every number a request may carry, with the range it must be in: anything else is a 400, before any work is done
+LIMITS = {
+    "days": (0.01, 36_500),  # longer is shortened to MAX_DAYS below, as before
+    "start": (0, 4e9), "windowDays": (1, MAX_DAYS), "everyDays": (1, MAX_DAYS),
+    "depositUsd": (1e-6, 1e12), "slippagePct": (0, 10), "delaySec": (0, 86_400), "gasUsdPerM": (0, 1e6),
+    "refTick": (-887_272, 887_272), "otherRefTick": (-887_272, 887_272), "homeIndex": (0, 1e6), "spacing": (1, 32_767),
+    "liquidity": (1e-12, 1e40),
+}
+
+
+def number(name: str, value: object) -> float:
+    lo, hi = LIMITS[name]
+    try:
+        if isinstance(value, bool):  # JSON true is not 1 here
+            raise TypeError
+        x = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError(f"{name} must be a number") from None
+    if not (lo <= x <= hi):  # also false for NaN
+        raise ValueError(f"{name} must be between {lo:g} and {hi:g}")
+    return x
+
+
+def pct(value: object) -> float:
+    try:
+        x = math.nan if isinstance(value, bool) else float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError, OverflowError):
+        x = math.nan
+    if not (-100 < x < 1e6):  # a price above zero: a range down to $10 from $2,000 is -99.5%
+        raise ValueError("range must be {full: true} or {loPct, hiPct} above -100")
+    return x
+
+
+def check(req: object) -> dict:
+    """Refuse a request that could not give a sensible answer, or would run long. Returns it with its numbers as
+    numbers; a field sent as null counts as not sent (its default applies)."""
+    if not isinstance(req, dict):
+        raise ValueError("the request must be a JSON object")
+    for name in LIMITS:
+        if name in req and req[name] is None:
+            del req[name]
+        elif name in req:
+            req[name] = number(name, req[name])
+    for name in ("range", "ticks"):
+        if name in req and req[name] is None:
+            del req[name]
+    rng = req.get("range")
+    if rng is not None:
+        if not isinstance(rng, dict):
+            raise ValueError("range must be an object")
+        if rng.get("full") is True:
+            req["range"] = {"full": True}
+        else:
+            req["range"] = {"loPct": pct(rng.get("loPct")), "hiPct": pct(rng.get("hiPct"))}
+            if not req["range"]["loPct"] < req["range"]["hiPct"]:
+                raise ValueError("range must have loPct below hiPct")
+    ticks = req.get("ticks")
+    if ticks is not None and not (isinstance(ticks, list) and len(ticks) == 2 and all(type(t) is int and abs(t) <= 887_272 for t in ticks) and ticks[0] < ticks[1]):
+        raise ValueError("ticks must be two whole numbers, the lower first")
+    return req
+
+
 def compute(req: dict) -> dict:
+    req = check(req)
     req["days"] = min(float(req.get("days", 30)), MAX_DAYS)
     if req.get("mode") == "windows":
-        return _engine.run_windows(req, int(req.get("windowDays", 30)), int(req.get("everyDays", 7)))
+        return _engine.run_windows(req, int(number("windowDays", req.get("windowDays", 30))), int(number("everyDays", req.get("everyDays", 7))))
     return _engine.run(req)
 
 
 class handler(BaseHTTPRequestHandler):
     def _send(self, code: int, body: dict, cache: bool | str) -> None:
-        data = json.dumps(body, separators=(",", ":")).encode()
+        try:
+            data = json.dumps(body, separators=(",", ":"), allow_nan=False).encode()
+        except ValueError:  # NaN or infinity is not JSON a browser can read: a bug, never cached
+            code, cache, data = 500, False, b'{"error":"the backtest gave a value that is not a number"}'
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
         self.send_header("Access-Control-Allow-Origin", "*")
@@ -52,7 +119,7 @@ class handler(BaseHTTPRequestHandler):
     def _run(self, req: dict, cache: bool) -> None:
         try:
             # our Sepolia pools read live Chainlink history, so their answers may only be cached for a while
-            live = str(req.get("pool", "")).startswith(_engine.CHAIN_PREFIX)
+            live = str(check(req).get("pool", "")).startswith(_engine.CHAIN_PREFIX)
             self._send(200, compute(req), "short" if cache and live else cache)
         except (ValueError, KeyError, TypeError) as exc:
             self._send(400, {"error": str(exc)}, False)

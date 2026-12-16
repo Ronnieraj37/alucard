@@ -3,6 +3,7 @@
 import { ArrowLeftRight, Bot, FlaskConical, KeyRound, Layers, ShieldCheck, Target, Wallet, Waypoints } from "lucide-react";
 import Link from "next/link";
 import { DEPLOYMENTS } from "@/lib/deployments";
+import { BAND, FEE, GAS_LIMIT, KEEPER_MARGIN_PCT, MIN_POSITION_USD } from "@/lib/facts";
 import { POOLS } from "@/lib/pools";
 import { Callout, Cards, Code, Dev, Kbd, Section, Shot, Steps } from "./ui";
 import { Architecture, BitMap, Decoder, RangeSides } from "./visuals";
@@ -87,16 +88,16 @@ export const SECTIONS: DocSection[] = [
     id: "getting-started",
     title: "Getting started",
     group: "guide",
-    keywords: "wallet connect sepolia faucet test tokens metamask",
+    keywords: "wallet connect sepolia faucet test tokens metamask walletconnect reown",
     render: () => (
       <Section id="getting-started" title="Getting started" lead="Three minutes from zero to your first position.">
         <Steps
           items={[
             <>
-              <strong>Connect a wallet</strong> with <Kbd>Connect</Kbd>. The app offers to switch network if needed.
+              <strong>Connect a wallet</strong> with <Kbd>Connect</Kbd>. Wallets connect through WalletConnect&apos;s window (browser wallets, phone wallets by QR code or link), and the app offers to switch to Ethereum Sepolia if needed.
             </>,
             <>
-              <strong>Get testnet ETH</strong> for gas from any public faucet for that network.
+              <strong>Get testnet ETH</strong> for gas from any public Ethereum Sepolia faucet.
             </>,
             <>
               <strong>Get test tokens</strong> with <Kbd>Faucet</Kbd> in the header: one transaction gives you some of each.
@@ -161,7 +162,7 @@ export const SECTIONS: DocSection[] = [
           <li>Both tokens have a Chainlink price on our list. The contracts use it to ignore prices someone pushed.</li>
           <li>The pool has no hook (a custom contract some v4 pools run), unless we added that hook.</li>
           <li>
-            The position is worth <strong>$10 or more</strong>. Below that, a run would cost more than it is worth to you, and nobody would watch it.
+            The position is worth <strong>${MIN_POSITION_USD} or more</strong>. Below that, a run would cost more than it is worth to you, and nobody would watch it.
           </li>
         </ul>
         <p>Positions that cannot have a strategy are listed with the reason. Uniswap v3 positions are not supported.</p>
@@ -244,7 +245,7 @@ export const SECTIONS: DocSection[] = [
         <p>
           Add <strong>a second condition</strong> (both, or either one), and <strong>only if it lasts</strong>: the condition must stay true for that many
           minutes in a row (up to a day) before the step runs, so a short wick does not count. A price condition is true only when Chainlink&apos;s
-          price is past the level too, so nobody can fire it by pushing a pool.
+          price is past the level too, so nobody can fire it by pushing a pool. A trailing stop&apos;s best price and a hold&apos;s start time are recorded by an unpaid check (poke) that keepers send; a brief move between two checks can be missed.
         </p>
         <h3>Then: steps</h3>
         <table>
@@ -350,11 +351,11 @@ export const SECTIONS: DocSection[] = [
       <Section id="costs" title="What it costs" lead="Nothing until something runs. Then the gas of that run, and a small fee.">
         <ul>
           <li>
-            <strong>Our fee, by what the run does, and never more than $100:</strong> 0.15% of what an exit takes out ($15 on $10,000), 0.05% of what moves
-            when it re-ranges or changes pool ($5 on $10,000), and 2% of the fees when only fees are put back or collected.
+            <strong>Our fee, by what the run does, and never more than ${FEE.capUsd}:</strong> {FEE.exitPct}% of what an exit takes out (${Math.round(100 * FEE.exitPct)} on $10,000), {FEE.movePct}% of what moves
+            when it re-ranges or changes pool (${Math.round(100 * FEE.movePct)} on $10,000), and {FEE.feesPct}% of the fees when only fees are put back or collected.
           </li>
           <li>
-            <strong>The run&apos;s gas, plus 20%</strong> for whoever runs it. It is a fixed amount of gas for each kind of step, at the network&apos;s price at
+            <strong>The run&apos;s gas, plus {KEEPER_MARGIN_PCT}%</strong> for whoever runs it. It is a fixed amount of gas for each kind of step, at the network&apos;s price at
             that moment, so nobody can charge you more.
           </li>
         </ul>
@@ -388,8 +389,8 @@ export const SECTIONS: DocSection[] = [
             <strong>Most a run may cost</strong> (Settings): the app suggests ten times today&apos;s price, so your stop still runs on a busy day. You pay the real
             cost, never the limit. If gas is above it, keepers may wait.
           </li>
-          <li>Gas is never more than 10% of what a run moves.</li>
-          <li>Fees are collected or reinvested only once gas and our fee are 2% of them or less.</li>
+          <li>Gas is never more than {GAS_LIMIT.ofMovedPct}% of what a run moves.</li>
+          <li>Fees are collected or reinvested only once the run&apos;s gas is {GAS_LIMIT.ofFeesPct}% of them or less; our {FEE.feesPct}% fee comes on top.</li>
         </ul>
         <p>Both are taken from what the run moves. You never have to keep a balance with us.</p>
       </Section>
@@ -417,7 +418,7 @@ export const SECTIONS: DocSection[] = [
         />
         <Callout kind="note">
           If the price turns back before a keeper has run, part of the sale reverses. Keepers look every few seconds, so this needs a very quick spike. It costs the same as
-          any withdrawal, and needs $10 or more.
+          any withdrawal, and needs ${MIN_POSITION_USD} or more.
         </Callout>
       </Section>
     ),
@@ -539,7 +540,7 @@ export const SECTIONS: DocSection[] = [
         </ul>
         <Callout title="How we know it runs what the contract runs">
           500 random strategies, each on four made-up price paths, run on both the engine and the contracts: every step fires at the same swap, and what the
-          owner ends with is the same within 0.002% (<code>test/autopilot/Autopilot.parity.t.sol</code>). The test leaves out strategies that sell into one token, moves into
+          owner ends with is required to agree within 0.1% for every case, with the largest measured gap about 0.002% (<code>test/autopilot/Autopilot.parity.t.sol</code>). The test leaves out strategies that sell into one token, moves into
           another pool, fee conditions and the price of gas.
         </Callout>
         <Callout kind="warn" title="What a backtest cannot tell you">
@@ -565,7 +566,7 @@ export const SECTIONS: DocSection[] = [
       <Section id="keepers" title="Who runs the steps" lead="A blockchain does nothing by itself: someone has to send the transaction.">
         <p>
           We run a keeper that checks every strategy every few seconds. But it has no special rights: <strong>anyone</strong> can run a step whose condition is
-          true, from the <Link href="/keeper">Keeper</Link> page or with their own bot, and gets the gas and the 20% margin. If our keeper stops, others can
+          true, from the <Link href="/keeper">Keeper</Link> page or with their own bot, and gets the gas and the {KEEPER_MARGIN_PCT}% margin. If our keeper stops, others can
           carry on, and you can always run your own step.
         </p>
         <p>The contract checks everything again itself: the condition, the price against Chainlink, your limits. A keeper only chooses when to ask.</p>
@@ -577,7 +578,7 @@ npm run bot -- --once     # one round, for a scheduler`}</Code>
           <p>
             It asks <code>Scanner.scan</code> what is due (no index or event history needed), runs stops in the same pool together with <code>runTogether</code>,
             skips what would lose it money, and keeps its tip under the base fee: a higher one is not paid back. On testnets it also keeps the
-            pools at Chainlink&apos;s price, since nobody trades there.
+            pools at Chainlink&apos;s price unless started with <code>--no-arb</code>. When a pool is more than {BAND.pct}% from Chainlink ({BAND.stablePct}% for two stablecoins), strategies there wait, and the app shows a notice on the deposit and position pages.
           </p>
         </Dev>
       </Section>
@@ -592,7 +593,7 @@ npm run bot -- --once     # one round, for a scheduler`}</Code>
       <Section id="safety" title="Safety and limits" lead="What protects your position, and what to be aware of.">
         <Cards
           items={[
-            { icon: ShieldCheck, title: "Prices near Chainlink only", text: "A pool's price counts only within about 2% of Chainlink's (0.5% for two stablecoins). Pushing a pool further fires nothing." },
+            { icon: ShieldCheck, title: "Prices near Chainlink only", text: `A pool's price counts only within about ${BAND.pct}% of Chainlink's (${BAND.stablePct}% for two stablecoins). Pushing a pool further fires nothing.` },
             { icon: ArrowLeftRight, title: "Never sells into a push", text: "Every swap must fill within your slippage of Chainlink's price, or the whole step waits and the position stays as it is." },
             { icon: Layers, title: "Payouts are never stuck", text: "If a transfer to you fails, it is kept for you to withdraw to any address." },
             { icon: KeyRound, title: "No admin over your rules", text: "Fees, limits and the contract are fixed. The owner can only add tokens and hooks to the list, never change or remove one." },
@@ -612,7 +613,7 @@ npm run bot -- --once     # one round, for a scheduler`}</Code>
             <tr><td>Someone pushes the price before money goes back into a pool</td><td>Liquidity is added only while the pool is within your slippage of Chainlink&apos;s price; otherwise the step waits. Taking money out is never held back by this.</td></tr>
             <tr><td>Someone pushes the pool to move your trailing stop or start a hold</td><td>A trailing stop remembers the worse of the pool&apos;s and Chainlink&apos;s price, and a hold starts or resets only when both agree.</td></tr>
             <tr><td>The pool you move into was pushed</td><td>It is checked against Chainlink too, before anything goes in.</td></tr>
-            <tr><td>A keeper overcharges</td><td>Gas is a fixed amount per kind of step, at most three times the block&apos;s base fee, under your limit and under 10% of what moves.</td></tr>
+            <tr><td>A keeper overcharges</td><td>Gas is a fixed amount per kind of step, at most three times the block&apos;s base fee, under your limit and under {GAS_LIMIT.ofMovedPct}% of what moves.</td></tr>
             <tr><td>You sell or transfer the NFT</td><td>The rule ends with the transfer. The new owner starts without one.</td></tr>
             <tr><td>Chainlink stops, or a layer 2 halts</td><td>No fresh price means no step runs, also in the first hour after a layer 2 comes back. You can always withdraw yourself.</td></tr>
             <tr><td>Your own condition contract misbehaves</td><td>It is only asked yes or no, read-only and with limited gas. It cannot move money.</td></tr>
@@ -620,7 +621,7 @@ npm run bot -- --once     # one round, for a scheduler`}</Code>
         </table>
         <Callout kind="warn" title="Known limits">
           The contracts have not been audited yet. A step whose own sale would move the pool by more than your slippage waits until you raise it. Keeper
-          transactions are public, so others can trade just before or after them, within these limits. A step can run late if no keeper is watching or gas is above your limit. A very fast
+          transactions are public, so others can trade just before or after them, within these limits. A step can run late if no keeper is watching or gas is above your limit, and a step waits when its gas would be over {GAS_LIMIT.ofMovedPct}% of what it moves. A position that falls under ${MIN_POSITION_USD} after its strategy was set keeps the strategy, but keepers are not paid enough to run it. A very fast
           fall can pass your price before a step runs: a stop is not a guaranteed price.
         </Callout>
       </Section>
@@ -928,7 +929,7 @@ tick(price) = log(t1per0 * 10^(dec1 - dec0)) / log(1.0001),  t1per0 = baseIs0 ? 
         <Code lang="text">{`1  whyNot(id, upper): has a rule, not expired, side on, NFT still the owner's and subscribed,
    approved, a minute since the last run, hold lasted, pool near Chainlink, condition true
 2  take out removeBps of the liquidity and all fees (PositionManager)
-3  fee = 0.15% of an exit, 0.05% of a move or re-range, 2% of fees when only they move, max $100;  gas = units x price x 1.2, under the owner's limit and 10%
+3  fee = ${FEE.exitPct}% of an exit, ${FEE.movePct}% of a move or re-range, ${FEE.feesPct}% of fees when only they move, max $${FEE.capUsd};  gas = units x price x ${1 + KEEPER_MARGIN_PCT / 100}, under the owner's limit and ${GAS_LIMIT.ofMovedPct}%, and ${GAS_LIMIT.ofFeesPct}% when only fees move
 4  fees the rule does not keep -> owner
 5  swap (bit 2): all of one token, limit = owner's slippage from the better of pool and Chainlink
 6  move (bit 4): check the other pool, swap to its range's mix, put in; or keep as ERC-6909
@@ -1045,13 +1046,15 @@ fee earned = L_position × overlap_fraction × Δ × fee / (1 − fee)
     keywords: "local development commands tests forge npm deploy anvil fork",
     render: () => (
       <Section dev id="local-dev" title="Run it locally">
-        <Code lang="bash">{`forge test                                   # contract tests
+        <Code lang="bash">{`git submodule update --init --recursive
+cd frontend && npm install && npm run setup:api && cd ..
+forge test                                   # contract tests (Autopilot.parity needs the npm install)
 
 # the whole product on a local copy of the chain
 anvil --fork-url "$SEPOLIA_RPC" --port 8547  # terminal 1
 script/rehearse-fork.sh                   # terminal 2: deploys, opens, runs and closes positions
 
-cd frontend && npm install && npm run setup:api
+cd frontend
 npm run dev:api                              # the backtest API
 npm run dev                                  # http://localhost:3000`}</Code>
       </Section>
