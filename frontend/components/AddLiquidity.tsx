@@ -41,7 +41,7 @@ import { FEE_TEXT } from "@/lib/facts";
 
 type Preset = "2" | "5" | "15" | "full";
 /** The strategies offered in one tap (templates from lib/rules). The rest, and building your own, are in the editor. */
-const QUICK = ["stopLoss", "trailingStop", "takeProfit", "exitRange", "follow", "compound"];
+const QUICK = ["stopLoss", "takeProfit", "exitRange", "trailingStop"];
 
 export default function AddLiquidity() {
   const router = useRouter();
@@ -244,7 +244,7 @@ export default function AddLiquidity() {
     );
 
   return (
-    <div className="mx-auto flex max-w-[520px] flex-col gap-3 px-4 py-8">
+    <div className="mx-auto flex max-w-[520px] flex-col gap-3 px-4 py-8 lg:max-w-[1080px]">
       <div className="mb-2 flex items-end justify-between">
         <div>
           <h1 className="page-h sm">New position</h1>
@@ -254,24 +254,50 @@ export default function AddLiquidity() {
         </button>
       </div>
 
-      <div className="card flex flex-col gap-5 p-5">
+      {/* one column on a phone (pair, range, strategy, deposit, button); two on a wide screen: the position on the left, its strategy and the button on the right */}
+      <div className="card newpos p-5 lg:p-7">
         {/* pool */}
-        <div>
+        <section className="np-pair">
           <div className="label mb-2">Pair</div>
-          <button className="flex w-full items-center gap-3 rounded-[12px] border border-[var(--line)] px-3 py-2.5 hover:border-[var(--ink)]" onClick={() => setPoolMenu(true)}>
-            {poolRow(pool)}
-            <ChevronDown className="ml-auto h-4 w-4 text-[var(--muted)]" />
-          </button>
+          <div className="relative">
+            <button
+              className="flex w-full items-center gap-3 rounded-[12px] border border-[var(--line)] px-3 py-2.5 hover:border-[var(--ink)]"
+              aria-haspopup="listbox"
+              aria-expanded={poolMenu}
+              onClick={() => setPoolMenu((x) => !x)}
+            >
+              {poolRow(pool)}
+              <ChevronDown className={`ml-auto h-4 w-4 text-[var(--muted)] transition-transform ${poolMenu ? "rotate-180" : ""}`} />
+            </button>
+            {poolMenu && (
+              <Menu
+                anchored
+                items={POOLS}
+                current={pool}
+                onClose={() => setPoolMenu(false)}
+                onPick={(p) => {
+                  if (p.index !== pool.index) {
+                    setPoolIndex(p.index);
+                    setPreset("5");
+                    setTyped({ base: "", quote: "" });
+                    setOwn(false);
+                  }
+                  setPoolMenu(false);
+                }}
+                render={poolRow}
+              />
+            )}
+          </div>
           <div className="mt-1.5 text-[12px] text-[var(--muted)]">
             Current price: <b className="text-[var(--ink)]">{price > 0 ? `${fmt(price)} ${pool.quote.symbol}` : "loading…"}</b> per {pool.base.symbol}
           </div>
           <div className="mt-2 empty:hidden">
             <BandNote pool={pool} />
           </div>
-        </div>
+        </section>
 
         {/* range */}
-        <div>
+        <section className="np-range">
           <div className="mb-2 flex items-center justify-between">
             <div className="label">Price range</div>
             <div className="flex gap-1">
@@ -293,10 +319,10 @@ export default function AddLiquidity() {
             <PriceBox label="Low price" value={full ? "0" : price > 0 ? lo : "—"} quote={pool.quote.symbol} base={pool.base.symbol} onCommit={(t) => setPrice("lo", t)} />
             <PriceBox label="High price" value={full ? "∞" : price > 0 ? hi : "—"} quote={pool.quote.symbol} base={pool.base.symbol} onCommit={(t) => setPrice("hi", t)} />
           </div>
-        </div>
+        </section>
 
-        {/* the strategy: the point of Alucard, so it comes before the deposit. One tap, or the editor for more. */}
-        <div>
+        {/* the strategy: the point of Alucard, so on a phone it comes before the deposit. One tap, or the editor for more. */}
+        <section className="np-strat">
           <div className="mb-2 flex items-baseline justify-between gap-3">
             <div className="label">While you are away</div>
             <span className="text-[12px] text-[var(--muted)]">Optional · change it any time</span>
@@ -311,47 +337,16 @@ export default function AddLiquidity() {
             <Choice
               on={hasRules && quick === null}
               name={hasRules && quick === null ? "Your own" : "More, or your own"}
-              text={hasRules && quick === null ? "Open it to change it" : `${TEMPLATES.length} templates and a builder`}
+              text={hasRules && quick === null ? "Open it to change it" : "Templates, or build it"}
               icon
               disabled={!ticks}
               onPick={() => setEditor(true)}
             />
           </div>
-          {hasRules && (
-            <div className="mt-2 flex flex-col gap-1 rounded-[12px] bg-[var(--line2)] p-3">
-              {LANES.map((lane) => {
-                const text = describeLane(pool, lane, rules[lane], rules.plan);
-                const back = rules.plan && has(rules[lane], "move") ? rules.plan.back[backLaneOf(lane)] : null;
-                return text ? (
-                  <div key={lane} className="text-[13px] text-[var(--ink2)]">
-                    <span className={`font-semibold ${lane === "up" ? "text-[var(--sage)]" : "text-[var(--rose)]"}`}>{laneTitle(pool, lane, rules[lane])}: </span>
-                    {atPrices(pool, text, [lo, hi])}
-                    {back?.trigger && ` It comes back when ${whenClause(pool, backLaneOf(lane), back)}.`}
-                  </div>
-                ) : null;
-              })}
-              {quick && (
-                <button className="self-start text-[12.5px] font-medium text-[var(--ink)] underline decoration-[var(--line)] underline-offset-4 hover:decoration-[var(--glow)]" onClick={() => setEditor(true)}>
-                  Adjust it
-                </button>
-              )}
-              {ruleProblem ? (
-                <div className="text-[12px] text-[var(--amber)]">⚠ {ruleProblem}</div>
-              ) : (
-                <details className="mt-0.5 text-[12.5px] leading-relaxed text-[var(--muted)]">
-                  <summary className="cursor-pointer">
-                    <Fuel className="mr-1 inline h-3.5 w-3.5" />
-                    It costs nothing until it runs
-                  </summary>
-                  Then it costs its gas, {cost.data === undefined ? "…" : `about ${usd(cost.data)} today`} and never over {usd(maxCost)}, plus our fee: {FEE_TEXT}. Both are taken from what it moves.
-                </details>
-              )}
-            </div>
-          )}
-        </div>
+        </section>
 
         {/* amounts */}
-        <div className="flex flex-col gap-1.5">
+        <section className="np-dep flex flex-col gap-1.5">
           <div className="mb-0.5 flex items-center justify-between">
             <div className="label">Deposit</div>
             {(broke || short) && (
@@ -402,33 +397,52 @@ export default function AddLiquidity() {
               For a position this small, gas is a large part of what a run moves. Keepers may wait for a cheaper moment; {usd(smallestSensible(cost.data!))} or more runs reliably.
             </p>
           )}
+        </section>
+
+        {/* what the chosen strategy does, next to the button that opens it */}
+        <div className="np-act flex flex-col gap-3">
+          {hasRules && (
+            <div className="flex flex-col gap-1 rounded-[12px] bg-[var(--line2)] p-3" aria-live="polite">
+              {LANES.map((lane) => {
+                const text = describeLane(pool, lane, rules[lane], rules.plan);
+                const back = rules.plan && has(rules[lane], "move") ? rules.plan.back[backLaneOf(lane)] : null;
+                return text ? (
+                  <div key={lane} className="text-[13px] text-[var(--ink2)]">
+                    <span className={`font-semibold ${lane === "up" ? "text-[var(--sage)]" : "text-[var(--rose)]"}`}>{laneTitle(pool, lane, rules[lane])}: </span>
+                    {atPrices(pool, text, [lo, hi])}
+                    {back?.trigger && ` It comes back when ${whenClause(pool, backLaneOf(lane), back)}.`}
+                  </div>
+                ) : null;
+              })}
+              {quick && (
+                <button className="self-start text-[12.5px] font-medium text-[var(--ink)] underline decoration-[var(--line)] underline-offset-4 hover:decoration-[var(--glow)]" onClick={() => setEditor(true)}>
+                  Adjust it
+                </button>
+              )}
+              {ruleProblem ? (
+                <div className="text-[12px] text-[var(--amber)]">⚠ {ruleProblem}</div>
+              ) : (
+                <details className="mt-0.5 text-[12.5px] leading-relaxed text-[var(--muted)]">
+                  <summary className="cursor-pointer">
+                    <Fuel className="mr-1 inline h-3.5 w-3.5" />
+                    It costs nothing until it runs
+                  </summary>
+                  Then it costs its gas, {cost.data === undefined ? "…" : `about ${usd(cost.data)} today`} and never over {usd(maxCost)}, plus our fee: {FEE_TEXT}. Both are taken from what it moves.
+                </details>
+              )}
+            </div>
+          )}
+          <button
+            className="btn btn-dark w-full !rounded-[14px] !py-3.5 !text-[15px]"
+            disabled={isConnected && (!m || short || tx.state.busy || tooSmall || !!ruleProblem)}
+            onClick={isConnected ? submit : () => connect()}
+          >
+            {tx.state.busy ? (tx.state.list && tx.state.list.asks.length > 1 ? `Step ${tx.state.list.at + 1} of ${tx.state.list.asks.length}` : tx.state.message) : buttonText}
+          </button>
+          {tx.state.busy ? <AskList list={tx.state.list} /> : <TxLine state={tx.state} />}
+          {!tx.state.busy && opened === null && asks.data && m && !short && !tooSmall && !ruleProblem && <AskPreview asks={asks.data} />}
         </div>
-
-        <button
-          className="btn btn-dark w-full !rounded-[14px] !py-3.5 !text-[15px]"
-          disabled={isConnected && (!m || short || tx.state.busy || tooSmall || !!ruleProblem)}
-          onClick={isConnected ? submit : () => connect()}
-        >
-          {tx.state.busy ? (tx.state.list && tx.state.list.asks.length > 1 ? `Step ${tx.state.list.at + 1} of ${tx.state.list.asks.length}` : tx.state.message) : buttonText}
-        </button>
-        {tx.state.busy ? <AskList list={tx.state.list} /> : <TxLine state={tx.state} />}
-        {!tx.state.busy && opened === null && asks.data && m && !short && !tooSmall && !ruleProblem && <AskPreview asks={asks.data} />}
       </div>
-
-      {poolMenu && (
-        <Menu
-          items={POOLS}
-          onClose={() => setPoolMenu(false)}
-          onPick={(p) => {
-            setPoolIndex(p.index);
-            setPreset("5");
-            setTyped({ base: "", quote: "" });
-            setOwn(false);
-            setPoolMenu(false);
-          }}
-          render={poolRow}
-        />
-      )}
 
       {editor && (
         <StrategyEditor

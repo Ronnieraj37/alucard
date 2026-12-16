@@ -269,11 +269,6 @@ select.input option{ background: var(--white); color: var(--ink); }
 .fl-flow{ margin: 0 auto; display: flex; max-width: 760px; flex-direction: column; align-items: center; padding: 48px 24px 140px; }
 .fl-root{ display: flex; width: 340px; max-width: 100%; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 16px; background: var(--white); box-shadow: inset 0 0 0 1px rgba(247, 168, 207, 0.4); }
 .fl-hint{ margin-top: 14px; font-size: 12.5px; color: var(--muted); text-align: center; }
-/* an empty strategy: the templates, to start from one */
-.fl-start{ width: 100%; max-width: 640px; margin: 40px auto 0; }
-.fl-tpl{ display: block; width: 100%; padding: 11px 13px; border-radius: 12px; text-align: left; background: rgba(255, 255, 255, 0.025); box-shadow: inset 0 0 0 1px var(--line); transition: background-color 0.15s, box-shadow 0.15s; }
-.fl-tpl:hover{ background: rgba(255, 255, 255, 0.06); box-shadow: inset 0 0 0 1px rgba(247, 168, 207, 0.45); }
-.fl-tpl:focus-visible{ outline: 2px solid var(--glow); outline-offset: 2px; }
 .fl-split{ position: relative; width: calc(50% + 16px); height: 28px; }
 .fl-split::before{ content: ""; position: absolute; left: 50%; top: 0; height: 12px; width: 1px; background: rgba(247, 168, 207, 0.4); }
 .fl-split::after{ content: ""; position: absolute; left: 0; right: 0; top: 12px; height: 16px; border: 1px solid rgba(247, 168, 207, 0.4); border-bottom: 0; border-radius: 12px 12px 0 0; }
@@ -345,6 +340,22 @@ a > .row:hover, button.row:hover{ background: rgba(255, 255, 255, 0.04); }
 .choice[data-on="true"]{ background: rgba(255, 255, 255, 0.08); box-shadow: inset 0 0 0 1.5px rgba(247, 168, 207, 0.6); }
 .choice:disabled{ opacity: 0.45; cursor: not-allowed; }
 .choice:focus-visible{ outline: 2px solid var(--glow); outline-offset: 2px; }
+
+/* a list that opens in place, under its button */
+.pop{ border-radius: 12px; background: #0a0c24; box-shadow: inset 0 0 0 1px var(--line), 0 24px 48px -20px rgba(0, 0, 0, 0.9); animation: menu-in 0.12s ease-out; }
+
+/* the new-position form. A phone reads it top to bottom: pair, range, strategy, deposit, button.
+   A wide screen shows it all at once: the position (pair, range, deposit) on the left; the strategy, what it does and the button on the right. */
+.newpos{ display: flex; flex-direction: column; gap: 20px; }
+@media (min-width: 1024px){
+  .newpos{ display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto auto 1fr; column-gap: 56px; row-gap: 24px; align-items: start; }
+  .newpos::before{ content: ""; grid-area: 1 / 2 / 4 / 3; margin-left: -28px; height: 100%; border-left: 1px solid var(--line2); pointer-events: none; }
+  .np-pair{ grid-area: 1 / 1; }
+  .np-range{ grid-area: 2 / 1; }
+  .np-dep{ grid-area: 3 / 1; }
+  .np-strat{ grid-area: 1 / 2 / 3 / 3; }
+  .np-act{ grid-area: 3 / 2; align-self: end; }
+}
 @media (pointer: coarse){ .chip.tap{ min-height: 42px; padding: 8px 14px; } }
 
 /* what the wallet asks for, one line each */

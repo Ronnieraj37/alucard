@@ -219,12 +219,42 @@ export function Menu<T>({
   render,
   onPick,
   onClose,
+  anchored,
+  current,
 }: {
   items: T[];
   render: (t: T) => React.ReactNode;
   onPick: (t: T) => void;
   onClose: () => void;
+  /** Open in place, under the button it belongs to (the button's parent must be `relative`). */
+  anchored?: boolean;
+  current?: T;
 }) {
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", esc);
+    return () => window.removeEventListener("keydown", esc);
+  }, [onClose]);
+  if (anchored)
+    return (
+      <>
+        <div className="fixed inset-0 z-40" onClick={onClose} aria-hidden />
+        <div role="listbox" className="pop absolute inset-x-0 top-[calc(100%+6px)] z-50 max-h-[min(60vh,420px)] overflow-y-auto p-1.5">
+          {items.map((t, i) => (
+            <button
+              key={i}
+              role="option"
+              aria-selected={t === current}
+              autoFocus={t === current}
+              className="flex w-full items-center gap-3 rounded-[9px] px-3 py-2.5 text-left hover:bg-[var(--line2)] focus-visible:bg-[var(--line2)] focus-visible:outline-none aria-selected:bg-[rgba(255,255,255,0.06)]"
+              onClick={() => onPick(t)}
+            >
+              {render(t)}
+            </button>
+          ))}
+        </div>
+      </>
+    );
   return (
     <div className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-4" onClick={onClose}>
       <div className="card max-h-[70vh] w-full max-w-sm overflow-y-auto p-2 shadow-xl" onClick={(e) => e.stopPropagation()}>

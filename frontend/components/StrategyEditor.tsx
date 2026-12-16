@@ -464,36 +464,15 @@ export default function StrategyEditor(p: StrategyEditorProps) {
             ))}
           </div>
           {empty && !moved && (
-            <section className="fl-start" aria-label="Start from a template">
-              <p className="fl-hint">
-                Add a condition to a side above,{" "}
-                {!planLocked && (
-                  <>
-                    <button className="underline decoration-[var(--line)] underline-offset-4 hover:text-[var(--ink)]" onClick={() => setChat(true)}>
-                      ask Alucard
-                    </button>
-                    ,{" "}
-                  </>
-                )}
-                or start from one of these:
-              </p>
-              {TEMPLATE_GROUPS.map((g) => {
-                const list = usable.filter((t) => t.group === g);
-                return list.length ? (
-                  <div key={g} className="mt-5">
-                    <div className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-[var(--muted2)]">{g}</div>
-                    <div className="grid gap-2 sm:grid-cols-2">
-                      {list.map((tpl) => (
-                        <button key={tpl.id} className="fl-tpl" onClick={() => applyTemplate(tpl.id)}>
-                          <span className="block text-[13.5px] font-medium text-[var(--ink)]">{inPool(pool, tpl.name)}</span>
-                          <span className="mt-0.5 block text-[12.5px] leading-snug text-[var(--muted)]">{inPool(pool, tpl.hint)}</span>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                ) : null;
-              })}
-            </section>
+            <p className="fl-hint mt-10">
+              Add a condition to a side, pick a template, or{" "}
+              {!planLocked && (
+                <button className="underline decoration-[var(--line)] underline-offset-4 hover:text-[var(--ink)]" onClick={() => setChat(true)}>
+                  ask Alucard
+                </button>
+              )}
+              .
+            </p>
           )}
         </div>
       </main>
