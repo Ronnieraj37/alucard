@@ -2,7 +2,7 @@
 
 import { useAppKit } from "@reown/appkit/react";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowRightLeft, ChevronDown, CircleCheck, Droplets, Fuel, Pencil } from "lucide-react";
+import { ArrowRightLeft, ChevronDown, ChevronRight, CircleCheck, Droplets, Fuel, Plus, ShieldCheck, Workflow } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { type PublicClient } from "viem";
@@ -43,13 +43,96 @@ type Preset = "2" | "5" | "15" | "full";
 /** The strategies offered in one tap (templates from lib/rules). The rest, and building your own, are in the editor. */
 const QUICK = ["stopLoss", "takeProfit", "exitRange", "trailingStop"];
 
+/** No pair is chosen for the user: the form starts empty, with only the pair to pick. A new pair starts a fresh form. */
 export default function AddLiquidity() {
+  const [poolIndex, setPoolIndex] = useState<number | null>(null);
+  const pool = poolIndex === null ? null : poolByIndex(poolIndex)!;
+  return pool ? <Form key={pool.index} pool={pool} onPool={setPoolIndex} /> : <Empty onPick={setPoolIndex} />;
+}
+
+/** The page: one card, centred; when a condition is attached it makes room for the panel beside it. */
+function Stage({ open, children }: { open: boolean; children: React.ReactNode }) {
+  const router = useRouter();
+  return (
+    <div className="np-wrap" data-open={open}>
+      <div className="mb-3 flex items-end justify-between">
+        <h1 className="page-h sm">New position</h1>
+        <button className="text-[13px] text-[var(--muted)] hover:text-[var(--ink)]" onClick={() => router.push("/pool")}>
+          Cancel
+        </button>
+      </div>
+      <div className="np-stage">{children}</div>
+    </div>
+  );
+}
+
+/** Before a pair is picked: the same form, empty, with only the pair to choose. */
+function Empty({ onPick }: { onPick: (index: number) => void }) {
+  const [menu, setMenu] = useState(false);
+  const blank = (label: string) => (
+    <div className="rounded-[12px] bg-[var(--paper)] p-3 text-center shadow-[inset_0_0_0_1px_var(--line2)]">
+      <div className="text-[12px] text-[var(--muted)]">{label}</div>
+      <div className="text-[20px] font-semibold text-[var(--muted2)]">—</div>
+      <div className="text-[12px] text-transparent">.</div>
+    </div>
+  );
+  return (
+    <Stage open={false}>
+      <div className="card np-card flex flex-col gap-4 p-5">
+        <section>
+          <div className="label mb-2">Pair</div>
+          <div className="relative">
+            <button
+              className="flex w-full items-center gap-3 rounded-[12px] border border-[var(--line)] px-3 py-2.5 hover:border-[var(--ink)]"
+              aria-haspopup="listbox"
+              aria-expanded={menu}
+              onClick={() => setMenu((x) => !x)}
+            >
+              <span className="font-medium">Select a pair</span>
+              <ChevronDown className={`ml-auto h-4 w-4 text-[var(--muted)] transition-transform ${menu ? "rotate-180" : ""}`} />
+            </button>
+            {menu && <Menu anchored items={POOLS} onClose={() => setMenu(false)} onPick={(p) => onPick(p.index)} render={poolRow} />}
+          </div>
+          <div className="mt-1.5 text-[12px] text-[var(--muted)]">Pick a pair to see its price.</div>
+        </section>
+        <section aria-disabled className="opacity-60">
+          <div className="mb-2 flex items-center justify-between">
+            <div className="label">Price range</div>
+            <div className="flex gap-1">
+              {["±2%", "±5%", "±15%", "Full"].map((x) => (
+                <button key={x} className="chip" disabled>
+                  {x}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            {blank("Low price")}
+            {blank("High price")}
+          </div>
+        </section>
+        <section aria-disabled className="flex flex-col gap-1.5 opacity-60">
+          <div className="label mb-0.5">Deposit</div>
+          {[0, 1].map((i) => (
+            <div key={i} className="rounded-[12px] bg-[var(--paper)] p-4 text-[30px] font-medium text-[var(--muted2)] shadow-[inset_0_0_0_1px_var(--line2)]">
+              0
+            </div>
+          ))}
+        </section>
+        <button className="btn btn-dark w-full !rounded-[14px] !py-3.5 !text-[15px]" disabled>
+          Choose a pair first
+        </button>
+      </div>
+    </Stage>
+  );
+}
+
+function Form({ pool, onPool }: { pool: Pool; onPool: (index: number) => void }) {
   const router = useRouter();
   const { open: connect } = useAppKit();
   const { address, isConnected } = useAccount();
   const client = usePublicClient({ chainId: CHAIN_ID }) as PublicClient;
-  const [poolIndex, setPoolIndex] = useState(POOLS[0].index);
-  const pool = poolByIndex(poolIndex)!;
+  const poolIndex = pool.index;
   const [poolMenu, setPoolMenu] = useState(false);
 
   const { data: state } = useReadContract({ chainId: CHAIN_ID, address: CORE.ruleBook, abi: ruleBookAbi, functionName: "poolState", args: [poolIndex], query: { refetchInterval: 15_000 } });
@@ -159,10 +242,7 @@ export default function AddLiquidity() {
   const ruleCheck = hasRules ? validate(pool, rules, [tl, tu]) : null;
   const ruleProblem = ruleCheck && !isValid(ruleCheck) ? allErrors(ruleCheck)[0] : null;
   const [quick, setQuick] = useState<string | null>(null);
-  useEffect(() => {
-    setRules(emptyRules());
-    setQuick(null);
-  }, [poolIndex]);
+  const [cond, setCond] = useState(false);
   /** A one-tap strategy for this pair and range; null where it makes no sense (leaving a full range, say). */
   const quickRules = (id: string) => {
     const t = ticks && TEMPLATES.find((x) => x.id === id)?.build(pool, price, ticks);
@@ -171,6 +251,10 @@ export default function AddLiquidity() {
   const pickQuick = (id: string | null) => {
     setQuick(id);
     setRules((id && quickRules(id)) || emptyRules());
+  };
+  const detach = () => {
+    setCond(false);
+    pickQuick(null);
   };
 
   // ---------------- what its runs cost, and the limit the user signs
@@ -244,20 +328,10 @@ export default function AddLiquidity() {
     );
 
   return (
-    <div className="mx-auto flex max-w-[520px] flex-col gap-3 px-4 py-8 lg:max-w-[1080px]">
-      <div className="mb-2 flex items-end justify-between">
-        <div>
-          <h1 className="page-h sm">New position</h1>
-        </div>
-        <button className="text-[13px] text-[var(--muted)] hover:text-[var(--ink)]" onClick={() => router.push("/pool")}>
-          Cancel
-        </button>
-      </div>
-
-      {/* one column on a phone (pair, range, strategy, deposit, button); two on a wide screen: the position on the left, its strategy and the button on the right */}
-      <div className="card newpos p-5 lg:p-7">
-        {/* pool */}
-        <section className="np-pair">
+    <Stage open={cond}>
+      {/* the position, as on Uniswap: pair, range, deposit; then, if wanted, a condition for while you are away */}
+      <div className="card np-card flex flex-col gap-4 p-5">
+        <section>
           <div className="label mb-2">Pair</div>
           <div className="relative">
             <button
@@ -276,13 +350,8 @@ export default function AddLiquidity() {
                 current={pool}
                 onClose={() => setPoolMenu(false)}
                 onPick={(p) => {
-                  if (p.index !== pool.index) {
-                    setPoolIndex(p.index);
-                    setPreset("5");
-                    setTyped({ base: "", quote: "" });
-                    setOwn(false);
-                  }
                   setPoolMenu(false);
+                  if (p.index !== pool.index) onPool(p.index);
                 }}
                 render={poolRow}
               />
@@ -297,7 +366,7 @@ export default function AddLiquidity() {
         </section>
 
         {/* range */}
-        <section className="np-range">
+        <section>
           <div className="mb-2 flex items-center justify-between">
             <div className="label">Price range</div>
             <div className="flex gap-1">
@@ -321,32 +390,8 @@ export default function AddLiquidity() {
           </div>
         </section>
 
-        {/* the strategy: the point of Alucard, so on a phone it comes before the deposit. One tap, or the editor for more. */}
-        <section className="np-strat">
-          <div className="mb-2 flex items-baseline justify-between gap-3">
-            <div className="label">While you are away</div>
-            <span className="text-[12px] text-[var(--muted)]">Optional · change it any time</span>
-          </div>
-          <div className="grid grid-cols-2 gap-1.5" role="radiogroup" aria-label="What happens while you are away">
-            <Choice on={!hasRules} name="Nothing" text="Just the position" onPick={() => pickQuick(null)} />
-            {QUICK.map((id) => {
-              const tpl = TEMPLATES.find((x) => x.id === id)!;
-              const fits = !!quickRules(id);
-              return <Choice key={id} on={quick === id} name={inPool(pool, tpl.name)} text={fits ? inPool(pool, tpl.short) : "Not for this range"} disabled={!fits} onPick={() => pickQuick(id)} />;
-            })}
-            <Choice
-              on={hasRules && quick === null}
-              name={hasRules && quick === null ? "Your own" : "More, or your own"}
-              text={hasRules && quick === null ? "Open it to change it" : "Templates, or build it"}
-              icon
-              disabled={!ticks}
-              onPick={() => setEditor(true)}
-            />
-          </div>
-        </section>
-
         {/* amounts */}
-        <section className="np-dep flex flex-col gap-1.5">
+        <section className="flex flex-col gap-1.5">
           <div className="mb-0.5 flex items-center justify-between">
             <div className="label">Deposit</div>
             {(broke || short) && (
@@ -399,49 +444,96 @@ export default function AddLiquidity() {
           )}
         </section>
 
-        {/* what the chosen strategy does, next to the button that opens it */}
-        <div className="np-act flex flex-col gap-3">
-          {hasRules && (
-            <div className="flex flex-col gap-1 rounded-[12px] bg-[var(--line2)] p-3" aria-live="polite">
-              {LANES.map((lane) => {
-                const text = describeLane(pool, lane, rules[lane], rules.plan);
-                const back = rules.plan && has(rules[lane], "move") ? rules.plan.back[backLaneOf(lane)] : null;
-                return text ? (
-                  <div key={lane} className="text-[13px] text-[var(--ink2)]">
-                    <span className={`font-semibold ${lane === "up" ? "text-[var(--sage)]" : "text-[var(--rose)]"}`}>{laneTitle(pool, lane, rules[lane])}: </span>
-                    {atPrices(pool, text, [lo, hi])}
-                    {back?.trigger && ` It comes back when ${whenClause(pool, backLaneOf(lane), back)}.`}
-                  </div>
-                ) : null;
-              })}
-              {quick && (
-                <button className="self-start text-[12.5px] font-medium text-[var(--ink)] underline decoration-[var(--line)] underline-offset-4 hover:decoration-[var(--glow)]" onClick={() => setEditor(true)}>
-                  Adjust it
-                </button>
-              )}
-              {ruleProblem ? (
-                <div className="text-[12px] text-[var(--amber)]">⚠ {ruleProblem}</div>
-              ) : (
-                <details className="mt-0.5 text-[12.5px] leading-relaxed text-[var(--muted)]">
-                  <summary className="cursor-pointer">
-                    <Fuel className="mr-1 inline h-3.5 w-3.5" />
-                    It costs nothing until it runs
-                  </summary>
-                  Then it costs its gas, {cost.data === undefined ? "…" : `about ${usd(cost.data)} today`} and never over {usd(maxCost)}, plus our fee: {FEE_TEXT}. Both are taken from what it moves.
-                </details>
-              )}
+        {/* a condition for while you are away: optional, and only once a pair is set */}
+        <button className="attach" data-on={cond} aria-expanded={cond} aria-controls="np-panel" disabled={!ticks} onClick={() => (cond ? detach() : setCond(true))}>
+          <span className="build-icon">
+            <ShieldCheck className="h-4 w-4" />
+          </span>
+          <span className="min-w-0">
+            <span className="block text-[13.5px] font-medium text-[var(--ink)]">{cond ? "Condition" : "Attach a condition"}</span>
+            <span className="block text-[12px] leading-snug text-[var(--muted)]">
+              {!cond ? "Stop loss, take profit, trailing stop or your own: it runs while you are away" : hasRules ? (quick ? inPool(pool, TEMPLATES.find((x) => x.id === quick)!.name) : "Your own strategy") : "Pick one"}
+            </span>
+          </span>
+          <Plus className="attach-x ml-auto h-4 w-4 shrink-0 text-[var(--muted)]" aria-label={cond ? "Remove the condition" : undefined} />
+        </button>
+
+        {/* while you are away: beside the card on a wide screen, under the button above on a phone */}
+        <div className="np-panel" id="np-panel" data-open={cond} inert={!cond}>
+          <div className="np-panel-in">
+            <div className="mb-2 flex items-baseline justify-between gap-3">
+              <div className="label">While you are away</div>
+              <span className="text-[12px] text-[var(--muted)]">Change it any time</span>
             </div>
-          )}
-          <button
-            className="btn btn-dark w-full !rounded-[14px] !py-3.5 !text-[15px]"
-            disabled={isConnected && (!m || short || tx.state.busy || tooSmall || !!ruleProblem)}
-            onClick={isConnected ? submit : () => connect()}
-          >
-            {tx.state.busy ? (tx.state.list && tx.state.list.asks.length > 1 ? `Step ${tx.state.list.at + 1} of ${tx.state.list.asks.length}` : tx.state.message) : buttonText}
-          </button>
-          {tx.state.busy ? <AskList list={tx.state.list} /> : <TxLine state={tx.state} />}
-          {!tx.state.busy && opened === null && asks.data && m && !short && !tooSmall && !ruleProblem && <AskPreview asks={asks.data} />}
+            <div className="grid grid-cols-2 gap-1.5" role="radiogroup" aria-label="What happens while you are away">
+              {QUICK.map((id, i) => {
+                const tpl = TEMPLATES.find((x) => x.id === id)!;
+                const fits = !!quickRules(id);
+                return <Choice key={id} i={i} on={quick === id} name={inPool(pool, tpl.name)} text={fits ? inPool(pool, tpl.short) : "Not for this range"} disabled={!fits} onPick={() => pickQuick(id)} />;
+              })}
+            </div>
+            {/* building your own is a different thing from a one-tap choice: it opens the builder */}
+            <div className="np-or" aria-hidden>
+              or
+            </div>
+            <button className="build stag" style={{ "--i": 4 } as React.CSSProperties} data-on={hasRules && quick === null} disabled={!ticks} onClick={() => setEditor(true)}>
+              <span className="build-icon">
+                <Workflow className="h-4 w-4" />
+              </span>
+              <span className="min-w-0">
+                <span className="block text-[13.5px] font-medium text-[var(--ink)]">{hasRules && quick === null ? "Your own strategy" : "Build your own strategy"}</span>
+                <span className="block text-[12px] leading-snug text-[var(--muted)]">
+                  {hasRules && quick === null ? "Open the builder to change it" : `Your own conditions for each side, one of ${TEMPLATES.length} templates, or ask Alucard`}
+                </span>
+              </span>
+              <ChevronRight className="ml-auto h-4 w-4 shrink-0 text-[var(--muted)]" />
+            </button>
+            <div className="mt-3">
+              {hasRules && (
+                <div className="flex flex-col gap-1 rounded-[12px] bg-[var(--line2)] p-3" aria-live="polite">
+                  {LANES.map((lane) => {
+                    const text = describeLane(pool, lane, rules[lane], rules.plan);
+                    const back = rules.plan && has(rules[lane], "move") ? rules.plan.back[backLaneOf(lane)] : null;
+                    return text ? (
+                      <div key={lane} className="text-[13px] text-[var(--ink2)]">
+                        <span className={`font-semibold ${lane === "up" ? "text-[var(--sage)]" : "text-[var(--rose)]"}`}>{laneTitle(pool, lane, rules[lane])}: </span>
+                        {atPrices(pool, text, [lo, hi])}
+                        {back?.trigger && ` It comes back when ${whenClause(pool, backLaneOf(lane), back)}.`}
+                      </div>
+                    ) : null;
+                  })}
+                  {quick && (
+                    <button className="self-start text-[12.5px] font-medium text-[var(--ink)] underline decoration-[var(--line)] underline-offset-4 hover:decoration-[var(--glow)]" onClick={() => setEditor(true)}>
+                      Adjust it
+                    </button>
+                  )}
+                  {ruleProblem ? (
+                    <div className="text-[12px] text-[var(--amber)]">⚠ {ruleProblem}</div>
+                  ) : (
+                    <details className="mt-0.5 text-[12.5px] leading-relaxed text-[var(--muted)]">
+                      <summary className="cursor-pointer">
+                        <Fuel className="mr-1 inline h-3.5 w-3.5" />
+                        It costs nothing until it runs
+                      </summary>
+                      Then it costs its gas, {cost.data === undefined ? "…" : `about ${usd(cost.data)} today`} and never over {usd(maxCost)}, plus our fee: {FEE_TEXT}. Both are taken from what it moves.
+                    </details>
+                  )}
+                </div>
+              )}
+              {!hasRules && <p className="text-[12.5px] text-[var(--muted)]">Pick one to see exactly what it does.</p>}
+            </div>
+          </div>
         </div>
+
+        <button
+          className="btn btn-dark w-full !rounded-[14px] !py-3.5 !text-[15px]"
+          disabled={isConnected && (!m || short || tx.state.busy || tooSmall || !!ruleProblem)}
+          onClick={isConnected ? submit : () => connect()}
+        >
+          {tx.state.busy ? (tx.state.list && tx.state.list.asks.length > 1 ? `Step ${tx.state.list.at + 1} of ${tx.state.list.asks.length}` : tx.state.message) : buttonText}
+        </button>
+        {tx.state.busy ? <AskList list={tx.state.list} /> : <TxLine state={tx.state} />}
+        {!tx.state.busy && opened === null && asks.data && m && !short && !tooSmall && !ruleProblem && <AskPreview asks={asks.data} />}
       </div>
 
       {editor && (
@@ -465,7 +557,7 @@ export default function AddLiquidity() {
           }}
         />
       )}
-    </div>
+    </Stage>
   );
 }
 
@@ -510,13 +602,10 @@ function trim(n: number) {
 }
 
 /** One choice of what happens while the owner is away: its name, and what it does in a few words. */
-function Choice({ on, name, text, disabled, icon, onPick }: { on: boolean; name: string; text: string; disabled?: boolean; icon?: boolean; onPick: () => void }) {
+function Choice({ on, name, text, disabled, i, onPick }: { on: boolean; name: string; text: string; disabled?: boolean; i: number; onPick: () => void }) {
   return (
-    <button role="radio" aria-checked={on} className="choice" data-on={on} disabled={disabled} onClick={onPick}>
-      <span className="flex items-center gap-1 text-[13px] font-medium text-[var(--ink)]">
-        {icon && <Pencil className="h-3 w-3" />}
-        {name}
-      </span>
+    <button role="radio" aria-checked={on} className="choice stag" style={{ "--i": i } as React.CSSProperties} data-on={on} disabled={disabled} onClick={onPick}>
+      <span className="text-[13px] font-medium text-[var(--ink)]">{name}</span>
       <span className="text-[12px] leading-snug text-[var(--muted)]">{text}</span>
     </button>
   );

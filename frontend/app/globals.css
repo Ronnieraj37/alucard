@@ -341,21 +341,57 @@ a > .row:hover, button.row:hover{ background: rgba(255, 255, 255, 0.04); }
 .choice:disabled{ opacity: 0.45; cursor: not-allowed; }
 .choice:focus-visible{ outline: 2px solid var(--glow); outline-offset: 2px; }
 
+/* "or", between the one-tap strategies and building your own */
+.np-or{ display: flex; align-items: center; gap: 10px; margin: 12px 0; font-size: 11.5px; color: var(--muted2); }
+.np-or::before, .np-or::after{ content: ""; flex: 1; border-top: 1px solid var(--line2); }
+
+/* building your own: a different kind of choice, so it looks like one (an action that opens the builder) */
+.build{ display: flex; width: 100%; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 12px; text-align: left; border: 1px dashed rgba(247, 168, 207, 0.4); background: rgba(247, 168, 207, 0.035); transition: background-color 0.15s, border-color 0.15s; }
+.build:hover:not(:disabled){ background: rgba(247, 168, 207, 0.08); border-color: rgba(247, 168, 207, 0.65); }
+.build[data-on="true"]{ border-style: solid; border-color: rgba(247, 168, 207, 0.6); background: rgba(255, 255, 255, 0.08); }
+.build:disabled{ opacity: 0.45; cursor: not-allowed; }
+.build:focus-visible{ outline: 2px solid var(--glow); outline-offset: 2px; }
+.build-icon{ display: grid; place-items: center; width: 34px; height: 34px; flex-shrink: 0; border-radius: 10px; color: #f7a8cf; background: rgba(247, 168, 207, 0.12); }
+
+/* attaching a condition to the position: a switch that opens the panel; its + turns into a × */
+.attach{ display: flex; width: 100%; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 12px; text-align: left; box-shadow: inset 0 0 0 1px var(--line2); transition: background-color 0.2s, box-shadow 0.2s; }
+.attach:hover:not(:disabled){ background: rgba(255, 255, 255, 0.04); box-shadow: inset 0 0 0 1px var(--line); }
+.attach[data-on="true"]{ background: rgba(247, 168, 207, 0.06); box-shadow: inset 0 0 0 1px rgba(247, 168, 207, 0.5); }
+.attach:disabled{ opacity: 0.45; cursor: not-allowed; }
+.attach:focus-visible{ outline: 2px solid var(--glow); outline-offset: 2px; }
+.attach-x{ transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1); }
+.attach[data-on="true"] .attach-x{ transform: rotate(45deg); }
+
+/* New position. A phone: one column, and the panel for a condition opens inside the card, under its switch.
+   A wide screen: the card stays as it is and the page widens to put the panel beside it. */
+.np-wrap{ width: 100%; max-width: 520px; margin: 0 auto; padding: 20px 16px 32px; }
+.np-stage{ position: relative; }
+.np-panel{ display: grid; grid-template-rows: 0fr; margin-top: -16px; opacity: 0; visibility: hidden; transition: grid-template-rows 0.45s cubic-bezier(0.22, 1, 0.36, 1), margin-top 0.45s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.3s, visibility 0s 0.45s; }
+.np-panel[data-open="true"]{ grid-template-rows: 1fr; margin-top: 0; opacity: 1; visibility: visible; transition-delay: 0s; }
+.np-panel-in{ min-height: 0; overflow: hidden; padding: 2px; }
+@media (min-width: 1024px){
+  /* the panel waits off to the side, clipped, and is uncovered as the page widens */
+  .np-wrap{ max-width: 512px; overflow-x: clip; transition: max-width 0.55s cubic-bezier(0.22, 1, 0.36, 1); }
+  .np-wrap[data-open="true"]{ max-width: 1008px; }
+  .np-card{ width: 480px; }
+  .np-panel{ position: absolute; top: 0; left: 496px; width: 480px; margin: 0; grid-template-rows: 1fr; padding: 20px; border-radius: var(--r-lg); background: var(--white); border: 1px solid var(--line);
+    transform: translateX(-28px); transition: opacity 0.35s ease-out 0.12s, transform 0.55s cubic-bezier(0.22, 1, 0.36, 1) 0.08s, visibility 0s 0.6s; pointer-events: none; }
+  .np-panel[data-open="true"]{ transform: none; pointer-events: auto; transition: opacity 0.35s ease-out 0.12s, transform 0.55s cubic-bezier(0.22, 1, 0.36, 1) 0.08s, visibility 0s; }
+  .np-panel[data-open="false"]{ transition-delay: 0s; transition-duration: 0.2s; }
+  .np-panel-in{ overflow: visible; padding: 0; }
+}
+/* the choices arrive one after another as the panel opens */
+.np-panel[data-open="true"] .stag{ animation: np-rise 0.45s cubic-bezier(0.22, 1, 0.36, 1) both; animation-delay: calc(0.18s + var(--i, 0) * 0.05s); }
+@keyframes np-rise{ from{ opacity: 0; transform: translateY(8px); } }
+@media (prefers-reduced-motion: reduce){
+  .np-wrap, .np-panel, .attach-x{ transition: none !important; }
+  .np-panel[data-open="true"] .stag{ animation: none; }
+}
+
 /* a list that opens in place, under its button */
 .pop{ border-radius: 12px; background: #0a0c24; box-shadow: inset 0 0 0 1px var(--line), 0 24px 48px -20px rgba(0, 0, 0, 0.9); animation: menu-in 0.12s ease-out; }
 
-/* the new-position form. A phone reads it top to bottom: pair, range, strategy, deposit, button.
-   A wide screen shows it all at once: the position (pair, range, deposit) on the left; the strategy, what it does and the button on the right. */
-.newpos{ display: flex; flex-direction: column; gap: 20px; }
-@media (min-width: 1024px){
-  .newpos{ display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto auto 1fr; column-gap: 56px; row-gap: 24px; align-items: start; }
-  .newpos::before{ content: ""; grid-area: 1 / 2 / 4 / 3; margin-left: -28px; height: 100%; border-left: 1px solid var(--line2); pointer-events: none; }
-  .np-pair{ grid-area: 1 / 1; }
-  .np-range{ grid-area: 2 / 1; }
-  .np-dep{ grid-area: 3 / 1; }
-  .np-strat{ grid-area: 1 / 2 / 3 / 3; }
-  .np-act{ grid-area: 3 / 2; align-self: end; }
-}
+
 @media (pointer: coarse){ .chip.tap{ min-height: 42px; padding: 8px 14px; } }
 
 /* what the wallet asks for, one line each */
