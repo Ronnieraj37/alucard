@@ -29,8 +29,8 @@ import {Scanner} from "../src/lens/Scanner.sol";
 /// mismatch stops it. After deploying it checks the price list prices ETH like Chainlink, with the sequencer and L1 fee
 /// oracle set (the testnet script sets neither: they do not exist there).
 ///   TREASURY=0x... PRICES_OWNER=0x... forge script script/DeployBase.s.sol --rpc-url base --broadcast --verify
-/// TREASURY has no default here: protocol fees go there for good. PRICES_OWNER (a multisig) is offered the price list,
-/// and takes it with acceptOwnership(). Every address below was read on Base on 2026-12-13.
+/// Neither has a default here: protocol fees go to TREASURY for good, and PRICES_OWNER (a multisig) is offered the price
+/// list, and takes it with acceptOwnership(). Every address below was read on Base on 2026-12-13.
 contract DeployBase is Script {
     using PoolIdLibrary for PoolKey;
     using StateLibrary for IPoolManager;
@@ -103,6 +103,8 @@ contract DeployBase is Script {
         require(block.chainid == BASE, "not Base");
         address treasury = vm.envAddress("TREASURY");
         require(treasury != address(0), "TREASURY is zero");
+        address owner = vm.envAddress("PRICES_OWNER");
+        require(owner != address(0), "PRICES_OWNER is zero");
         pm = IPoolManager(AddressConstants.getPoolManagerAddress(BASE));
         IPositionManager posm = IPositionManager(AddressConstants.getPositionManagerAddress(BASE));
         require(address(posm.poolManager()) == address(pm), "PositionManager is not on this PoolManager");
@@ -122,9 +124,7 @@ contract DeployBase is Script {
         book = new RuleBook(pm, prices);
         Autopilot pilot = new Autopilot(posm, book, treasury, MIN_POSITION);
         Scanner scanner = new Scanner();
-        // the price list's owner can only list tokens not yet listed: on a mainnet, a multisig (it accepts later)
-        address owner = vm.envOr("PRICES_OWNER", address(0));
-        if (owner != address(0)) prices.transferOwnership(owner);
+        prices.transferOwnership(owner); // it can only add tokens; it accepts later
         for (uint256 i; i < list.length; ++i) {
             for (uint256 k = i + 1; k < list.length; ++k) {
                 _registerPools(list[i], list[k]);

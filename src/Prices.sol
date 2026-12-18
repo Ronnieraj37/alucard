@@ -134,7 +134,7 @@ contract Prices is IPrices {
         if (run == Run.Exit) units = GAS_EXIT;
         else if (run == Run.ExitAndSell) units = GAS_SELL;
         else if (run == Run.Reinvest) units = GAS_REINVEST;
-        else if (run == Run.Member) units = GAS_MEMBER + GAS_GROUP / members;
+        else if (run == Run.Member) units = members == 1 ? GAS_EXIT : GAS_MEMBER + GAS_GROUP / members;
         else units = GAS_MOVE;
         units += slots * storageGas;
         if (asks) units += GAS_ASK;
@@ -147,7 +147,8 @@ contract Prices is IPrices {
 
     /// @inheritdoc IPrices
     function measureStorage() public {
-        bytes32 slot = keccak256(abi.encode(address(this), ++_measured)); // never written before
+        // never written before, and never a slot of `feeds`: a mapping's slots hash two words, this hashes a string too
+        bytes32 slot = keccak256(abi.encode("Prices.measureStorage", ++_measured));
         uint256 used;
         // nothing between the two readings but the write itself (and 11 gas of pushes)
         assembly ("memory-safe") {

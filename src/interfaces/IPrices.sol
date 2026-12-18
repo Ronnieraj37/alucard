@@ -105,7 +105,7 @@ interface IPrices {
     /// @notice The gas a run is paid for: fixed amounts, so a runner cannot raise them and doing better pays
     /// @param run what it does
     /// @param asks whether it asks the owner's own condition contract
-    /// @param members how many exits share the transaction (1 = it is alone)
+    /// @param members how many exits share the transaction (1 = it is alone: a group of one is paid as a plain exit)
     function runGas(Run run, bool asks, uint256 members) external view returns (uint256);
 
     /// @notice What that gas costs now, with the runner's margin, in USD with 8 decimals

@@ -111,4 +111,48 @@ contract FairnessTest is AutopilotFixture {
         nft.approve(address(pilot), id);
         _attachFails(alice, id, c);
     }
+
+    /// @dev Alice lets a helper manage one small position (Uniswap's approval of a single NFT), and Autopilot all of hers.
+    /// The helper must not reach her other positions through us: a rule on the small one that names a big one as its second
+    /// position would bring the big one's money into the one the helper controls.
+    function test_aHelperOfOnePosition_cannotReachAnother() public {
+        address helper = makeAddr("helper");
+        uint256 big = _plain(alice, home, -600, 600, 10 * L);
+        uint256 small = _plain(alice, home, -240, 240, L);
+        vm.startPrank(alice);
+        nft.setApprovalForAll(address(pilot), true);
+        nft.approve(helper, small);
+        vm.stopPrank();
+
+        IAutopilot.Config memory c = _config(_moveAt(1000, false, false, false), 0);
+        c.legs = 2;
+        c.parkId = big;
+        c.awayLower = _moveAt(1000, false, false, false);
+        _attachFails(helper, small, c);
+        assertEq(_liq(big), 10 * L);
+
+        // the same rule is hers to set, once nobody else is approved for the small one
+        vm.prank(alice);
+        nft.approve(address(0), small);
+        vm.prank(alice);
+        INotifier(address(positionManager)).subscribe(small, address(pilot), abi.encode(c));
+        assertTrue(_hasRule(small));
+    }
+
+    /// @dev What the helper is allowed stays allowed: a rule about the small position alone.
+    function test_aHelperOfOnePosition_canSetARuleOnThatOne() public {
+        address helper = makeAddr("helper");
+        uint256 small = _plain(alice, home, -240, 240, L);
+        vm.startPrank(alice);
+        nft.setApprovalForAll(address(pilot), true);
+        nft.approve(helper, small);
+        vm.stopPrank();
+        bytes memory data = abi.encode(_config(_exitAt(-300, false, false), 0));
+        vm.prank(helper);
+        INotifier(address(positionManager)).subscribe(small, address(pilot), data);
+        _go(home, -400);
+        uint256 before = c0.balanceOf(alice);
+        pilot.run(small, false, helper);
+        assertGt(c0.balanceOf(alice), before, "the money goes to the owner");
+    }
 }

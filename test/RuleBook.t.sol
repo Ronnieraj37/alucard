@@ -102,5 +102,124 @@ contract RuleBookTest is AutopilotFixture {
             book.checkSide(word, true, homeIndex, OrderState.LEG_RANGE, false);
         }
     }
-}
 
+    // ------------------------------------------------------------------ pools
+
+    /// @notice A pool with a token nobody listed is refused, also after a stranger measured storage: that once listed the
+    /// price list's own address, and one rule reading such a pool made every keeper's scan of that page fail.
+    function test_aPoolOfAnUnlistedToken_isRefused_evenAfterMeasuring() public {
+        vm.prank(bob);
+        prices.measureStorage();
+        Currency fake = Currency.wrap(address(prices));
+        (Currency a, Currency b) = fake < c0 ? (fake, c0) : (c0, fake);
+        PoolKey memory k = PoolKey(a, b, 3000, 60, IHooks(address(0)));
+        poolManager.initialize(k, Constants.SQRT_PRICE_1_1);
+        vm.expectRevert(IRuleBook.TokenNotAllowed.selector);
+        book.registerPool(k);
+    }
+
+    function test_aPoolThatDoesNotExist_isRefused() public {
+        vm.expectRevert(IRuleBook.UnknownPool.selector);
+        book.registerPool(PoolKey(c0, c1, 500, 10, IHooks(address(0))));
+    }
+
+    /// @notice A pool with a hook is refused until the price list's owner, and nobody else, allows that hook.
+    function test_onlyThePriceListsOwner_allowsAHook() public {
+        address hook = 0xabc0000000000000000000000000000000000000; // no permission bits: never called
+        PoolKey memory k = PoolKey(c0, c1, 0x800000, 60, IHooks(hook)); // a hook with no flags needs a dynamic fee
+        poolManager.initialize(k, Constants.SQRT_PRICE_1_1);
+        vm.expectRevert(IRuleBook.PoolNotAllowed.selector);
+        book.registerPool(k);
+        vm.prank(bob);
+        vm.expectRevert(IRuleBook.NotOwner.selector);
+        book.allowHook(hook);
+        book.allowHook(hook);
+        assertGt(book.registerPool(k), 0);
+    }
+
+    function test_poolState_isUniswaps() public {
+        _go(home, 777);
+        (uint160 p, int24 tick, uint128 liq) = book.poolState(homeIndex);
+        (uint160 p0, int24 t0,,) = poolManager.getSlot0(home.toId());
+        assertEq(p, p0);
+        assertEq(tick, t0);
+        assertEq(liq, poolManager.getLiquidity(home.toId()));
+    }
+
+    // ------------------------------------------------------------------ fees as a condition
+
+    /// @dev Trades up and down through the range: about 0.3% of the position in fees each time.
+    function _trade(uint256 times) internal {
+        for (uint256 i; i < times; ++i) {
+            _push(home, 239);
+            _push(home, 0);
+        }
+    }
+
+    /// @dev An exit of everything on one condition about the fees.
+    function _exitOnFees(uint8 checker, int24 bps) internal view returns (uint256) {
+        OrderState.Side memory s = book.decode(_exitAt(1, false, false));
+        s.checker = checker;
+        s.value = bps;
+        return book.encode(s);
+    }
+
+    /// @notice The fees a condition reads are the fees Uniswap pays out: two $1 tokens, so amounts are dollars.
+    function testFuzz_feeBps_isWhatUniswapPays(uint256 times) public {
+        uint256 id = _plain(alice, home, -240, 240, 10_000e18);
+        _trade(bound(times, 1, 8));
+        (bool ok, uint256 bps) = book.feeBps(address(positionManager), id, homeIndex, -240, 240);
+        assertTrue(ok);
+
+        uint256 b0 = c0.balanceOf(alice);
+        uint256 b1 = c1.balanceOf(alice);
+        _takeOut(id, 0);
+        uint256 fees = c0.balanceOf(alice) - b0 + c1.balanceOf(alice) - b1;
+        b0 = c0.balanceOf(alice);
+        b1 = c1.balanceOf(alice);
+        _takeOut(id, 10_000e18);
+        uint256 value = c0.balanceOf(alice) - b0 + c1.balanceOf(alice) - b1;
+        assertGt(fees, 0);
+        assertApproxEqAbs(bps, fees * 10_000 / value, 1);
+
+        (ok,) = book.feeBps(address(positionManager), id, homeIndex, -240, 240);
+        assertFalse(ok, "an empty position has no rate");
+    }
+
+    function _takeOut(uint256 id, uint256 liquidity) internal {
+        bytes[] memory p = new bytes[](2);
+        p[0] = abi.encode(id, liquidity, uint128(0), uint128(0), bytes(""));
+        p[1] = abi.encode(home.currency0, home.currency1, alice);
+        vm.prank(alice);
+        positionManager.modifyLiquidities(
+            abi.encode(abi.encodePacked(uint8(Actions.DECREASE_LIQUIDITY), uint8(Actions.TAKE_PAIR)), p),
+            vm.getBlockTimestamp()
+        );
+    }
+
+    /// @notice "When it has earned 1%": waits while it has earned less, then runs.
+    function test_feesEarned_runsOnceTheyReachTheLevel() public {
+        uint256 id = _open(alice, home, -240, 240, 10_000e18, _config(0, _exitOnFees(OrderState.CHECK_FEES, 100)));
+        _wait(5 minutes);
+        _trade(1);
+        assertEq(pilot.whyNot(id, true), IAutopilot.ConditionNotMet.selector, "0.3% is not 1%");
+        _trade(4);
+        assertEq(pilot.whyNot(id, true), bytes4(0));
+        pilot.run(id, true, runner);
+        assertEq(_liq(id), 0);
+    }
+
+    /// @notice "When it earns under 10% a year": not judged in the first hour, not while it earns more, then runs.
+    function test_earnsTooLittle_isJudgedAfterAnHour() public {
+        uint256 id = _open(alice, home, -240, 240, 10_000e18, _config(_exitOnFees(OrderState.CHECK_APR, 1000), 0));
+        _wait(59 minutes);
+        assertEq(pilot.whyNot(id, false), IAutopilot.ConditionNotMet.selector, "too early to say");
+        _trade(1);
+        _wait(1 days);
+        assertEq(pilot.whyNot(id, false), IAutopilot.ConditionNotMet.selector, "0.3% in a day is over 100% a year");
+        _wait(30 days);
+        assertEq(pilot.whyNot(id, false), bytes4(0), "0.3% in a month is under 4% a year");
+        pilot.run(id, false, runner);
+        assertEq(_liq(id), 0);
+    }
+}

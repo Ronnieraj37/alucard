@@ -787,4 +787,55 @@ contract AutopilotTest is AutopilotFixture {
         vm.expectRevert(IAutopilot.PriceMoved.selector);
         pilot.run(id, false, runner);
     }
+
+    // ------------------------------------------------------------------ refused
+
+    function test_aRuleThatMakesNoSense_isRefused() public {
+        uint256 id = _plain(alice, home, -240, 240, L);
+        IAutopilot.Config memory good = _config(_exitAt(-300, false, false), 0);
+        IAutopilot.Config memory c = abi.decode(abi.encode(good), (IAutopilot.Config));
+        c.slippage = 0;
+        _refused(id, c);
+        c.slippage = 101;
+        _refused(id, c);
+        c = abi.decode(abi.encode(good), (IAutopilot.Config));
+        c.maxCostCents = 0; // nobody could ever be paid to run it
+        _refused(id, c);
+        c = abi.decode(abi.encode(good), (IAutopilot.Config));
+        c.legs = 3;
+        _refused(id, c);
+        c = abi.decode(abi.encode(good), (IAutopilot.Config));
+        c.expiry = uint32(vm.getBlockTimestamp()); // over before it starts
+        _refused(id, c);
+        c = abi.decode(abi.encode(good), (IAutopilot.Config));
+        c.condition = makeAddr("not a contract");
+        _refused(id, c);
+        c = abi.decode(abi.encode(good), (IAutopilot.Config));
+        c.parkId = id + 1; // a second position the rule never uses
+        _refused(id, c);
+        _attach(alice, id, good);
+    }
+
+    /// @dev Approved and with every other field right, so the field under test is the only reason.
+    function _refused(uint256 id, IAutopilot.Config memory c) internal {
+        vm.prank(alice);
+        nft.approve(address(pilot), id);
+        _attachFails(alice, id, c);
+    }
+
+    /// @dev While its money is away a rule cannot be replaced (the new one would not know where the money is).
+    function test_aRuleCannotBeReplaced_whileItsMoneyIsAway() public {
+        uint256 id = _waiting();
+        _go(home, -400);
+        pilot.run(id, false, runner);
+        bytes memory data = abi.encode(_waitingRule());
+        vm.prank(alice);
+        vm.expectRevert(IAutopilot.WhileAway.selector);
+        pilot.setRule(id, data);
+        _go(home, 0);
+        pilot.run(id, true, runner);
+        vm.prank(alice);
+        pilot.setRule(id, data);
+        assertTrue(_hasRule(id));
+    }
 }

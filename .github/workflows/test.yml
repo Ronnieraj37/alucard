@@ -1,34 +1,43 @@
-name: Test Suite
+# Builds the contracts (fails over the 24,576-byte limit), runs every Foundry test and the app's own checks.
+# The Base fork tests need an RPC and skip themselves here; run them by hand (audits/README.md).
+name: test
 
 on:
+  push:
+    branches: [main]
+  pull_request:
   workflow_dispatch:
-  # push:
-  # pull_request:
 
-env:
-  FOUNDRY_PROFILE: ci
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   test:
-    name: Foundry Project
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: recursive
-
-      - name: Install Foundry
-        uses: foundry-rs/foundry-toolchain@v1
+          persist-credentials: false
+      - uses: actions/setup-node@v7
         with:
-          version: stable
-
-      - name: Build
-        run: |
-          forge --version
-          forge build --sizes
-        id: build
-
-      - name: Test
-        run: |
-          forge test -vvv
-        id: test
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: v1.7.1
+      # the parity tests run the app's rule builder and the backtest engine (Autopilot.parity.t.sol, through ffi)
+      - run: npm ci --ignore-scripts
+        working-directory: frontend
+      - run: npm run setup:api
+        working-directory: frontend
+      - run: forge build --sizes src
+      - run: forge test
+      - run: npm run check
+        working-directory: frontend

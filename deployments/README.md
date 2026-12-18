@@ -1,6 +1,7 @@
 # Testnet deployments
 
-**Version 2 is live on Ethereum Sepolia** (deployed 2026-12-14, not audited). `script/Deploy.s.sol` writes
+**Version 2 is live on Ethereum Sepolia** (deployed 2026-12-14, not audited; older than the fixes of 2026-12-18 in
+[`audits/README.md`](../audits/README.md)). `script/Deploy.s.sol` writes
 `<chain>-v2.json` here, and `npm run sync` (in `frontend/`) reads it into the app. How to deploy: [`DEPLOY.md`](../DEPLOY.md).
 
 Version 2 reuses the test tokens (open mint, no value) and the faucet (`drip()` gives every token in one call).

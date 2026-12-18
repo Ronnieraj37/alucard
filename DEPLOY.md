@@ -157,14 +157,16 @@ answer; the sequencer up; token symbols and decimals) and stops on any mismatch;
 like Chainlink. Rehearse it on a fork first, without `--broadcast` (nothing is sent):
 
 ```bash
-TREASURY=0x... OUT_DIR=./deployments/fork forge script script/DeployBase.s.sol --fork-url https://mainnet.base.org
+mkdir -p deployments/fork
+TREASURY=0x... PRICES_OWNER=0x... OUT_DIR=./deployments/fork forge script script/DeployBase.s.sol --fork-url https://mainnet.base.org
 ```
 
 ```bash
 TREASURY=0x... PRICES_OWNER=0x... forge script script/DeployBase.s.sol --rpc-url "$BASE_RPC" --broadcast --slow --verify --private-key "$PRIVATE_KEY"
 ```
 
-`PRICES_OWNER` (a multisig) is then offered the price list and takes it with `acceptOwnership()`.
+`PRICES_OWNER` (a multisig) is then offered the price list and takes it with `acceptOwnership()`. Both addresses are
+required: without them the script stops before it sends anything.
 
 **Which pools.** A pool is registered only if it holds at least `MIN_DEPTH_USD` (default $100,000) within about 1% of
 its price: a shallow pool moves a lot for little money, so a rule there would often wait (the owner's slippage stops it)

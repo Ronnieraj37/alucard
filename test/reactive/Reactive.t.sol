@@ -3,6 +3,7 @@ pragma solidity ^0.8.26;
 
 import {IAutopilot} from "../../src/interfaces/IAutopilot.sol";
 import {IReactiveSystem, LogRecord} from "../../src/interfaces/external/IReactiveNetwork.sol";
+import {OrderState} from "../../src/libraries/OrderState.sol";
 import {ReactiveClock} from "../../src/reactive/ReactiveClock.sol";
 import {ReactiveKeeper} from "../../src/reactive/ReactiveKeeper.sol";
 import {ReactivePayer} from "../../src/reactive/ReactivePayer.sol";
@@ -226,5 +227,19 @@ contract ReactiveTest is AutopilotFixture {
         vm.prank(payee);
         keeper.withdraw();
         assertEq(payee.balance, 0.7 ether);
+    }
+
+    /// A tick also keeps a rule's memory: "only if it lasts" starts counting without anyone else poking.
+    function test_aTick_startsAHold_andRunsItWhenItHasLasted() public {
+        OrderState.Side memory s = book.decode(_exitAt(-300, false, false));
+        s.holdMinutes = 30;
+        uint256 id = _open(alice, home, -240, 240, L, _config(book.encode(s), 0));
+        _go(home, -400);
+        _tick();
+        assertGt(pilot.ruleOf(id).armedLower, 0, "the clock started");
+        assertEq(_liq(id), L, "not yet");
+        _wait(31 minutes);
+        _tick();
+        assertEq(_liq(id), 0);
     }
 }

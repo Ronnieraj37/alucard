@@ -455,7 +455,9 @@ export async function attachCalls(client: PublicClient, o: AttachInput, deadline
   const all = await client.readContract({ address: posm, abi: positionManagerAbi, functionName: "isApprovedForAll", args: [owner, pilot] });
   for (const i of [o.id, ...(parkId ? [parkId] : [])]) {
     const fresh = park && i === parkId;
-    const ok = all || (!fresh && (await client.readContract({ address: posm, abi: positionManagerAbi, functionName: "getApproved", args: [i] })).toLowerCase() === pilot.toLowerCase());
+    const approved = fresh ? ZERO : (await client.readContract({ address: posm, abi: positionManagerAbi, functionName: "getApproved", args: [i] })).toLowerCase();
+    // with a second position, the contract accepts nobody else approved for the first one alone (Steps.checkNeeds)
+    const ok = approved === pilot.toLowerCase() || (all && (approved === ZERO || !parkId || i !== o.id));
     if (!ok) calls.push(posmCall("approve", [pilot, i]));
   }
   // a position has one subscriber at a time: an earlier one (our old rule, or another app) is replaced

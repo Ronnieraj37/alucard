@@ -24,6 +24,7 @@ Solidity 0.8.30, `via_ir`, `optimizer_runs = 1` (for the 24,576-byte limit), Can
 ## What must always hold
 
 1. Only the owner's signature (or someone the owner approved at Uniswap) attaches a rule, and only the owner changes it.
+   Someone approved for one position reaches that one only: never another position of the same owner.
 2. A run sends the owner's money only to: the owner, the owner's own positions, the owner's balance in the PoolManager, the
    treasury (0.15% of an exit, 0.05% of a move or re-range, 2% of fees when only they move, at most $100), and the runner (gas plus 20%,
    within the owner's limit, 10% of what moves, and at most 2% of the fees when only fees move).
@@ -49,6 +50,24 @@ Solidity 0.8.30, `via_ir`, `optimizer_runs = 1` (for the 24,576-byte limit), Can
 - **A user's own condition contract** is not trusted. It only answers yes or no, in a static call with 200,000 gas.
 
 Never to be listed: tokens that take a fee on transfer or change balances by themselves.
+
+## Found and fixed on 2026-12-18 (not deployed yet)
+
+Found in a review with the Krait checklist and AI models (not an audit). The contracts on Sepolia are older and still have
+all three contract problems; they hold test tokens only.
+
+- **Someone approved for one position could take another.** Uniswap lets whoever is approved for a position subscribe it. They could
+  attach a rule naming a second, larger position of the same owner, if Autopilot was approved for that one too (rules that
+  follow the price ask for all positions). The rule then moved its money into the one they control. `Steps.checkNeeds` now refuses a
+  second position while anyone else is approved for the first one alone
+  (`test_aHelperOfOnePosition_cannotReachAnother`).
+- **Anyone could list one fake token.** `Prices.measureStorage` wrote to a slot that, on its second call, was the price
+  list's entry for `Prices` itself. No money was at risk, but a rule on a pool of that token made `Scanner.scan`
+  revert for its whole page. The slot can no longer meet the list
+  (`test_measuringNeverListsAToken`, `test_aPoolOfAnUnlistedToken_isRefused_evenAfterMeasuring`).
+- **A group of one was paid more than a plain exit:** 600,000 gas instead of 480,000, still within the owner's limit
+  (`testFuzz_aGroupNeverPaysMoreThanSingleExits`).
+- **The Base deployment could finish without a multisig** for the price list, if `PRICES_OWNER` was left out. It is required now.
 
 ## Known limits
 
@@ -99,12 +118,15 @@ Accepted for now. Better ideas are welcome.
 - A group's shared gas (`GAS_GROUP`) is divided by the number of ids the runner sent, not by the members that ran. A
   runner who sends ids that are not due is paid less; owners never pay more. Kept on purpose: counting first would cost
   every group a second check of each member. On a layer 2 the posting fee to Ethereum is divided the same way.
+- The person approved for a first position can still do with that position what Uniswap lets them, and Autopilot does not
+  watch for an approval given after a rule with a second position was set: approving someone then shares that rule's money.
+- `RuleBook.mixFor` is no longer used by a run (`MixPlanner` replaced it); it stays because it is part of the interface.
 - A runner is paid 200,000 more gas for a side that asks the owner's own condition contract (what that call may use).
 
 ## Tests
 
 ```bash
-cd frontend && npm install && cd ..
+cd frontend && npm install && npm run setup:api && cd ..
 forge test
 ```
 
@@ -118,12 +140,12 @@ forge test
 | `test/autopilot/Autopilot.utilization.t.sol` | how much of the money a deposit puts in, through cliffs of liquidity, placed on purpose or not, and shallow pools; and its gas |
 | `test/autopilot/Autopilot.deposit.t.sol` | price pushes before money goes back in: what they cost, and that a push past the owner's slippage waits |
 | `test/autopilot/Autopilot.memory.t.sol` | a push cannot move a trailing stop or start or reset a hold |
-| `test/autopilot/Autopilot.fairness.t.sol` | group shares, gas for an owner's condition, the layer 2 posting fee, rules refused when set |
+| `test/autopilot/Autopilot.fairness.t.sol` | group shares, gas for an owner's condition, the layer 2 posting fee, rules refused when set, someone approved for one position cannot reach another |
 | `test/autopilot/Autopilot.fork.t.sol` | a fork of Base mainnet (skipped without `BASE_RPC`) |
 | `test/libraries/OrderState.t.sol` | every packed field, at its limits |
 | `test/libraries/PriceMath.t.sol` | fuzz: amounts never buy back more liquidity, conversions round down, a rebalance sells only what is held |
-| `test/Prices.t.sol` | fuzz: Chainlink's pool tick agrees with its USD values; gas paid at most 3x the base fee; the L1 fee shared once; bad answers are no price |
-| `test/RuleBook.t.sol` | fuzz: swap limits never worse than the slippage from Chainlink or the pool; deposits only near Chainlink; a pushed pool runs nothing; a side that removes nothing can only send the fees out |
+| `test/Prices.t.sol` | fuzz: Chainlink's pool tick agrees with its USD values; gas paid at most 3x the base fee; the L1 fee shared once; bad answers are no price; none while a layer 2's sequencer is down or just back; a group never pays more than single exits; measuring never lists a token; ownership moves in two steps |
+| `test/RuleBook.t.sol` | fuzz: swap limits never worse than the slippage from Chainlink or the pool; deposits only near Chainlink; a pushed pool runs nothing; a side that removes nothing can only send the fees out; the fees a condition reads are what Uniswap pays; which pools and hooks are refused |
 | `test/invariant/Autopilot.invariant.t.sol` | invariants over random sequences of opens (a token pool and an ETH pool), market moves, pushes, runs, groups, pokes, transfers, unsubscribes, revoked approvals and cash-outs, also while a rule's money is away: no owner loses more in a run than its fee, gas and slippage; the Autopilot holds only its fees and held payouts; the PositionManager holds nothing; positions stay with their owners; plain positions are untouched; the rule list is consistent; waiting rules add up to what their owner holds; keepers and the protocol are paid within their caps |
 
 `forge test` runs everything at everyday depth (fuzz 256 runs, invariants 64 sequences of 50 steps). `FOUNDRY_PROFILE=deep forge test` runs 10,000 fuzz runs and 500 invariant sequences of 100 steps.

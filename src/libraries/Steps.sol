@@ -142,6 +142,9 @@ library Steps {
     /// @notice Reverts unless a rule is valid (RuleBook.checkRule) and everything its runs need is in place when it is
     /// set (Autopilot, acting as itself):
     ///  - Autopilot is approved for the position, and for the second one if the rule has one (`legs` 2);
+    ///  - with a second position, nobody else is approved for the first one alone: they could attach this rule, which
+    ///    brings the second position's money into the one they control. Uniswap does not tell us who subscribed, but it
+    ///    keeps one approved address per position, so without another there it was the owner, or an operator for all;
     ///  - a rule that waits in plain tokens (`legs` 1) may put each token a move can leave there in the PoolManager in
     ///    the owner's name and bring it back;
     ///  - the sides of a second position keep the fees with the money and do not read the fee rate: that position is
@@ -160,6 +163,8 @@ library Steps {
         t.book.checkRule(home, away, legs, sides);
         if (!_approved(t.posm, owner, id) || (legs == 2 && !_approved(t.posm, owner, parkId))) revert NotApproved();
         if (legs == 2) {
+            address other = IERC721(address(t.posm)).getApproved(id);
+            if (other != address(0) && other != address(this)) revert NotApproved();
             for (uint256 i = 2; i < 4; ++i) {
                 OrderState.Side memory sd = OrderState.decodeSide(sides[i]);
                 bool apr = sd.checker == OrderState.CHECK_APR
