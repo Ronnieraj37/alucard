@@ -1,7 +1,7 @@
 # The keeper (and, on a testnet, the arbitrage bot), running all day. One container per chain. From frontend/:
 #   docker build -f Dockerfile.bot -t alucard-bot .
 #   docker run -d --restart always -e CHAIN=sepolia -e KEEPER_PRIVATE_KEY -e RPC_URL -p 8790:8790 alucard-bot
-FROM node:22-slim
+FROM node:26-slim
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --ignore-scripts
