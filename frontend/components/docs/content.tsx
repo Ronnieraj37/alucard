@@ -550,14 +550,16 @@ export const SECTIONS: DocSection[] = [
             same to the last unit.
           </li>
           <li>
-            <strong>Each plan</strong> (12: one of each ready-made plan that needs no second pool, and a stop joined with taking profit in steps) is replayed with the
+            <strong>Each plan</strong> (12: one of each ready-made plan that needs no second pool, and a stop joined with taking profit in steps; on a range wider
+            than 50% either side, such as a full range, &ldquo;leaves my range&rdquo; becomes 10% below or above the price it started at) is replayed with the
             same money in the same range, through the same engine as below. Money goes in at the same times as yours; when you took some out, the replay takes the same
             part of everything it has then, so a plan still pays every later step&apos;s gas in full. It pays gas at that day&apos;s base fee, the swaps&apos; costs and
             our fees.
           </li>
           <li>
-            <strong>The fee check</strong>: the same replay without a plan must come within 20% of the fees the position really earned, or no result is shown for that
-            position. A plan that did better by less than that gap is not shown as better.
+            <strong>Fees</strong>: a plan that keeps the position&apos;s range earns from the pool&apos;s own fee counter for that range, so without a plan the replay
+            earns what the position really earned. A plan that moves the range earns an estimate from the pool&apos;s total fees; when that estimate misses the real
+            fees by more than 20%, those plans are left out. A plan that did better by less than these gaps is not shown as better.
           </li>
           <li>
             <strong>The best plan is picked after the fact.</strong> With 12 plans to choose from, one often beats doing nothing on past prices. It shows what a plan

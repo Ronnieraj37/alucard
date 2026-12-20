@@ -15,3 +15,6 @@ export const MIN_POSITION_USD = 10;
 
 /** "0.15% of an exit, 0.05% of a move into another range or pool, 2% of fees put back ($100 at most)" */
 export const FEE_TEXT = `${FEE.exitPct}% of an exit, ${FEE.movePct}% of a move into another range or pool, ${FEE.feesPct}% of fees put back ($${FEE.capUsd} at most)`;
+
+/** Where people reach us. */
+export const CONTACT_X = "https://x.com/alucard_finance";

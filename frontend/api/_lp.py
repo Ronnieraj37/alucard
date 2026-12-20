@@ -262,7 +262,8 @@ def _tokens(net: Net, addresses: set[str]) -> dict[str, dict]:
         r = many(net, [c for a in todo for c in ((a, "95d89b41"), (a, "313ce567"))], [_head(net) - 5])[0]
         for i, a in enumerate(todo):
             sym = "".join(ch for ch in _text(r[2 * i]) if ch.isprintable())[:12] or "?"
-            out[a] = {"symbol": sym, "decimals": int(r[2 * i + 1][:64], 16) if r[2 * i + 1] else 18}
+            dec = int(r[2 * i + 1][:64], 16) if r[2 * i + 1] else None
+            out[a] = {"symbol": sym, "decimals": dec if dec is not None and dec <= 36 else None}  # unknown: not compared
     return out
 
 
@@ -289,6 +290,10 @@ def _describe(net: Net, found: list[dict]) -> list[dict]:
     v3 = [p for p in good if p["v"] == 3]
     for p, h in zip(v3, rpc_all(net, [eth_call(net.factory3, "1698ee82" + ad(p["t0"]) + ad(p["t1"]) + w(p["fee"])) for p in v3])):
         p["pool"] = "0x" + h[-40:]
+    # the spacing from the pool itself: a network can add fee tiers beyond the usual four
+    for p, h in zip(v3, rpc_all(net, [eth_call(p["pool"], "d0c93a7c", p["block"]) for p in v3])):
+        if h and len(h) >= 66:
+            p["spacing"] = s24(int(h[2:66], 16))
     toks = _tokens(net, {p[k] for p in good for k in ("t0", "t1")})
     for p in good:
         p["s0"], p["d0"] = toks[p["t0"]]["symbol"], toks[p["t0"]]["decimals"]
@@ -307,6 +312,8 @@ def base_is0(p: dict) -> bool:
 
 
 def _unsupported(p: dict) -> str | None:
+    if p["d0"] is None or p["d1"] is None:
+        return "One of its tokens does not say how many decimals it has."
     if not _money(p["t0"]) and not _money(p["t1"]):
         return "Neither token is a dollar, ETH or BTC, so it has no reliable dollar price."
     if p["fee"] & 0x800000:
@@ -409,7 +416,8 @@ def life(net: Net, v: int, nid: int, block: int, until: int | None = None) -> di
     if last is None:
         raise Unsupported("It was open for too short a time to compare.")
     is_open = sizes[-1] > 0 and not until  # sent on while open: for this wallet it ended there
-    end = head if is_open else max(c for c in changes if c > coarse[last])
+    # still in it at the last look (open, or sent on while open): it ends there; otherwise at the block it was emptied
+    end = head if sizes[-1] > 0 else max((c for c in changes if c > coarse[last]), default=coarse[min(last + 1, len(coarse) - 1)])
 
     t0, t1 = (int(b["timestamp"], 16) for b in rpc_all(net, [("eth_getBlockByNumber", [hex(q), False]) for q in (block, end)]))
     rows = min(MAX_ROWS, max(MIN_ROWS, (t1 - t0) // 900))  # every 15 minutes while that is possible
@@ -424,10 +432,22 @@ def life(net: Net, v: int, nid: int, block: int, until: int | None = None) -> di
         pid = p["pool"][2:]
         calls = [(net.view4, "c815641c" + pid), (net.view4, "fa6793d5" + pid), (net.view4, "9ec538c8" + pid), (net.view4, "53e9c1fb" + pid + w(p["tl"]) + w(p["tu"]))]
     calls += [_size_call(net, p), (net.eth_usd, "50d25bcd"), (net.btc_usd, "50d25bcd"), (MULTICALL, "0f28c97d")]
-    got = many(net, calls, blocks)
+    got = dict(zip(blocks, many(net, calls, blocks)))
+    # a change of size between two of these rows that the first search missed (money in and out again between two of its
+    # looks): find its exact block too, and read either side of it
+    for _ in range(2):
+        seq = [(b, _size(p, got[b][-4])) for b in blocks]
+        gaps = [(a, b, x, y) for (a, x), (b, y) in zip(seq, seq[1:]) if x != y and b - a > 1]
+        if not gaps:
+            break
+        more = sorted({q for a, b, x, y in gaps for c in _changes(net, p, [a, b], [x, y]) for q in (c - 1, c)} - set(blocks))
+        got |= dict(zip(more, many(net, calls, more)))
+        blocks = sorted(got)
+    got = [got[b] for b in blocks]
 
     n = len(blocks)
     sp, liq, size, quote, ts = (np.zeros(n) for _ in range(5))
+    ticks = np.zeros(n, dtype=np.int64)
     glob, inside, sizes_exact = [], [], []
     money = _money(p["t1"] if base_is0(p) else p["t0"])
     for i, r in enumerate(got):
@@ -435,6 +455,7 @@ def life(net: Net, v: int, nid: int, block: int, until: int | None = None) -> di
             raise RuntimeError("Part of the pool's history could not be read")
         x = words(r[0])
         tick = s24(x[1])
+        ticks[i] = tick
         sp[i] = x[0] / 2**96
         liq[i] = words(r[1])[0] if r[1] else 0
         if v == 3:
@@ -471,12 +492,14 @@ def life(net: Net, v: int, nid: int, block: int, until: int | None = None) -> di
     # either side of a change are one block apart, so no step spans a change. The step that closes it counts nothing:
     # closing can erase the range's own marks in the pool, and the counter read without them means nothing
     e0, e1 = (np.array([0.0] + [sizes_exact[i - 1] * small(step(inside[i - 1][k], inside[i][k])) if sizes_exact[i - 1] and sizes_exact[i] else 0.0 for i in range(1, n)]) for k in (0, 1))
+    # the growth inside its own range for one unit of liquidity: what any plan that keeps this range earns, exactly
+    i0, i1 = (np.array([0.0] + [small(step(inside[i - 1][k], inside[i][k])) if sizes_exact[i] or not sizes_exact[i - 1] else 0.0 for i in range(1, n)]) for k in (0, 1))
     # what gas cost at the time, in dollars for a million units: plans pay it
     at = sorted({k * (n - 1) // 80 for k in range(81)})
     heads = rpc_all(net, [("eth_getBlockByNumber", [hex(blocks[i]), False]) for i in at])
     gwei = np.interp(np.arange(n), at, [int(b.get("baseFeePerGas") or hex(40 * 10**9), 16) / 1e9 for b in heads])
     eth = np.array([words(r[-3])[0] / 1e8 if r[-3] else 2_000.0 for r in got])
-    return {"gas": np.maximum(gwei + net.min_gwei, 0.02) * eth / 1_000, "p": p, "ts": ts, "sp": sp, "liq": liq, "g0": g0, "g1": g1, "e0": e0, "e1": e1, "size": size, "quote": quote, "open": is_open, "blocks": blocks}
+    return {"gas": np.maximum(gwei + net.min_gwei, 0.02) * eth / 1_000, "p": p, "ts": ts, "sp": sp, "liq": liq, "g0": g0, "g1": g1, "i0": i0, "i1": i1, "tick": ticks, "e0": e0, "e1": e1, "size": size, "quote": quote, "open": is_open, "blocks": blocks}
 
 
 def series(x: dict) -> E.Series:
@@ -488,9 +511,11 @@ def series(x: dict) -> E.Series:
     s = E.Series(
         key="life", dec0=p["d0"], dec1=p["d1"], fee=p["fee"] / 1e6, spacing=p["spacing"], token0=sym("0"), token1=sym("1"),
         ts=x["ts"], sp0=sp0, sp1=sp, lpre=x["liq"], lpost=x["liq"], fee_raw=np.zeros(n), t0in=np.ones(n, dtype=bool),
-        tick=np.floor(2 * np.log(sp) / E.LN).astype(np.int64), quote_usd=x["quote"], own_l=np.concatenate([[0.0], x["size"][:-1]]) * ((sp0 >= E.sqrt_at(p["tl"])) & (sp0 < E.sqrt_at(p["tu"]))), fee_per_l=x["g0"], fee1_per_l=x["g1"], label=f"{p['s0']}/{p['s1']}", source="recorded",
+        tick=x["tick"] if "tick" in x else np.floor(2 * np.log(sp) / E.LN).astype(np.int64), quote_usd=x["quote"], own_l=np.concatenate([[0.0], x["size"][:-1]]) * ((sp0 >= E.sqrt_at(p["tl"])) & (sp0 < E.sqrt_at(p["tu"]))), fee_per_l=x["g0"], fee1_per_l=x["g1"], label=f"{p['s0']}/{p['s1']}", source="recorded",
     )
     s.base0, s.gas_usd = base_is0(p), x["gas"]
+    if "i0" in x:
+        s.inside = (p["tl"], p["tu"], x["i0"], x["i1"], x["size"])
     return s
 
 
@@ -640,25 +665,35 @@ def compare(x: dict, orders: list[dict], home_index: int = HOME, slippage: float
         return {"gain": sum(lot["value"] for lot in lots) - start, "fees": sum(lot["fees"] for lot in lots),
                 "curve": [v - w for v, w in zip(curve, spent)], "events": [e for lot in lots for e in lot["events"]]}
 
+    # the check: the estimate from the pool's whole growth (what a plan that moves the range earns from) against the real
+    # fees. Then every replay that keeps the position's range earns from the exact counter of that range
+    s.use_inside = False
+    model = total(None)
+    s.use_inside = True
     plain = total(None)
-    check = plain["fees"] / fees if fees > 0 else None
-    # fees far from the real ones (more than CHECK of them, and more than a dollar) mean the replay is not trusted
-    rough = abs(plain["fees"] - fees) > max(CHECK * fees, 1.0)
-    out |= {"feeCheck": check, "rough": bool(rough)}
+    check = model["fees"] / fees if fees > 0 else None
+    # the replay without a plan must earn what the position really earned (within CHECK, and a dollar), or nothing is
+    # shown. The estimate from the pool's whole growth, which only plans that move the range use, is checked the same
+    # way: when it is off, those plans are left out
+    far = lambda x: abs(x - fees) > max(CHECK * fees, 1.0)  # noqa: E731
+    rough, estimate_off = far(plain["fees"]), far(model["fees"])
+    out |= {"feeCheck": check, "rough": bool(rough), "replayFees": plain["fees"], "movesLeftOut": bool(estimate_off)}
     if rough:
         return out
-    gains = []
+    gains, noises = [], []
     for o in orders:
         try:
-            gains.append(total(o)["gain"] - plain["gain"])
+            t = total(o)
+            moved = any(n.startswith("new range") for e in t["events"] for n in e["note"])
+            gains.append(None if moved and estimate_off else t["gain"] - plain["gain"])
+            # a plan that did better by less than the replay can be off by is not shown as better
+            noises.append(abs(plain["fees"] - fees) + (abs(model["fees"] - fees) if moved else 0.0))
         except (ValueError, KeyError):
             gains.append(None)
-    ok = [k for k, g in enumerate(gains) if g is not None]
+            noises.append(0.0)
+    ok = [k for k, g in enumerate(gains) if g is not None and g > noises[k]]
     best = max(ok, key=lambda k: gains[k]) if ok else None
-    # a plan that did better by less than the replay missed the real fees by is not shown as better
-    noise = abs(plain["fees"] - fees)
-    if best is not None and gains[best] <= noise:
-        best = None
+    noise = noises[best] if best is not None else 0.0
     out |= {"gains": gains, "best": best, "noise": noise}
     if best is not None:
         b = total(orders[best])

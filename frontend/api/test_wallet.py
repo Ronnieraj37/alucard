@@ -19,18 +19,21 @@ POOL = {"t0": "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48", "t1": "0xc02aaa39b22
         "fee": 500, "spacing": 10, "tl": TL, "tu": TU, "hooks": 0}
 
 
-def life(ticks: np.ndarray, size: np.ndarray, per_l: float = 1e-11, pool_l: float = 1e18) -> dict:
+def life(ticks: np.ndarray, size: np.ndarray, per_l: float = 1e-11, pool_l: float = 1e18, away: np.ndarray | None = None) -> dict:
     """A position's life as _lp.life gives it: every row 15 minutes, the pool's own liquidity pool_l, and fees of per_l
     (raw, per unit of liquidity) in each token at every row. The position earns them while the price is in its range."""
     n = len(ticks)
     sp = np.power(1.0001, ticks / 2.0)
     inside = (ticks >= TL) & (ticks < TU)
+    if away is not None:  # rows whose price left the range and came back between two looks: the pool earned, the range did not
+        inside = inside & ~away
     g = np.full(n, per_l)
     g[0] = 0.0
-    earn = np.concatenate([[0.0], size[:-1] * g[1:] * inside[1:]])
+    gi = g * inside
+    earn = np.concatenate([[0.0], size[:-1] * gi[1:]])
     earn[1:][size[1:] == 0] = 0.0  # the step that closes it counts nothing, as in _lp.life
     return {"p": dict(POOL), "ts": 1_790_000_000 + 900.0 * np.arange(n), "sp": sp, "liq": np.full(n, pool_l), "g0": g, "g1": g.copy(), "e0": earn, "e1": earn.copy(),
-            "size": size.astype(float), "quote": np.ones(n), "open": bool(size[-1] > 0), "blocks": list(range(n)), "gas": np.full(n, 1.0)}
+            "i0": gi, "i1": gi.copy(), "tick": ticks.astype(np.int64), "size": size.astype(float), "quote": np.ones(n), "open": bool(size[-1] > 0), "blocks": list(range(n)), "gas": np.full(n, 1.0)}
 
 
 def word(d: e.Side) -> str:
@@ -99,6 +102,16 @@ def test_withdrawals_are_followed():
     r = _lp.compare(life(t, size), [], _lp.HOME)
     assert abs(r["feeCheck"] - 1) < 0.02, r["feeCheck"]  # half taken out half way: the replay earns half as much after it too
     assert abs(r["real"] - r["fees"]) < 1e-6 * r["paidIn"]
+
+
+def test_fees_earned_outside_the_range_between_two_looks_are_not_counted():
+    n = 400
+    size = np.concatenate([[0.0], np.full(n - 1, 1e15)])
+    away = np.zeros(n, dtype=bool)
+    away[50:150] = True  # a quarter of the time the price was out of the range between looks
+    r = _lp.compare(life(np.full(n, MID), size, away=away), [], _lp.HOME)
+    assert abs(r["replayFees"] - r["fees"]) < 1e-6 * r["fees"], (r["replayFees"], r["fees"])  # its own range: exact
+    assert 1.2 < r["feeCheck"] < 1.5, r["feeCheck"]  # the estimate from the pool's whole growth would count them
 
 
 def test_too_many_changes_are_refused():

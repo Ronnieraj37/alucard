@@ -10,7 +10,7 @@ import { useMemo, useRef, useState } from "react";
 import { Mark } from "@/components/Mark";
 import { PARTS, P_MAX, P_MIN } from "@/components/cosmos/sim";
 import { useSky } from "@/components/cosmos/useSky";
-import { FEE, KEEPER_MARGIN_PCT, MIN_POSITION_USD } from "@/lib/facts";
+import { CONTACT_X, FEE, KEEPER_MARGIN_PCT, MIN_POSITION_USD } from "@/lib/facts";
 import { POOLS } from "@/lib/pools";
 import { type ReplayRange, historiesFor, rangeTicks } from "@/lib/replay";
 import { type Action, type Lane, type Rules, type Trigger, describeBack, describeLane, emptyLane, isValid, newPlan, validate } from "@/lib/rules";
@@ -307,6 +307,9 @@ function Footer() {
           <Link href="/keeper">Run rules for others</Link>
           <a href={GITHUB} target="_blank" rel="noreferrer">
             GitHub
+          </a>
+          <a href={CONTACT_X} target="_blank" rel="noreferrer">
+            Contact us on X
           </a>
         </nav>
       </div>

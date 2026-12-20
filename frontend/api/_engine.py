@@ -83,6 +83,10 @@ class Series:
     own_l: np.ndarray | None = None  # the liquidity in lpre that is the position's own (it was really there)
     gas_usd: np.ndarray | None = None  # dollars for a million units of gas at each row (None: the request's one price)
     base0: bool | None = None  # whether token0 is the base (None: worked out from the symbols)
+    # the real position's range, the fee growth inside it per unit of liquidity (token0, token1) and its size, row by
+    # row: a replay that keeps that range earns from these, exactly, instead of from the estimate of the pool's growth
+    inside: tuple | None = None
+    use_inside: bool = True
     label: str = ""
     address: str = ""  # the recorded pool's address on Ethereum mainnet
     source: str = "recorded"  # "recorded": real mainnet swaps; "chainlink": one of our pools, see chain_series
@@ -584,6 +588,14 @@ class Sim:
         sl = slice(since + 1, j)
         sa, sb = sqrt_at(st.tl), sqrt_at(st.tu)
         frac = overlap_frac(s.sp0[sl], s.sp1[sl], sa, sb)
+        if s.inside is not None and s.use_inside and (st.tl, st.tu) == s.inside[:2]:
+            # the same range as the real position: the pool's own counter for it. More money than the position had there
+            # shares the same fees with everyone in range (none flow when the price is out of it)
+            tl_, tu_, g0_, g1_, own = s.inside
+            prev = np.concatenate([[0.0], own[:-1]])[sl]
+            part = st.L * s.lpre[sl] / np.maximum(s.lpre[sl] + np.maximum(st.L - prev, 0.0), 1.0)
+            c0, c1 = (np.concatenate([[0.0], np.cumsum(part * x[sl])]) for x in (g0_, g1_))
+            return (st.f0 + c0)[i - since :], (st.f1 + c1)[i - since :]
         if s.fee1_per_l is not None:
             # a row here is many swaps: a price back where it was still traded, and earned for a range that holds it
             same = s.sp0[sl] == s.sp1[sl]

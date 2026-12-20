@@ -6,6 +6,7 @@ import { ArrowRight, ChevronDown, Loader2, TriangleAlert } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { LineChart } from "@/components/Backtest";
+import { CONTACT_X } from "@/lib/facts";
 import { fmt } from "@/lib/pools";
 import { historiesFor } from "@/lib/replay";
 import { NETWORKS, type Network, type Result, type WalletPosition, planWords, plansFor, tryLink } from "@/lib/wallet";
@@ -178,6 +179,13 @@ export default function WalletReport({ address }: { address: string }) {
           </ul>
         </details>
       )}
+
+      <p className="mt-10 text-[13.5px] text-[var(--muted)]">
+        Questions about your results, or want a plan for your positions?{" "}
+        <a href={CONTACT_X} target="_blank" rel="noreferrer" className="text-[var(--ink)] underline underline-offset-4">
+          Contact us on X
+        </a>
+      </p>
     </div>
   );
 }
@@ -209,7 +217,7 @@ function PositionCard({ p, c, retry }: { p: WalletPosition; c: Compared; retry: 
           <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
             <h2 className="text-[18px] font-semibold">{pair(p)}</h2>
             <span className="text-[13px] text-[var(--muted)]">
-              {p.fee / 10_000}% · v{p.v} · {NETWORKS[p.net]} · {p.open ? "open" : "closed"}
+              {p.fee / 10_000}% · v{p.v} · {NETWORKS[p.net]} · {p.until ? "moved out of this wallet" : p.open ? "open" : "closed"}
             </span>
           </div>
           <div className="mt-0.5 text-[12.5px] text-[var(--muted)]">
@@ -245,7 +253,7 @@ function PositionCard({ p, c, retry }: { p: WalletPosition; c: Compared; retry: 
           {r?.why && <p className="text-[13.5px] text-[var(--muted)]">Not compared: {r.why}</p>}
           {r && !r.why && r.rough && (
             <p className="text-[13.5px] leading-relaxed text-[var(--muted)]">
-              Not compared: our replay of its fees came to {Math.round((r.feeCheck ?? 0) * 100)}% of what it really earned, too far off to trust what a plan would have done.
+              Not compared: our replay of its fees came to {money(r.replayFees ?? 0)} against {money(r.fees)} really earned, too far off to trust what a plan would have done.
             </p>
           )}
           {shown && wins && (
@@ -351,8 +359,10 @@ function Details({ p, r, names }: { p: WalletPosition; r: Result; names: string[
       </div>
       <p className="mt-8 max-w-[90ch] text-[12.5px] leading-relaxed text-[var(--muted)]">
         How this is worked out: we read its pool on {NETWORKS[p.net]} at {r.rows.toLocaleString()} moments of its life, about every {Math.max(1, Math.round(r.everySec / 60))} minutes, and replay it with each plan through the same
-        rules the contract follows, paying gas at that day&apos;s price, our fees and the swaps&apos; costs. The same replay without a plan earns {Math.round((r.feeCheck ?? 1) * 100)}% of the fees the position
-        really earned. Money in and out at the same times as you. Prices between two moments, and a stop&apos;s exact fill, are estimates.
+        rules the contract follows, paying gas at that day&apos;s price, our fees and the swaps&apos; costs. Money goes in and out at the same times as yours. A plan that keeps its range earns
+        from the pool&apos;s own fee counter for that range, so without a plan the replay earns {money(r.replayFees ?? r.fees)} against {money(r.fees)} really
+        earned. A plan that moves the range earns an estimate from the pool&apos;s total fees, which came to {Math.round((r.feeCheck ?? 1) * 100)}% of the real fees here
+        {r.movesLeftOut ? ": too far off, so those plans are left out" : ""}. Prices between two moments, and a stop&apos;s exact fill, are estimates.
       </p>
     </div>
   );

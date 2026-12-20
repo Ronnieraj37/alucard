@@ -1,7 +1,7 @@
 // A wallet's real Uniswap positions (Ethereum, Base, Arbitrum), what each really made, and what each would have made with
 // a plan. The positions and their history are read by api/wallet.py; the plans are made here, with the same code the app
 // uses to write a plan for the contract (encodeRules), so the plan shown is the plan replayed.
-import { type Pool, POOLS, priceAtTick, tickAtPrice } from "./pools";
+import { type Pool, POOLS, priceAtTick, priceRange, rangeAround, tickAtPrice } from "./pools";
 import { type Rules, TEMPLATES, describeBack, describeLane, emptyLane, encodeRules, isValid, validate } from "./rules";
 import { pack } from "./share";
 
@@ -52,6 +52,10 @@ export type Result = {
   feeCheck?: number | null;
   /** the replay's fees are too far from the real ones to trust it */
   rough?: boolean;
+  /** the replay without a plan's fees, in dollars (from the pool's own counter for its range) */
+  replayFees?: number;
+  /** the estimate that plans moving the range use was too far off, so those plans were left out */
+  movesLeftOut?: boolean;
   /** how far the replay without a plan was from the real fees, in dollars: a smaller gain is not shown as better */
   noise?: number;
   why?: string;
@@ -107,21 +111,46 @@ export const IDEAS: PlanIdea[] = [
 export type Tried = { idea: PlanIdea; rules: Rules; name: string };
 
 /** The plans for one position, made at its opening price and range, and the words the contract would get for each. */
+/** A range wider than this either side of the price (a full range is the widest) is never left in practice: the plans
+ * that act when the price leaves the range act at this much below and above the price it was opened at instead. */
+export const WIDE_PCT = 50;
+export const LEVEL_PCT = 10;
+
+/** For a wide range, "leaves my range" (and "back in my range") becomes the price LEVEL_PCT below or above the price at
+ * the start, so a stop, a take profit or a move still has a place to act. */
+function levelsFor(pool: Pool, rules: Rules, ref: [number, number]): Rules {
+  const [lo, hi] = priceRange(pool, ref[0], ref[1]);
+  const fix = (lane: Rules["down"], side: "down" | "up"): Rules["down"] =>
+    lane.trigger?.kind === "leave" ? { ...lane, trigger: { kind: "price", price: side === "down" ? lo : hi } } : lane;
+  // the way back "in my range": rising back past the low level, or falling back past the high one
+  const back = (lane: Rules["down"], side: "down" | "up"): Rules["down"] =>
+    lane.trigger?.backIn ? { ...lane, trigger: { kind: "price", price: side === "up" ? lo : hi } } : fix(lane, side);
+  const out: Rules = { ...rules, down: fix(rules.down, "down"), up: fix(rules.up, "up") };
+  if (rules.plan) out.plan = { ...rules.plan, back: { down: back(rules.plan.back.down, "down"), up: back(rules.plan.back.up, "up") } };
+  return out;
+}
+
 export function plansFor(pos: WalletPosition) {
   const pool = poolOf(pos);
   const price = priceAtTick(pool, pos.tick);
+  const [plo, phi] = priceRange(pool, pos.ticks[0], pos.ticks[1]);
+  const wide = plo < price * (1 - WIDE_PCT / 100) && phi > price * (1 + WIDE_PCT / 100);
+  const ref = wide ? rangeAround(pool, pos.tick, LEVEL_PCT) : pos.ticks;
   const tried: Tried[] = [];
   const orders = [];
   for (const idea of IDEAS) {
     let rules: Rules | null = null;
     try {
-      rules = idea.make(pool, price, pos.ticks);
+      rules = idea.make(pool, price, ref);
+      if (rules && wide) rules = levelsFor(pool, rules, ref);
     } catch {
       rules = null;
     }
     if (!rules || !isValid(validate(pool, rules, pos.ticks))) continue;
     const enc = encodeRules(pool, rules, pos.ticks);
-    tried.push({ idea, rules, name: idea.name.replace("{base}", pool.base.symbol).replace("{quote}", pool.quote.symbol) });
+    // on a wide range "out of range" means the price levels above
+    const name = wide && idea.id === "exitRange" ? `Exit ${LEVEL_PCT}% below or above the start price` : idea.name;
+    tried.push({ idea, rules, name: name.replace("{base}", pool.base.symbol).replace("{quote}", pool.quote.symbol) });
     orders.push({
       lower: enc.lower.toString(),
       upper: enc.upper.toString(),
