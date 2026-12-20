@@ -26,6 +26,7 @@ import {
   emptyLane,
   sharedToken,
   contractValid,
+  isValid,
   encodeRules,
   validate,
   withAction,
@@ -193,7 +194,7 @@ function sameSide(a: Side, b: Side): boolean {
 
 /** The numeric domain the editor's encoder can produce for one condition (it never writes other values). */
 function condInDomain(checker: number, value: number, pool: number): boolean {
-  if (checker === 1) return value >= 0 && pool === 0;
+  if (checker === 1) return value >= 0 && value <= 92_108 && pool === 0;
   if (checker === 2) return Math.abs(value) < 887_272; // any pool: the editor and the contract decide
   if (checker === 3) return value >= 1 && pool === 0;
   if (checker === 4) return value >= 1 && value <= 92_108;
@@ -416,21 +417,21 @@ function paths(): Path[] {
 }
 
 function engineRules(): Rules[] {
-  // everything the editor builds except swaps (the contract's own swap would move later prices, the replay's not),
-  // other pools (the synthetic path has one pool) and fee conditions (the replay has no other traders paying fees)
-  const skip = (t?: Trigger | null) => t?.kind === "otherPool" || t?.kind === "card" || (t?.kind === "chainlink" && !!t.poolIndex) || t?.kind === "fees" || t?.kind === "apr";
+  // everything the editor builds except other pools (the synthetic path has one pool) and own condition contracts
+  const skip = (t?: Trigger | null) => t?.kind === "otherPool" || t?.kind === "card" || (t?.kind === "chainlink" && !!t.poolIndex);
   const out: Rules[] = [];
   for (const lane of ["down", "up"] as const)
     for (const l of lanesFor(lane)) {
-      if (l.actions.some((a) => a.kind === "convert") || skip(l.trigger) || skip(l.trigger2)) continue;
+      if (skip(l.trigger) || skip(l.trigger2)) continue;
       const r = rulesOf(lane, l);
-      if (contractValid(validate(OWN, r, RANGE))) out.push(r);
+      if (isValid(validate(OWN, r, RANGE))) out.push(r);
     }
-  // a move that holds the tokens, without a swap (moving into another pool needs a second pool's prices)
+  // a move that holds tokens (moving into another pool needs a second pool's prices)
   for (const r of plans()) {
     const lanes = [r.down, r.up, r.plan!.back.down, r.plan!.back.up];
-    if (r.plan!.where !== "wait" || lanes.some((l) => skip(l.trigger) || l.actions.some((a) => a.kind === "move" && a.to))) continue;
-    if (contractValid(validate(OWN, r, RANGE))) out.push(r);
+    if (r.plan!.where !== "wait" || lanes.some((l) => skip(l.trigger))) continue;
+    // (Autopilot refuses more than the packed sides say: ways that overlap, a fee rate that cannot be measured)
+    if (isValid(validate(OWN, r, RANGE))) out.push(r);
   }
   const distinct = new Map<string, Rules>();
   for (const r of out) distinct.set(JSON.stringify(encOf(r), (_, v) => (typeof v === "bigint" ? v.toString() : v)), r);

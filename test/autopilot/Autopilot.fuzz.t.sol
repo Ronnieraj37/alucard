@@ -112,6 +112,8 @@ contract AutopilotFuzz is AutopilotFixture {
     }
 
     function _try(uint256 id, bool upper) internal returns (uint256) {
+        IAutopilot.Rule memory rule = pilot.ruleOf(id);
+        uint8 actions = book.decode(upper ? rule.upper : rule.lower).actions;
         try pilot.run(id, upper, runner) {
             return 1;
         } catch (bytes memory why) {
@@ -119,8 +121,10 @@ contract AutopilotFuzz is AutopilotFixture {
             // the only reasons a due rule may wait for
             assertTrue(
                 w == Steps.SlippageLimit.selector || w == IAutopilot.NotWorthIt.selector
-                    || w == Steps.NothingToMove.selector || w == IRuleBook.PriceMoved.selector
-                    || w == IRuleBook.NoPrice.selector,
+                    || w == IRuleBook.PriceMoved.selector
+                    // a side that only moves fees can find none yet
+                    || (w == Steps.NothingToMove.selector
+                        && actions & (OrderState.ACT_REMOVE | OrderState.ACT_MOVE) == 0),
                 "failed for another reason"
             );
             return 0;

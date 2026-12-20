@@ -6,7 +6,7 @@ import { Check, ExternalLink, Loader2, TriangleAlert, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { explorerTx } from "@/lib/chain";
 
-export type Toast = { id: number; tone: "pending" | "ok" | "error"; title: string; body?: string; hash?: string };
+export type Toast = { id: number; tone: "pending" | "ok" | "error"; title: string; body?: string; hash?: string; link?: { href: string; label: string } };
 
 let toasts: Toast[] = [];
 let nextId = 1;
@@ -49,6 +49,11 @@ export function Toaster() {
           <div className="min-w-0 flex-1">
             <p className="toast-t">{t.title}</p>
             {t.body && <p className="toast-b">{t.body}</p>}
+            {t.link && (
+              <a className="toast-a" href={t.link.href} target="_blank" rel="noreferrer">
+                {t.link.label} <ExternalLink className="h-3 w-3" />
+              </a>
+            )}
             {t.hash && (
               <a className="toast-a" href={explorerTx(t.hash)} target="_blank" rel="noreferrer">
                 View transaction <ExternalLink className="h-3 w-3" />

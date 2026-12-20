@@ -1,6 +1,6 @@
 "use client";
 
-// The strategy editor: a flow on a canvas. The position branches into "If WETH falls" and "If WETH rises", each a short chain of
+// The plan editor: a flow on a canvas. The position branches into "If WETH falls" and "If WETH rises", each a short chain of
 // cards read top to bottom (When → Then → …). A card opens in place to show its settings; the "Add" menu opens in
 // place under the column it belongs to; the plain-words summary stays on the right (below, on a phone). Nothing
 // slides in from the sides.
@@ -46,7 +46,8 @@ import { isAddress } from "viem";
 import { useBytecode, useReadContract, useStorageAt } from "wagmi";
 import { CHAIN_ID, CHAINS, explorerAddress } from "@/lib/chain";
 import Assistant from "@/components/Assistant";
-import Backtest, { type BacktestRange } from "@/components/Backtest";
+import Backtest from "@/components/Backtest";
+import type { ReplayRange } from "@/lib/replay";
 import { Field, PoolIcons, Suffix, useMenu } from "@/components/ui";
 import { ruleBookAbi } from "@/lib/generated/abis";
 import { CORE, type Pool, fmt, poolByIndex, priceAtTick } from "@/lib/pools";
@@ -61,6 +62,8 @@ import {
   type TriggerKind,
   type Validation,
   TEMPLATES,
+  addMove,
+  removeMove,
   TEMPLATE_GROUPS,
   type Template,
   inPool,
@@ -80,10 +83,11 @@ import {
   isValid,
   LANES,
   laneTitle,
-  newPlan,
   outside,
   parkable,
+  planFingerprint,
   sharedToken,
+  trueNow,
   validate,
   watchable,
   watchedBy,
@@ -133,28 +137,6 @@ const TITLES: Record<string, string> = {
   readd: "Compound",
   collect: "Send fees out",
 };
-
-// ---------------------------------------------------------------- moves
-
-/** Add "move" to a lane, with a place to go and a way back if there is none yet. */
-function addMove(p: Pool, r: Rules, lane: LaneId): Rules {
-  const next: Rules = { ...r, [lane]: withAction(r[lane], { kind: "move" }) };
-  const back = backLaneOf(lane);
-  if (!next.plan) next.plan = newPlan(lane, p);
-  else if (!next.plan.back[back].trigger) next.plan = { ...next.plan, back: { ...next.plan.back, [back]: { trigger: { kind: "price", backIn: true }, actions: [{ kind: "move" }], repeat: true } } };
-  if (next.plan.where === "wait") next[lane] = withAction(next[lane], { kind: "move", to: lane === "down" ? "quote" : "base" });
-  return next;
-}
-
-/** Remove a lane's move, its way back, and the place to go once nothing moves any more. */
-function removeMove(r: Rules, lane: LaneId): Rules {
-  const next: Rules = { ...r, [lane]: { ...r[lane], actions: r[lane].actions.filter((a) => a.kind !== "move") } };
-  if (!next.plan) return next;
-  const other: LaneId = lane === "down" ? "up" : "down";
-  if (!has(next[other], "move")) delete next.plan;
-  else next.plan = { ...next.plan, back: { ...next.plan.back, [backLaneOf(lane)]: emptyLane() } };
-  return next;
-}
 
 // ---------------------------------------------------------------- the Add menu's options
 
@@ -238,7 +220,7 @@ function stepOptions(pool: Pool, rules: Rules, lane: LaneId): Option[] {
       open: { lane, part: "step", kind: "convert" },
     });
   }
-  out.push({ id: "follow", label: "Move the range next to the price", hint: "Re-range in the token you hold then", icon: MoveHorizontal, apply: add({ kind: "follow", widthPct: 5 }), open: { lane, part: "step", kind: "follow" } });
+  out.push({ id: "follow", label: "Move the range to the price", hint: "A new range around it, swapped to the mix it needs", icon: MoveHorizontal, apply: add({ kind: "follow", widthPct: 5 }), open: { lane, part: "step", kind: "follow" } });
   out.push({ id: "readd", label: "Compound the fees", hint: "Put earned fees back into the range", icon: Layers, apply: add({ kind: "readd" }), open: { lane, part: "step", kind: "readd" } });
   out.push({ id: "collect", label: "Send the fees to my wallet", hint: "Instead of keeping them in", icon: Wallet, apply: add({ kind: "collect" }), open: { lane, part: "step", kind: "collect" } });
   // once all of it is withdrawn, nothing is left in the range to compound, follow or move
@@ -279,14 +261,17 @@ export type StrategyEditorProps = {
   /** What saving is doing now, or why it did not go through: shown in the editor, which covers the page. */
   status?: { text: string; error: boolean } | null;
   /** The position's range relative to the current price, for backtests. */
-  range?: BacktestRange;
+  range?: ReplayRange;
   /** The position's range in ticks: checks the ways back and places default price levels outside it. */
   ticks?: [number, number];
   /** The pool's tick now. */
   tick?: number;
   /** Editing an open position: where a move goes is fixed, and only the sides of where the money is now change. */
   existing?: { liveIsHome: boolean };
-  onSave: (rules: Rules, advanced: Advanced) => void;
+  /** Opens with the assistant, this already typed. */
+  ask?: string;
+  initialTested?: { hash: string; approx: boolean } | null;
+  onSave: (rules: Rules, advanced: Advanced, tested?: { hash: string; approx: boolean } | null) => void;
   onClose: () => void;
 };
 
@@ -299,7 +284,9 @@ export default function StrategyEditor(p: StrategyEditorProps) {
   const [backtest, setBacktest] = useState(false);
   const [template, setTemplate] = useState("");
   // the assistant panel: open beside the steps on a wide screen, a slide-over on a narrow one (closed at first)
-  const [chat, setChat] = useState(false);
+  const [chat, setChat] = useState(p.ask !== undefined);
+  // the plan the owner has seen a replay of: any change after it asks for a new test
+  const [tested, setTested] = useState<{ hash: string; approx: boolean } | null>(p.initialTested ?? null);
   // one floating panel at a time: a step's settings, or the assistant
   useEffect(() => {
     if (open) setChat(false);
@@ -321,6 +308,11 @@ export default function StrategyEditor(p: StrategyEditorProps) {
   const planLocked = !!p.existing;
   const backLocked = !!p.existing && p.existing.liveIsHome;
   const errors = allErrors(v);
+  const ready = !empty && isValid(v);
+  const fp = useMemo(() => (ready ? planFingerprint(pool, rules, advanced, p.ticks) : ""), [ready, pool, rules, advanced, p.ticks]);
+  const seen = !!fp && tested?.hash === fp;
+  const testFirst = !!p.range && !seen;
+  const save = () => p.onSave(rules, advanced, tested);
 
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
@@ -343,7 +335,7 @@ export default function StrategyEditor(p: StrategyEditorProps) {
   const applyTemplate = (id: string) => {
     const t = id ? templateFor(id) : null;
     if (!t) return;
-    if (!empty && !window.confirm("Replace the current strategy with this template?")) return;
+    if (!empty && !window.confirm("Replace the current plan with this template?")) return;
     setRules(t);
     setTemplate(id);
     setOpen(null);
@@ -391,14 +383,23 @@ export default function StrategyEditor(p: StrategyEditorProps) {
           <ArrowLeft className="h-4 w-4" />
         </button>
         <div className="min-w-0 flex-1 truncate text-[14px] font-semibold max-[400px]:invisible">
-          {pool.base.symbol} / {pool.quote.symbol} <span className="font-normal text-[var(--muted)] max-sm:hidden">· strategy</span>
+          {pool.base.symbol} / {pool.quote.symbol}
+          {p.range && (
+            <ol className="ed-steps" aria-label="Steps">
+              {["Build", "Test", "Sign"].map((x, i) => (
+                <li key={x} aria-current={i === (!ready ? 0 : testFirst ? 1 : 2) ? "step" : undefined}>
+                  {x}
+                </li>
+              ))}
+            </ol>
+          )}
         </div>
         {!empty && (
           <Pop
-            label={errors.length ? `${errors.length} to fix` : "Ready"}
+            label={errors.length ? `${errors.length} to fix` : seen ? (tested?.approx ? "Tested (approximated)" : "Tested") : "In words"}
             icon={errors.length ? AlertTriangle : Check}
             tone={errors.length ? "warn" : "ok"}
-            title={errors.length ? "What to fix" : "In plain words"}
+            title={errors.length ? "What to fix" : seen ? "You tested exactly this plan" : "In plain words"}
           >
             {errors.length > 0 ? (
               <div className="flex flex-col gap-2">
@@ -424,18 +425,31 @@ export default function StrategyEditor(p: StrategyEditorProps) {
           </button>
         )}
         {!moved && usable.length > 0 && <TemplatesMenu pool={pool} items={usable} current={template} onPick={applyTemplate} />}
-        <Pop label="" icon={Settings2} title="Settings" iconOnly>
+        <Pop label="Slippage, gas, expiry" icon={Settings2} title="Slippage, gas limit and expiry" ghost>
           <AdvancedFields value={advanced} onChange={setAdvanced} />
         </Pop>
         {p.range && (
-          <button className="ed-ghost" disabled={empty || !isValid(v)} onClick={() => setBacktest(true)} title="Replay real swap history with this strategy" aria-label="Backtest">
-            <LineChartIcon className="h-4 w-4" />
-            <span className="max-sm:hidden">Backtest</span>
+          <button className="ed-ghost" disabled={p.busy || !ready} onClick={testFirst ? save : () => setBacktest(true)} title={testFirst ? `${p.saveLabel}, without a replay` : "See the replay again"}>
+            {testFirst ? (
+              <>
+                Skip<span className="max-sm:hidden"> the test</span>
+              </>
+            ) : (
+              <span>Test again</span>
+            )}
           </button>
         )}
-        <button className="btn btn-dark !px-4 !py-2 text-[13px]" disabled={p.busy || empty || !isValid(v)} onClick={() => p.onSave(rules, advanced)}>
-          <span className="max-sm:hidden">{p.saveLabel}</span>
-          <span className="sm:hidden">Save</span>
+        <button className="btn btn-dark !px-4 !py-2 text-[13px]" disabled={p.busy || !ready} onClick={testFirst ? () => setBacktest(true) : save}>
+          {testFirst ? (
+            <>
+              <LineChartIcon className="h-4 w-4" /> Test it
+            </>
+          ) : (
+            <>
+              <span className="max-sm:hidden">{p.saveLabel}</span>
+              <span className="sm:hidden">Save</span>
+            </>
+          )}
         </button>
       </header>
 
@@ -485,6 +499,7 @@ export default function StrategyEditor(p: StrategyEditorProps) {
               price={price}
               ticks={p.ticks}
               rules={rules}
+              first={p.ask}
               onClose={() => setChat(false)}
               onApply={(r) => {
                 setRules(r);
@@ -496,7 +511,20 @@ export default function StrategyEditor(p: StrategyEditorProps) {
             />
           </aside>
       )}
-      {backtest && p.range && <Backtest pool={pool} price={price} range={p.range} rules={rules} advanced={advanced} onClose={() => setBacktest(false)} />}
+      {backtest && p.range && (
+        <Backtest
+          pool={pool}
+          price={price}
+          range={p.range}
+          rules={rules}
+          advanced={advanced}
+          fingerprint={fp}
+          useLabel={p.saveLabel}
+          onSeen={(approx) => setTested({ hash: fp, approx })}
+          onUse={save}
+          onClose={() => setBacktest(false)}
+        />
+      )}
     </div>
   );
 }
@@ -507,29 +535,29 @@ function Pop({
   icon: Icon,
   title,
   tone,
-  iconOnly,
+  ghost,
   children,
 }: {
   label: string;
   icon: LucideIcon;
   title: string;
   tone?: "ok" | "warn";
-  iconOnly?: boolean;
+  ghost?: boolean;
   children: React.ReactNode;
 }) {
   const { open, setOpen, ref } = useMenu();
   return (
     <div ref={ref} className="relative">
       <button
-        className={iconOnly ? "ed-icon" : `fl-status ${tone ?? ""}`}
+        className={ghost ? "ed-ghost" : `fl-status ${tone ?? ""}`}
         onClick={() => setOpen((o) => !o)}
         aria-haspopup="dialog"
         aria-expanded={open}
         title={title}
-        aria-label={iconOnly ? title : undefined}
+        aria-label={title}
       >
-        <Icon className="h-3.5 w-3.5" />
-        {!iconOnly && <span className="max-sm:hidden">{label}</span>}
+        <Icon className={ghost ? "h-4 w-4" : "h-3.5 w-3.5"} />
+        <span className={ghost ? "max-lg:hidden" : "max-sm:hidden"}>{label}</span>
       </button>
       {open && (
         <div className="ed-menu !w-[340px] !p-4" role="dialog" aria-label={title}>
@@ -607,7 +635,7 @@ type ColumnProps = {
   backLocked: boolean;
 };
 
-/** "Back in my range" is a fixed price, set from the range when the strategy is saved: show it. */
+/** "Back in my range" is a fixed price, set from the range when the plan is saved: show it. */
 function backAt(pool: Pool, rules: Rules, backId: LaneId, ticks?: [number, number]): string | undefined {
   if (!rules.plan?.back[backId].trigger?.backIn || !ticks) return undefined;
   const t = materialize(pool, rules, ticks).plan!.back[backId].trigger!;
@@ -638,7 +666,7 @@ function Column(c: ColumnProps) {
       sub: describeTrigger(pool, lane, L.trigger),
       icon: L.trigger.kind === "trail" && up ? TrendingUp : ICONS[L.trigger.kind],
       tone: "when",
-      warn: c.v[lane].find((e) => !NEXT_STEP.has(e)),
+      warn: c.v[lane].find((e) => !NEXT_STEP.has(e)) ?? (!locked && trueNow(pool, lane, L, c.price, c.ticks) ? `This is already true at ${fmt(c.price)} ${pool.quote.symbol}: it would run ${L.holdMinutes ? `${L.holdMinutes} min after you sign` : "as soon as you sign"}.` : undefined),
       remove: () => c.setRules((r) => removeMove({ ...r, [lane]: emptyLane() }, lane)),
       body: <TriggerFields pool={pool} price={c.price} lane={lane} t={L.trigger} onChange={(nt) => update((l) => ({ ...l, trigger: nt }))} />,
     });
@@ -736,6 +764,7 @@ function Column(c: ColumnProps) {
     });
   }
   if (L.trigger && L.repeat && !move) {
+    const part = (get(L, "withdraw")?.pct ?? 100) < 100 ? get(L, "withdraw")!.pct! : 0;
     const level = [L.trigger, L.trigger2].some((t) => t?.kind === "price" || t?.kind === "otherPool" || t?.kind === "chainlink");
     cards.push({
       id: { lane, part: "repeat" },
@@ -752,6 +781,11 @@ function Column(c: ColumnProps) {
               <Suffix value={L.stepPct ?? 5} suffix="%" onChange={(x) => update((l) => ({ ...l, stepPct: num(x) }))} />
             </Field>
           )}
+          {part && L.maxRuns ? (
+            <p className="text-[12.5px] leading-relaxed text-[var(--muted)]">
+              Each run takes {part}% of what is left, so after {L.maxRuns} runs about {Math.round((1 - part / 100) ** L.maxRuns * 100)}% is still in.
+            </p>
+          ) : null}
           <Field label="Stop after" hint="Empty = no limit">
             <Suffix value={L.maxRuns ?? undefined} suffix="runs" onChange={(x) => update((l) => ({ ...l, maxRuns: num(x) || undefined }))} />
           </Field>
@@ -760,7 +794,8 @@ function Column(c: ColumnProps) {
     });
   }
 
-  const canAdd = !locked && !(move && L.trigger);
+  // after a move nothing else can follow, but its condition can still be refined
+  const canAdd = !locked && !(move && L.trigger && (c.planLocked || !moreOptions(rules, lane).length));
   const openCard = cards.find((card) => isOpen(card.id));
   return (
     <section className="fl-lane">
@@ -800,7 +835,7 @@ function Column(c: ColumnProps) {
           <div className="relative">
             <button className={`fl-plus ${c.adding ? "on" : ""}`} onClick={() => c.setAdding(c.adding ? null : { lane })} aria-expanded={!!c.adding}>
               <Plus className="h-3.5 w-3.5" />
-              {!L.trigger ? "Add a condition" : L.actions.length ? "Add a step" : "Then what?"}
+              {!L.trigger ? "Add a condition" : move ? "Refine the condition" : L.actions.length ? "Add a step" : "Then what?"}
             </button>
             {c.adding && <AddMenu {...c} second={!!c.adding.second} onClose={() => c.setAdding(null)} />}
           </div>
@@ -905,7 +940,7 @@ function AddMenu(c: ColumnProps & { second: boolean; onClose: () => void }) {
   const groups: [string, Option[]][] = [];
   if (c.second || !L.trigger) groups.push([c.second ? `${L.combine === "or" ? "Or" : "And"} when…` : "When…", triggerOptions(pool, lane, c.price, ticks, c.second)]);
   else {
-    const steps = why(stepOptions(pool, rules, lane).filter((o) => o.id !== "move" || !c.planLocked || !!rules.plan));
+    const steps = has(L, "move") ? [] : why(stepOptions(pool, rules, lane).filter((o) => o.id !== "move" || !c.planLocked || !!rules.plan));
     if (steps.length) groups.push([L.actions.length ? "Then also…" : "Then…", steps]);
     const more = why(moreOptions(rules, lane));
     if (more.length) groups.push(["Refine the condition", more]);
@@ -918,8 +953,8 @@ function AddMenu(c: ColumnProps & { second: boolean; onClose: () => void }) {
     }
     c.setRules((r) => o.apply(r));
     c.setAdding(null);
-    // a condition that cannot work without input (your own contract's address) opens its settings at once
-    if (o.id === "card" && o.open) c.setOpen(cardKey(o.open));
+    // a condition that needs something first (your own contract's address, the other pool's price) opens its settings at once
+    if ((o.id === "card" || o.id === "otherPool") && o.open) c.setOpen(cardKey(o.open));
   };
 
   return (
@@ -1026,7 +1061,7 @@ function StepFields({ pool, a, set, num }: { pool: Pool; a: Action; set: (patch:
     );
   if (a.kind === "follow")
     return (
-      <Field label="New range width" hint="Placed right next to the price, in the token you hold then">
+      <Field label="New range width" hint="Around the price. The run swaps to the mix of tokens it needs">
         <Suffix value={a.widthPct ?? 5} suffix="%" onChange={(x) => set({ widthPct: num(x) })} />
       </Field>
     );
@@ -1239,11 +1274,11 @@ function TriggerFields({ pool, price, lane, t, onChange }: { pool: Pool; price: 
   const num = (s: string) => (s === "" ? NaN : Number(s));
   const w = watchedBy(pool, t);
   const { data: wState } = useReadContract({ chainId: CHAIN_ID, address: CORE.ruleBook, abi: ruleBookAbi, functionName: "poolState", args: [w.index] });
-  const wPrice = wState ? priceAtTick(w, Number(wState[1])) : price;
+  const wPrice = wState ? priceAtTick(w, Number(wState[1])) : w.index === pool.index ? price : undefined;
 
   const from = wPrice;
   useEffect(() => {
-    if (t.kind === "otherPool" && t.price === undefined && wState) onChange({ ...t, price: wPrice * (lane === "down" ? 0.95 : 1.05) });
+    if (t.kind === "otherPool" && t.price === undefined && wPrice) onChange({ ...t, price: wPrice * (lane === "down" ? 0.95 : 1.05) });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wState, t.poolIndex, t.kind]);
 
@@ -1269,13 +1304,15 @@ function TriggerFields({ pool, price, lane, t, onChange }: { pool: Pool; price: 
         <Field
           label={t.kind === "chainlink" ? `Chainlink's ${w.base.symbol} price` : `${w.base.symbol} price`}
           hint={
-            t.kind === "chainlink"
+            wPrice === undefined
+              ? "Reading its price…"
+              : t.kind === "chainlink"
               ? `Now about ${fmt(wPrice)} ${w.quote.symbol} (the pool follows Chainlink). Chainlink updates on about a 0.5% move or hourly.`
               : `Now ${fmt(wPrice)} ${w.quote.symbol}${t.kind === "otherPool" ? ` in ${w.label}` : ""}`
           }
         >
           <Suffix value={t.price === undefined ? undefined : round(t.price)} suffix={w.quote.symbol} onChange={(x) => onChange({ ...t, price: num(x) })} />
-          <Chips values={[-10, -5, 5, 10]} current={undefined} label={(d) => `${d > 0 ? "+" : ""}${d}%`} onPick={(d) => onChange({ ...t, price: from * (1 + d / 100) })} />
+          {from !== undefined && <Chips values={[-10, -5, 5, 10]} current={undefined} label={(d) => `${d > 0 ? "+" : ""}${d}%`} onPick={(d) => onChange({ ...t, price: from * (1 + d / 100) })} />}
         </Field>
       )}
       {t.kind === "card" && <CardFields pool={pool} lane={lane} t={t} onChange={onChange} />}
@@ -1340,7 +1377,7 @@ function AdvancedFields({ value, onChange }: { value: Advanced; onChange: (a: Ad
       <Field label="Swap slippage limit" hint="How far past the price a swap may go (up to 10%). Past it, the run waits">
         <Suffix value={value.slippagePct} suffix="%" onChange={(x) => onChange({ ...value, slippagePct: Math.min(10, Math.max(0.1, Number(x))) })} />
       </Field>
-      <Field label="Rule expires after" hint="Then it stops running; the position stays yours. 0 = never">
+      <Field label="Plan expires after" hint="Then it stops running; the position stays yours. 0 = never">
         <Suffix value={value.expiryDays} suffix="days" onChange={(x) => onChange({ ...value, expiryDays: Math.max(0, Number(x)), expiresAt: undefined })} />
       </Field>
       <p className="text-[12px] text-[var(--muted)]">

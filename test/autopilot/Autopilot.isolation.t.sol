@@ -74,10 +74,10 @@ contract IsolationTest is AutopilotFixture {
     }
 
     /// @dev A payee paid in a token that calls it back runs with all the gas left (not PAYOUT_GAS): its debt at the
-    /// PositionManager is caught before the next member's money moves (Steps._clean), and the whole group reverts.
+    /// PositionManager undoes the payment (Steps.pay), not the group: the payee is owed it, and the debt is gone.
     /// forge-config: default.isolate = false
     /// forge-config: deep.isolate = false
-    function test_aDebtLeftInsideARun_revertsWithNotClean() public {
+    function test_aDebtLeftInsideARun_undoesThePaymentOnly() public {
         CallbackToken cb = new CallbackToken();
         MockAggregator feed = new MockAggregator(8, 1e8);
         prices.list(address(cb), address(feed), 1 days, false);
@@ -102,9 +102,16 @@ contract IsolationTest is AutopilotFixture {
         vm.fee(1 gwei);
         vm.txGasPrice(1 gwei);
         TokenPayee payee = new TokenPayee(positionManager, c1, 100e18);
-        vm.expectRevert(Steps.NotClean.selector);
+        uint256 snap = vm.snapshotState();
+        uint256 fair = c1.balanceOf(alice);
+        pilot.runTogether(ids, false, runner);
+        fair = c1.balanceOf(alice) - fair;
+        vm.revertToState(snap);
+        uint256 before = c1.balanceOf(alice);
         pilot.runTogether(ids, false, address(payee));
         assertFalse(payee.took());
+        assertGt(pilot.owed(address(payee), Currency.wrap(address(cb))), 0);
+        assertApproxEqRel(c1.balanceOf(alice) - before, fair, 1e12, "alice was paid less");
     }
 }
 

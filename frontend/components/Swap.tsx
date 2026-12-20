@@ -250,7 +250,7 @@ function LimitOrder() {
           </button>
         </div>
         <div className="mt-1 flex items-center gap-2">
-          <input className="min-w-0 flex-1 bg-transparent text-[30px] font-medium outline-none" placeholder={trim(market)} value={priceText} onChange={(e) => setPriceText(e.target.value)} />
+          <input aria-label="Price" inputMode="decimal" className="min-w-0 flex-1 bg-transparent text-[30px] font-medium outline-none" placeholder={trim(market)} value={priceText} onChange={(e) => setPriceText(e.target.value)} />
           <TokenPill token={pool.quote} />
         </div>
         <div className="mt-2 flex gap-1.5">

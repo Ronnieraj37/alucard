@@ -19,4 +19,4 @@ trap 'rm -rf broadcast/Deploy.s.sol/11155111/run-*.json.fork; [ -n "${KEEP:-}" ]
 KEEP=""
 if [ -f broadcast/Deploy.s.sol/11155111/run-latest.json ]; then KEEP=$(mktemp); cp broadcast/Deploy.s.sol/11155111/run-latest.json "$KEEP"; fi
 OUT_DIR=./deployments/fork ETH_POOL_USD=${ETH_POOL_USD:-1000000} forge script script/Deploy.s.sol --rpc-url $RPC --broadcast --private-key "$KEY" --sender "$ME" >/dev/null
-(cd frontend && SYNC_DIR=deployments/fork npm run sync --silent && RPC_URL=$RPC npx tsx scripts/bot/e2e-fork.ts)
+(cd frontend && RPC_URL=$RPC SYNC_DIR=deployments/fork npm run sync --silent && RPC_URL=$RPC npx tsx scripts/bot/e2e-fork.ts)

@@ -277,7 +277,7 @@ export function Empty({ text, children }: { text: string; children?: React.React
   );
 }
 
-/** Strategies run only while a pool's price is near Chainlink's: say so when it is not, and by how much. */
+/** Plans run only while a pool's price is near Chainlink's: say so when it is not, and by how much. */
 export function BandNote({ pool }: { pool: Pool }) {
   const { data } = useReadContracts({
     contracts: [
@@ -293,9 +293,9 @@ export function BandNote({ pool }: { pool: Pool }) {
   const text = link.result[0]
     ? (() => {
         const off = (priceAtTick(pool, near.result[1]) / priceAtTick(pool, link.result[1]) - 1) * 100;
-        return `This pool's price is ${Math.abs(off).toFixed(1)}% ${off < 0 ? "below" : "above"} Chainlink's. Strategies here wait until it is back ${width}; swaps and deposits still use the pool's price.`;
+        return `This pool's price is ${Math.abs(off).toFixed(1)}% ${off < 0 ? "below" : "above"} Chainlink's. Plans here wait until it is back ${width}; swaps and deposits still use the pool's price.`;
       })()
-    : "Chainlink has no fresh price for this pair right now, so strategies here wait.";
+    : "Chainlink has no fresh price for this pair right now, so plans here wait.";
   return (
     <p role="status" className="rounded-[10px] bg-[var(--amber-lt)] px-3 py-2 text-[12.5px] text-[var(--amber)]">
       {text}

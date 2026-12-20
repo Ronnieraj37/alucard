@@ -89,7 +89,7 @@ export default function ClosedPosition({ id }: { id: bigint }) {
 }
 
 function words(p: Past, who: string): [string, string] {
-  if (p.how === "moved") return ["This position was re-ranged", "Its strategy followed the price: it closed this range and opened a new one around the price, with the same money."];
+  if (p.how === "moved") return ["This position was re-ranged", "Its plan followed the price: it closed this range and opened a new one around the price, with the same money."];
   if (p.how === "strategy") return [ran(p.title), `It did what was set and sent everything to ${who} wallet. Nothing is left in this position.`];
   if (p.how === "owner") return ["This position was withdrawn", `Everything in it went to ${who} wallet.`];
   return ["This position is closed", "It was closed or emptied outside Alucard, so there is no record of it here."];
@@ -98,7 +98,7 @@ function words(p: Past, who: string): [string, string] {
 /** "If WETH falls" as something that happened. */
 function ran(title?: string): string {
   const m = title?.match(/^If (\S+) (falls|rises)$/);
-  return m ? `${m[1]} ${m[2] === "falls" ? "fell" : "rose"}, so the strategy ran` : "The strategy ran";
+  return m ? `${m[1]} ${m[2] === "falls" ? "fell" : "rose"}, so the plan ran` : "The plan ran";
 }
 
 const Line = ({ k, v }: { k: string; v: string }) => (

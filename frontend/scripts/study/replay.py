@@ -48,7 +48,7 @@ def main(positions_file, rules_file, out_file):
     s = E.load("eth_usdc_005")
     rules = json.load(open(rules_file))
     picked, skipped = pick(json.load(open(positions_file)), s)
-    rows, ratios, refused = [], [], {n: 0 for n in rules}
+    rows, ratios, refused, by_path = [], [], {n: 0 for n in rules}, {}
     for i, p, usd, end, taken, ev in picked:
         base = dict(
             pool="eth_usdc_005", start=p["t"], days=(end - p["t"]) / DAY, ticks=[p["tl"], p["tu"]], liquidity=p["L"],
@@ -62,6 +62,7 @@ def main(positions_file, rules_file, out_file):
             refused[n] += r["rules"]["refused"] > 0
         pct = lambda k: round(100 * (r[k]["final"] / r["deposit"] - 1), 2)
         rows.append([i, round(usd), int(p["t"]), round((end - p["t"]) / DAY, 1), int(taken is None), round(r["range"]["lo"]), round(r["range"]["hi"]), pct("noRules"), pct("hold"), got, runs])
+        by_path.setdefault(r["path"], []).append([rows[-1][7], rows[-1][8], *got])  # where the price went, seen from the range
         if taken:  # what the owner really collected, less the deposit that came back
             cols = [e for e in ev if e["k"] == "col"]
             real = sum(int(e["d"][1]) for e in cols) / 1e6 - int(taken["d"][1]) / 1e6
@@ -78,11 +79,15 @@ def main(positions_file, rules_file, out_file):
         return dict(id=name, p=[round(float(x), 2) for x in np.percentile(v, [5, 25, 50, 75, 95])], worst=round(float(v.min()), 2),
                     better=int((d > 0.1).sum()), worse=int((d < -0.1).sum()))
 
+    paths = [
+        dict(path=k, count=len(by_path[k]), mean=dict(zip(["alone", "hold", *rules], np.mean(by_path[k], axis=0).round(2).tolist())))
+        for k in ("above", "inside", "returned", "below") if k in by_path
+    ]
     out = dict(
         from_=int(s.ts[0]), to=int(s.ts[-1]), picked=len(rows), skipped=skipped,
         check=dict(n=len(ratios), median=round(float(np.median(ratios)), 3), within5=int(sum(abs(x - 1) <= 0.05 for x in ratios))),
         stats=[stats("alone", alone), stats("hold", [r[8] for r in rows])] + [stats(n, [r[9][k] for r in rows]) for k, n in enumerate(rules)],
-        rules=list(rules), rows=rows,
+        rules=list(rules), paths=paths, rows=rows,
     )
     json.dump(out, open(out_file, "w"), separators=(",", ":"))
     print({k: v for k, v in out.items() if k != "rows"}, "refused at least once:", refused)

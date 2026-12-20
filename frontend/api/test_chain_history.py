@@ -126,6 +126,27 @@ def test_a_stop_loss_runs_once_on_a_crash():
     assert r["rules"]["final"] > r["noRules"]["final"]  # it left before the rest of the fall
 
 
+def test_a_price_thrown_off_by_one_swap_runs_nothing():
+    """As in the contract, where nothing runs while the pool is far from Chainlink: one swap sends the pool 50% down and the
+    next one, 12 seconds later, brings it back. Neither a stop nor a trailing stop may act on it."""
+    p = np.full(200, 2000e-12) * np.exp(rng.normal(0, 0.0005, 200))
+    for checker, value in ((e.CHECK_TICK, -1054), (e.CHECK_TRAIL, 1054)):
+        s, _, ts = series(p, fee_pips=100, L=1e18)
+        k = len(s.ts) // 2
+        low = s.sp1[k] * math.sqrt(0.5)
+        at, back = s.ts[k] + 3, s.ts[k] + 15
+        put = lambda a, x: np.insert(a, k + 1, x)  # noqa: E731
+        s = e.replace(s, ts=put(s.ts, [at, back]), sp0=put(s.sp0, [s.sp1[k], low]), sp1=put(s.sp1, [low, s.sp1[k]]),
+                      lpre=put(s.lpre, [1e18] * 2), lpost=put(s.lpost, [1e18] * 2), fee_raw=put(s.fee_raw, [0.0] * 2),
+                      t0in=put(s.t0in, [True, False]), fee_per_l=put(s.fee_per_l, [0.0] * 2))
+        s.tick = np.floor(2 * np.log(s.sp1) / e.LN).astype(np.int64)
+        stop = order(lower=e.Side(checker=checker, value=value, actions=e.ACT_REMOVE | e.ACT_KEEP_FEES, remove_bps=e.BPS))
+        r = lambda: e.run(req(start=float(ts[0]), days=8, order=stop, delaySec=0), s)["rules"]["runs"]  # noqa: E731
+        assert r() == 1, checker  # without the check it would run at half the price
+        s.near = e.near_market(s.ts, s.tick, e.BAND)
+        assert r() == 0, checker
+
+
 def test_a_sale_too_big_for_the_slippage_waits():
     """As in the contract: when selling everything would move a thin pool more than the owner's slippage, the run
     reverts and waits (it is counted as refused) instead of selling part of it."""
@@ -207,6 +228,29 @@ def test_request_limits() -> None:
     assert "days" not in wide and wide["depositUsd"] == 250.0 and wide["range"]["loPct"] == -99.5, wide
     loose = backtest.check({"days": 365, "range": None, "ticks": None})  # a year is shortened later, as before
     assert loose == {"days": 365.0}, loose
+
+
+def test_a_run_that_never_pays_is_not_tried_at_every_swap() -> None:
+    """It used to be: a real history has a million swaps, and the replay never came back."""
+    n = 30_000
+    s, _, ts = series(2000e-12 * np.where(np.arange(n) % 2 == 0, 1.0, 1.02), 300)
+    d = e.Side(checker=e.CHECK_TIME, value=60, actions=e.ACT_REMOVE, remove_bps=2_000, repeat=True)
+    s.ts = ts[0] + (s.ts - ts[0]) / 300  # a swap every 12 seconds, for 100 hours
+    r = e.run(req(start=float(ts[0]), days=n / 24 / 300, maxCostUsd=1e-6, gasUsdPerM=2, order=order(upper=d)), s)["rules"]
+    assert r["runs"] == 0 and r["refused"] == r["unpaid"], r
+    assert e.OFTEN < r["refused"] < e.OFTEN + 150, r["refused"]  # then once an hour
+
+
+def test_expiry_stops_later_runs() -> None:
+    # oscillating 2% hourly steps trigger an arbitrage swap every 3600s inside the 5% range (300 = 0.03% fee band)
+    p = 2000e-12 * np.where(np.arange(24) % 2 == 0, 1.0, 1.02)
+    s, _, ts = series(p, 300)
+    # hourly timer repeating partial withdrawal: first execution is at +10800s, subsequent at +21600s+; 15000s expiry allows 1 run only
+    d = e.Side(checker=e.CHECK_TIME, value=60, actions=e.ACT_REMOVE, remove_bps=2_000, repeat=True)
+    r_open = e.run(req(start=float(ts[0]), days=5, gasUsdPerM=0, order=order(upper=d)), s)
+    r_exp = e.run(req(start=float(ts[0]), days=5, gasUsdPerM=0, expirySec=15000, order=order(upper=d)), s)
+    assert r_open["rules"]["runs"] >= 3, r_open["rules"]
+    assert r_exp["rules"]["runs"] == 1, r_exp["rules"]
 
 
 if __name__ == "__main__":

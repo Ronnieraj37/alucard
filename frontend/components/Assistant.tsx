@@ -1,6 +1,6 @@
 "use client";
 
-// The strategy assistant, as a panel beside the steps (the pattern of Zapier Copilot and n8n's assistant). Say or type
+// The plan assistant, as a panel beside the steps (the pattern of Zapier Copilot and n8n's assistant). Say or type
 // what should happen; when something it needs is missing it asks one question with options to click, and when it has
 // enough it fills in the steps. The server asks Gemini, coerces the answer into the editor's types and checks it with
 // the editor's own validation. Nothing is signed: the LP reads the steps and the plain-words summary, replays it, then
@@ -22,7 +22,7 @@ type SpeechCtor = new () => {
   stop: () => void;
 };
 
-/** One message in the thread. `before` is the strategy a build replaced (for Undo). */
+/** One message in the thread. `before` is the plan a build replaced (for Undo). */
 type Msg =
   | { role: "user"; text: string }
   | { role: "assistant"; kind: "ask"; text: string; options: string[] }
@@ -44,6 +44,7 @@ export default function Assistant({
   price,
   ticks,
   rules,
+  first = "",
   onApply,
   onBacktest,
   onClose,
@@ -52,11 +53,13 @@ export default function Assistant({
   price: number;
   ticks?: [number, number];
   rules: Rules;
+  /** Already typed when it opens. */
+  first?: string;
   onApply: (r: Rules) => void;
   onBacktest?: () => void;
   onClose: () => void;
 }) {
-  const [text, setText] = useState("");
+  const [text, setText] = useState(first);
   const [busy, setBusy] = useState(false);
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [listening, setListening] = useState(false);
@@ -251,7 +254,7 @@ export default function Assistant({
                     ) : null}
                     {onBacktest && !m.undone && m.problems.length === 0 && m === last && same(rules, m.applied) && (
                       <button className="ai-chip" onClick={onBacktest}>
-                        Replay on real history
+                        Test it
                       </button>
                     )}
                   </div>
@@ -288,7 +291,7 @@ export default function Assistant({
               send();
             }
           }}
-          placeholder={last?.role === "assistant" && last.kind === "ask" ? "Pick an option, or answer in your own words" : empty ? "Describe your strategy…" : "Describe a change…"}
+          placeholder={last?.role === "assistant" && last.kind === "ask" ? "Pick an option, or answer in your own words" : empty ? "Describe your plan…" : "Describe a change…"}
           maxLength={600}
           disabled={busy}
           aria-label="Message the assistant"

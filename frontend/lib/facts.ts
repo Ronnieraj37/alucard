@@ -13,5 +13,5 @@ export const BAND = { pct: 2, stablePct: 0.5, ticks: 200, stableTicks: 50 } as c
 /** Autopilot.minPosition, set at deploy: the smallest position a strategy can be attached to. */
 export const MIN_POSITION_USD = 10;
 
-/** "0.15% of an exit, 0.05% of a move or re-range, 2% of fees put back ($100 at most)" */
-export const FEE_TEXT = `${FEE.exitPct}% of an exit, ${FEE.movePct}% of a move or re-range, ${FEE.feesPct}% of fees put back ($${FEE.capUsd} at most)`;
+/** "0.15% of an exit, 0.05% of a move into another range or pool, 2% of fees put back ($100 at most)" */
+export const FEE_TEXT = `${FEE.exitPct}% of an exit, ${FEE.movePct}% of a move into another range or pool, ${FEE.feesPct}% of fees put back ($${FEE.capUsd} at most)`;

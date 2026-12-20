@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowLeft, Clock, Fuel, Pencil, Play, RefreshCw, ShieldAlert, Sparkles, Waypoints } from "lucide-react";
+import { CircleCheck, ArrowLeft, Clock, Fuel, Pencil, Play, RefreshCw, ShieldAlert, Sparkles, Waypoints } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
@@ -15,7 +15,7 @@ import { autopilotAbi } from "@/lib/generated/abis";
 import { deadline, useSign, withMaxCost } from "@/lib/open";
 import { type Position, type RuleInfo, type SideMemo, liveLanes, liveSide, usePosition } from "@/lib/positions";
 import { CORE, MIN_POSITION_USD, type Pool, dollars, fmt, isFull, priceAtTick, priceRange } from "@/lib/pools";
-import { type Advanced, DEFAULT_ADVANCED, LANES, type Lane, type LaneId, type Rules, atPrices, describeBack, describeLane, describePlan, whenClause, describeWhen, emptyRules, laneTitle, legPools } from "@/lib/rules";
+import { type Advanced, DEFAULT_ADVANCED, LANES, type Lane, type LaneId, type Rules, atPrices, describeBack, describeLane, describePlan, whenClause, describeWhen, emptyRules, laneTitle, legPools, planFingerprint } from "@/lib/rules";
 import { useTx } from "@/lib/tx";
 import { FEE_TEXT } from "@/lib/facts";
 
@@ -30,6 +30,7 @@ export default function PositionDetail({ id }: { id: bigint }) {
   const tx = useTx();
   const [editor, setEditor] = useState(false);
   const [tried, setTried] = useState(false); // the editor shows how saving went, not an older error of this page
+  const [lastTested, setLastTested] = useState<{ hash: string; approx: boolean } | null>(null);
   const p = q.data;
 
   if (q.isLoading) return <Wrap><Empty text="Loading…" /></Wrap>;
@@ -59,7 +60,7 @@ export default function PositionDetail({ id }: { id: bigint }) {
     }, done);
   const run = (lane: LaneId) => act("Run this step", { label: "", call: pilotCall("run", [p.id, liveSide({ ...r!, pool: p.pool }, lane), address]) }, "Done");
   const poke = (lane: LaneId) => act("Update", { label: "", call: pilotCall("poke", [p.id, liveSide({ ...r!, pool: p.pool }, lane)]) }, "Updated");
-  const end = () => act("Take the strategy off", { label: "", call: endCall(p.id) }, "Strategy removed. The position is as it was.");
+  const end = () => act("Take the plan off", { label: "", call: endCall(p.id) }, "Plan removed. The position is as it was.");
   const save = (rules: Rules, adv: Advanced) =>
     tx.run(async () => {
       // a second position that still fits is used again
@@ -67,12 +68,12 @@ export default function PositionDetail({ id }: { id: bigint }) {
       const input = { id: p.id, pool: p.pool, range: [p.tickLower, p.tickUpper] as [number, number], rules, adv: await withMaxCost(client, adv, rules), owner: address!, chainId: CHAIN_ID, subscriber: p.subscriber, parkId: same ? r!.parkId : undefined };
       const batch = await tx.canBatch();
       const steps = await attachCalls(client, input, await deadline(client), sign, batch);
-      await sendAll(r ? "Change the strategy" : "Add the strategy", steps);
+      await sendAll(r ? "Change the plan" : "Add the plan", steps);
       setEditor(false);
-    }, "Strategy saved");
+    }, "Plan saved");
   const close = () =>
     tx.run(async () => {
-      // whichever position holds the money keeps to the strategy's slippage (0.5% without one); the other holds about a cent
+      // whichever position holds the money keeps to the plan's slippage (0.5% without one); the other holds about a cent
       const slip = Math.round((r?.advanced.slippagePct ?? 0.5) * 100);
       const parked = r?.status === "parked";
       const park = r?.parkId && r.rules.plan?.parkPool ? { id: r.parkId, pool: legPools(p.pool, r.rules.plan).away } : null;
@@ -140,7 +141,7 @@ export default function PositionDetail({ id }: { id: bigint }) {
       <div className="card p-4">
         <div className="mb-3 flex flex-wrap items-center gap-2">
           <Sparkles className="h-4 w-4" />
-          <div className="font-semibold">{away ? "Away: coming back" : "Strategy"}</div>
+          <div className="font-semibold">{away ? "Away: coming back" : "Plan"}</div>
           {!!r?.expiry && <span className="text-[12px] text-[var(--muted)]">· expires {new Date(r.expiry * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}</span>}
           {mine && r && !away && (
             <button className="btn btn-light ml-auto !py-1.5" onClick={() => (setEditor(true), setTried(false))}>
@@ -156,23 +157,31 @@ export default function PositionDetail({ id }: { id: bigint }) {
         {!r && (
           <div className="flex flex-col items-start gap-3">
             <p className="text-[13px] text-[var(--ink2)]">
-              No strategy yet. Say what should happen while you are away: a stop-loss, taking profit, following the price, reinvesting fees. The position stays in your wallet; you only let Alucard carry out what you set.
+              No plan yet. Leave to another pool and come back, take profit in steps, set a trailing stop, or reinvest fees — join conditions, replay it on real swaps, then sign. The position stays in your wallet.
             </p>
             {small ? (
-              <p className="text-[12.5px] text-[var(--amber)]">Strategies need a position of ${MIN_POSITION_USD} or more.</p>
+              <p className="text-[12.5px] text-[var(--amber)]">Plans need a position of ${MIN_POSITION_USD} or more.</p>
             ) : (
               <button className="btn btn-dark" disabled={!mine} onClick={() => (setEditor(true), setTried(false))}>
-                <Sparkles className="h-3.5 w-3.5" /> Add a strategy
+                <Sparkles className="h-3.5 w-3.5" /> Add a plan
               </button>
             )}
           </div>
         )}
         {r && <Sides p={p} r={r} busy={tx.state.busy} can={!!address} onRun={run} onPoke={poke} />}
         {r && (
-          <div className="mt-3 flex items-start gap-1.5 border-t border-[var(--line2)] pt-3 text-[12.5px] leading-relaxed text-[var(--muted)]">
-            <Fuel className="mt-[3px] h-3.5 w-3.5 shrink-0" />
-            <span>A run costs its gas, never over {dollars(r.advanced.maxCostUsd)}, plus our fee: {FEE_TEXT}. Both are taken from what it moves.</span>
-          </div>
+          <>
+            {lastTested && lastTested.hash === planFingerprint(p.pool, r.rules, r.advanced, [p.tickLower, p.tickUpper]) && (
+              <div className="mt-3 flex items-center gap-1.5 border-t border-[var(--line2)] pt-3 text-[12px] text-[var(--ink2)]">
+                <CircleCheck className="h-3.5 w-3.5 text-[var(--sage)]" />
+                You tested exactly this plan{lastTested.approx ? " (approximated)" : ""}
+              </div>
+            )}
+            <div className="mt-3 flex items-start gap-1.5 border-t border-[var(--line2)] pt-3 text-[12.5px] leading-relaxed text-[var(--muted)]">
+              <Fuel className="mt-[3px] h-3.5 w-3.5 shrink-0" />
+              <span>A run costs its gas, never over {dollars(r.advanced.maxCostUsd)}, plus our fee: {FEE_TEXT}. Both are taken from what it moves.</span>
+            </div>
+          </>
         )}
       </div>
 
@@ -195,14 +204,15 @@ export default function PositionDetail({ id }: { id: bigint }) {
           amountsLabel={`${fmt(p.amount0)} ${live.token0.symbol} + ${fmt(p.amount1)} ${live.token1.symbol}`}
           initialRules={r?.rules ?? emptyRules()}
           initialAdvanced={r?.advanced ?? DEFAULT_ADVANCED}
+          initialTested={lastTested}
           ticks={[p.tickLower, p.tickUpper]}
           tick={p.tick}
-          saveLabel={tx.state.busy ? "Saving…" : r ? "Save strategy" : "Add this strategy"}
+          saveLabel={tx.state.busy ? "Saving…" : r ? "Save plan" : "Add this plan"}
           range={full ? { full: true } : { loPct: (lo / price - 1) * 100, hiPct: (hi / price - 1) * 100 }}
           busy={tx.state.busy}
           status={!tried ? null : tx.state.error ? { text: tx.state.error, error: true } : tx.state.busy && tx.state.message ? { text: tx.state.message, error: false } : null}
           onClose={() => setEditor(false)}
-          onSave={(r, a) => (setTried(true), save(r, a))}
+          onSave={(r, a, t) => (setTried(true), t !== undefined && setLastTested(t), save(r, a))}
         />
       )}
     </Wrap>
@@ -250,9 +260,9 @@ function Sides({ p, r, busy, can, onRun, onPoke }: { p: Position; r: RuleInfo; b
 }
 
 function StatusBadge({ r, inRange }: { r: RuleInfo | null; inRange: boolean }) {
-  if (r?.status === "waiting") return <span className="text-[12px] font-semibold text-[var(--blue)]">● Waiting in tokens</span>;
-  if (r?.status === "parked") return <span className="text-[12px] font-semibold text-[var(--blue)]">● In {r.livePool.label}</span>;
-  return <span className={`text-[12px] font-semibold ${inRange ? "text-[var(--sage)]" : "text-[var(--amber)]"}`}>{inRange ? "● In range" : "● Out of range"}</span>;
+  if (r?.status === "waiting") return <span className="pill blue">Waiting in tokens</span>;
+  if (r?.status === "parked") return <span className="pill blue">In {r.livePool.label}</span>;
+  return <span className={`pill ${inRange ? "sage" : "amber"}`}>{inRange ? "In range" : "Out of range"}</span>;
 }
 
 function ParkedRange({ pool, range, tick }: { pool: Pool; range: [number, number]; tick: number }) {

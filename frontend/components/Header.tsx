@@ -13,6 +13,8 @@ import { CHAIN_ID, CHAINS, type ChainId, SUPPORTED, setChain } from "@/lib/chain
 import { useTx } from "@/lib/tx";
 
 const NAV = [
+  { href: "/backtest", label: "Backtest" },
+  { href: "/compare", label: "Compare" },
   { href: "/swap", label: "Swap" },
   { href: "/pool", label: "Pool" },
   { href: "/keeper", label: "Keeper" },
@@ -41,8 +43,8 @@ export default function Header() {
 
   return (
     <header className="sticky top-0 z-30 px-2 pt-2 sm:px-3 sm:pt-3">
-      <div className="mx-auto flex h-14 max-w-[1200px] items-center gap-1 rounded-full border border-white/10 bg-[rgba(8,10,32,0.78)] pl-3 pr-1.5 sm:pl-4 sm:pr-2 shadow-[0_20px_50px_-30px_rgba(0,0,0,0.9)] backdrop-blur-md sm:gap-5">
-        <Link href="/" className="flex shrink-0 items-center gap-2.5 max-[359px]:hidden" aria-label="Alucard home">
+      <div className="mx-auto flex h-14 max-w-[1200px] items-center gap-1 rounded-full border border-white/10 bg-[rgba(8,10,32,0.78)] pl-2.5 pr-1.5 sm:pl-4 sm:pr-2 shadow-[0_20px_50px_-30px_rgba(0,0,0,0.9)] backdrop-blur-md sm:gap-5">
+        <Link href="/" className="flex shrink-0 items-center gap-2.5" aria-label="Alucard home">
           <Mark size={26} />
           <span className="hidden text-[15px] font-semibold tracking-tight sm:inline">{APP_NAME}</span>
         </Link>
@@ -52,7 +54,7 @@ export default function Header() {
               key={n.href}
               href={n.href}
               aria-current={path.startsWith(n.href) ? "page" : undefined}
-              className={`rounded-full px-2 py-1.5 text-[13px] transition-colors sm:px-3.5 sm:py-2 sm:text-sm ${PHONE_MORE.includes(n.href) ? "max-sm:hidden " : ""}${path.startsWith(n.href) ? "bg-white/10 text-white" : "text-[var(--muted)] hover:bg-white/5 hover:text-white"}`}
+              className={`rounded-full px-1.5 py-1.5 text-[13px] transition-colors md:px-3.5 md:py-2 md:text-sm ${PHONE_MORE.includes(n.href) ? "max-md:hidden " : ""}${path.startsWith(n.href) ? "bg-white/10 text-white" : "text-[var(--muted)] hover:bg-white/5 hover:text-white"}`}
             >
               {n.label}
             </Link>
@@ -62,9 +64,7 @@ export default function Header() {
         {mounted && (
         <div className="ml-auto flex items-center gap-1 sm:gap-2">
           <span className="hidden lg:contents">
-            {tx.state.busy && <span className="text-xs text-[var(--muted)]">{tx.state.message}</span>}
-            {!tx.state.busy && tx.state.message && <span className="text-xs text-[var(--sage)]">{tx.state.message}</span>}
-            {tx.state.error && <span className="max-w-[240px] truncate text-xs text-[var(--rose)]">{tx.state.error}</span>}
+            {tx.state.busy && <span className="max-w-[220px] truncate text-xs text-[var(--muted)]">{tx.state.message}</span>}
           </span>
           <NetworkMenu
             onPick={(id) => {
@@ -129,17 +129,16 @@ function WalletMenu({ address, busy, onFaucet, onDisconnect }: { address: string
 }
 
 /** The network the app is on, and the others it is deployed on. */
-/** On a phone the header has room for three links: the others are one tap away. */
-/** On a phone the bar holds Swap and Pool; these sit under More. */
-const PHONE_MORE = ["/keeper", "/docs"];
+/** On a phone the bar holds Backtest and Pool; these sit under More. */
+const PHONE_MORE = ["/compare", "/swap", "/keeper", "/docs"];
 
 function MoreMenu({ path }: { path: string }) {
   const { open, setOpen, ref } = useMenu();
   const more = NAV.filter((n) => PHONE_MORE.includes(n.href));
   return (
-    <div ref={ref} className="relative sm:hidden">
+    <div ref={ref} className="relative md:hidden">
       <button
-        className={`flex items-center gap-0.5 rounded-full px-2 py-1.5 text-[13px] ${more.some((n) => path.startsWith(n.href)) ? "bg-white/10 text-white" : "text-[var(--muted)]"}`}
+        className={`flex items-center gap-0.5 rounded-full px-1.5 py-1.5 text-[13px] ${more.some((n) => path.startsWith(n.href)) ? "bg-white/10 text-white" : "text-[var(--muted)]"}`}
         onClick={() => setOpen((o) => !o)}
         aria-haspopup="menu"
         aria-expanded={open}
@@ -164,10 +163,10 @@ function NetworkMenu({ onPick }: { onPick: (id: ChainId) => void }) {
   const { open, setOpen, ref } = useMenu();
   return (
     <div ref={ref} className="relative">
-      <button className="net-btn" onClick={() => setOpen((o) => !o)} aria-haspopup="menu" aria-expanded={open} title="Network">
+      <button className="net-btn" onClick={() => setOpen((o) => !o)} aria-haspopup="menu" aria-expanded={open} title="Network" aria-label={`Network: ${CHAINS[CHAIN_ID].label}`}>
         <NetDot id={CHAIN_ID} />
         <span className="hidden sm:inline">{CHAINS[CHAIN_ID].short}</span>
-        <ChevronDown className="h-3.5 w-3.5 opacity-60" />
+        <ChevronDown className="h-3.5 w-3.5 opacity-60 max-sm:hidden" />
       </button>
       {open && (
         <div className="net-menu" role="menu">

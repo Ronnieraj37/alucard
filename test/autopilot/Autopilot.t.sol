@@ -550,6 +550,7 @@ contract AutopilotTest is AutopilotFixture {
         cs[0] = c1.toId();
         // nobody else can
         vm.prank(bob);
+        vm.expectRevert(Steps.NothingToMove.selector);
         pilot.cashOut(cs, bob);
         assertEq(poolManager.balanceOf(alice, c1.toId()), held);
         uint256 before = c1.balanceOf(alice);

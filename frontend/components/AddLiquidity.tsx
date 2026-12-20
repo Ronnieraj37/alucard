@@ -35,19 +35,32 @@ import {
   toRaw,
 } from "@/lib/pools";
 import { routeLabel } from "@/lib/quote";
-import { type Advanced, type Rules, DEFAULT_ADVANCED, LANES, TEMPLATES, allErrors, atPrices, backLaneOf, describeLane, emptyRules, has, inPool, isValid, laneTitle, validate, whenClause } from "@/lib/rules";
+import { rangeTicks } from "@/lib/replay";
+import { type Shared, unpack } from "@/lib/share";
+import { type Advanced, type Rules, DEFAULT_ADVANCED, LANES, TEMPLATES, allErrors, atPrices, backLaneOf, describeLane, emptyRules, has, inPool, isValid, laneTitle, planFingerprint, rescale, validate, whenClause } from "@/lib/rules";
+import Backtest from "@/components/Backtest";
 import { useTokenBalance, useTx } from "@/lib/tx";
 import { FEE_TEXT } from "@/lib/facts";
 
 type Preset = "2" | "5" | "15" | "full";
-/** The strategies offered in one tap (templates from lib/rules). The rest, and building your own, are in the editor. */
-const QUICK = ["stopLoss", "takeProfit", "exitRange", "trailingStop"];
+/** The plans offered in one tap (templates from lib/rules). The rest, and building your own, are in the editor. */
+const QUICK = ["plan", "otherPool", "stopLoss", "takeProfit", "trailingStop"];
 
 /** No pair is chosen for the user: the form starts empty, with only the pair to pick. A new pair starts a fresh form. */
 export default function AddLiquidity() {
   const [poolIndex, setPoolIndex] = useState<number | null>(null);
+  // a plan brought from /backtest (or from somebody's link): its pair, range and steps
+  const [shared, setShared] = useState<Shared | null>(null);
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    const s = unpack(q.get("p"));
+    if (!s) return;
+    setShared(s);
+    setPoolIndex(s.pool.index);
+    window.history.replaceState(null, "", window.location.pathname);
+  }, []);
   const pool = poolIndex === null ? null : poolByIndex(poolIndex)!;
-  return pool ? <Form key={pool.index} pool={pool} onPool={setPoolIndex} /> : <Empty onPick={setPoolIndex} />;
+  return pool ? <Form key={pool.index} pool={pool} shared={shared?.pool.index === pool.index ? shared : null} onPool={setPoolIndex} /> : <Empty onPick={setPoolIndex} />;
 }
 
 /** The page: one card, centred; when a condition is attached it makes room for the panel beside it. */
@@ -73,7 +86,7 @@ function Empty({ onPick }: { onPick: (index: number) => void }) {
     <div className="rounded-[12px] bg-[var(--paper)] p-3 text-center shadow-[inset_0_0_0_1px_var(--line2)]">
       <div className="text-[12px] text-[var(--muted)]">{label}</div>
       <div className="text-[20px] font-semibold text-[var(--muted2)]">—</div>
-      <div className="text-[12px] text-transparent">.</div>
+      <div className="text-[12px] invisible">.</div>
     </div>
   );
   return (
@@ -96,9 +109,9 @@ function Empty({ onPick }: { onPick: (index: number) => void }) {
           <div className="mt-1.5 text-[12px] text-[var(--muted)]">Pick a pair to see its price.</div>
         </section>
         <section aria-disabled className="opacity-60">
-          <div className="mb-2 flex items-center justify-between">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
             <div className="label">Price range</div>
-            <div className="flex gap-1">
+            <div className="flex flex-wrap gap-1">
               {["±2%", "±5%", "±15%", "Full"].map((x) => (
                 <button key={x} className="chip" disabled>
                   {x}
@@ -127,7 +140,7 @@ function Empty({ onPick }: { onPick: (index: number) => void }) {
   );
 }
 
-function Form({ pool, onPool }: { pool: Pool; onPool: (index: number) => void }) {
+function Form({ pool, shared, onPool }: { pool: Pool; shared: Shared | null; onPool: (index: number) => void }) {
   const router = useRouter();
   const { open: connect } = useAppKit();
   const { address, isConnected } = useAccount();
@@ -233,17 +246,41 @@ function Form({ pool, onPool }: { pool: Pool; onPool: (index: number) => void })
     },
   });
   const m = entered ? plan.data : undefined;
-  // ---------------- strategy (optional)
+  // ---------------- plan (optional)
   const [rules, setRules] = useState<Rules>(emptyRules());
   const [advanced, setAdvanced] = useState<Advanced>(DEFAULT_ADVANCED);
   const [editor, setEditor] = useState(false);
+  const [replayOpen, setReplayOpen] = useState(false);
+  const [tested, setTested] = useState<{ hash: string; approx: boolean } | null>(null);
+  const [fromBacktest, setFromBacktest] = useState(false);
   const hasRules = !!rules.down.trigger || !!rules.up.trigger;
-  // the range can change after the strategy was set (a move coming back "into this range", say): check again
+  // the range can change after the plan was set (a move coming back "into this range", say): check again
   const ruleCheck = hasRules ? validate(pool, rules, [tl, tu]) : null;
   const ruleProblem = ruleCheck && !isValid(ruleCheck) ? allErrors(ruleCheck)[0] : null;
   const [quick, setQuick] = useState<string | null>(null);
   const [cond, setCond] = useState(false);
-  /** A one-tap strategy for this pair and range; null where it makes no sense (leaving a full range, say). */
+
+  // ---------------- what its runs cost, and the limit the user signs (resolved before testing & signing)
+  const cost = useQuery({ queryKey: ["run-cost", JSON.stringify(rules)], enabled: hasRules && !!client, staleTime: 30_000, queryFn: () => runCostNow(client, rules) });
+  const maxCost = advanced.maxCostUsd || suggestMaxCost(cost.data ?? 0);
+  const effectiveAdv = hasRules && maxCost > 0 ? { ...advanced, maxCostUsd: maxCost } : advanced;
+  const currentHash = hasRules && ticks && !ruleProblem ? planFingerprint(pool, rules, effectiveAdv, [tl, tu]) : "";
+  const matched = !!currentHash && tested?.hash === currentHash;
+
+  // a shared plan, once today's price is known: its levels keep their distance from the price
+  const [brought, setBrought] = useState(shared);
+  useEffect(() => {
+    if (!brought || !(price > 0)) return;
+    const t = rangeTicks(pool, price, brought.range);
+    setPreset(null);
+    setTicks(t);
+    setRules(rescale(pool, brought.rules, price / brought.price));
+    setAdvanced(brought.advanced ?? DEFAULT_ADVANCED);
+    setCond(true);
+    setFromBacktest(true);
+    setBrought(null);
+  }, [brought, price, pool]);
+  /** A one-tap plan for this pair and range; null where it makes no sense (leaving a full range, say). */
   const quickRules = (id: string) => {
     const t = ticks && TEMPLATES.find((x) => x.id === id)?.build(pool, price, ticks);
     return t && isValid(validate(pool, t, ticks)) ? t : null;
@@ -257,9 +294,6 @@ function Form({ pool, onPool }: { pool: Pool; onPool: (index: number) => void })
     pickQuick(null);
   };
 
-  // ---------------- what its runs cost, and the limit the user signs
-  const cost = useQuery({ queryKey: ["run-cost", JSON.stringify(rules)], enabled: hasRules && !!client, staleTime: 30_000, queryFn: () => runCostNow(client, rules) });
-  const maxCost = advanced.maxCostUsd || suggestMaxCost(cost.data ?? 0);
   const tooSmall = hasRules && !!m && m.usdUsed < MIN_POSITION_USD;
   const thin = hasRules && !!m && !tooSmall && cost.data !== undefined && m.usdUsed < smallestSensible(cost.data);
 
@@ -267,27 +301,27 @@ function Form({ pool, onPool }: { pool: Pool; onPool: (index: number) => void })
   const tx = useTx();
   const { open, attach } = useOpenPosition(tx);
   const withRules = hasRules ? rules : undefined;
-  // a position that is open while its strategy still waits for its confirmation, with what was chosen for it
+  // a position that is open while its plan still waits for its confirmation, with what was chosen for it
   const [opened, setOpened] = useState<{ id: bigint; order: Parameters<typeof attach>[1] } | null>(null);
   const [finishing, setFinishing] = useState(false);
   const asks = useQuery({
-    queryKey: ["asks", address, poolIndex, tl, tu, JSON.stringify(withRules ?? null), String(m?.mix.max0), String(m?.mix.max1)],
+    queryKey: ["asks", address, poolIndex, tl, tu, JSON.stringify(withRules ?? null), effectiveAdv.maxCostUsd, effectiveAdv.slippagePct, effectiveAdv.expiryDays, String(m?.mix.max0), String(m?.mix.max1)],
     enabled: !!address && !!m && !short && !tx.state.busy && opened === null,
     staleTime: 20_000,
     placeholderData: (x) => x,
-    queryFn: async () => openAsks(client, { pool, range: [tl, tu], mix: m!.mix, rules: withRules, adv: { ...advanced, maxCostUsd: maxCost }, owner: address!, chainId: CHAIN_ID, have0: raw0, have1: raw1 }, await tx.canBatch()),
+    queryFn: async () => openAsks(client, { pool, range: [tl, tu], mix: m!.mix, rules: withRules, adv: effectiveAdv, owner: address!, chainId: CHAIN_ID, have0: raw0, have1: raw1 }, await tx.canBatch()),
   });
   const rangeLabel = full ? "Full range" : `${fmt(lo)} – ${fmt(hi)} ${pool.quote.symbol}`;
   const amountsLabel = m ? `${fmt(m.base)} ${pool.base.symbol} + ${fmt(m.quote)} ${pool.quote.symbol}` : "";
   const submit = async () => {
-    const order = { pool, range: [tl, tu] as [number, number], rules: withRules, adv: advanced };
+    const order = { pool, range: [tl, tu] as [number, number], rules: withRules, adv: effectiveAdv };
     let id: bigint | undefined;
     const ok = await tx.run(async () => (id = await open({ ...order, have0: raw0, have1: raw1, swap: swaps, onOpened: (x) => setOpened({ id: x, order }) })), "Position opened");
     if (ok) router.push(`/pool/${id}`);
   };
   const finish = async () => {
     setFinishing(true);
-    if (await tx.run(() => attach(opened!.id, opened!.order), "Strategy is on")) router.push(`/pool/${opened!.id}`);
+    if (await tx.run(() => attach(opened!.id, opened!.order), "Plan is on")) router.push(`/pool/${opened!.id}`);
   };
 
   const buttonText = !isConnected
@@ -297,14 +331,16 @@ function Form({ pool, onPool }: { pool: Pool; onPool: (index: number) => void })
       : short
         ? `Not enough ${shortBase && shortQuote ? "balance" : shortBase ? pool.base.symbol : pool.quote.symbol}`
         : tooSmall
-          ? `A strategy needs $${MIN_POSITION_USD} or more`
+          ? `A plan needs $${MIN_POSITION_USD} or more`
           : !m
             ? swaps
               ? "Finding the best swap…"
               : "One moment…"
             : hasRules
-              ? "Open with this strategy"
-              : "Open position";
+              ? "Open with this plan"
+              : cond
+                ? "Open without a plan"
+                : "Open position";
   const broke = isConnected && balBase !== undefined && balQuote !== undefined && balBase === 0n && balQuote === 0n;
 
   if (opened && (finishing || !tx.state.busy))
@@ -313,11 +349,11 @@ function Form({ pool, onPool }: { pool: Pool; onPool: (index: number) => void })
         <div className="card flex flex-col gap-4 p-5" role="status">
           <CircleCheck className="h-7 w-7 text-[var(--sage)]" />
           <div>
-            <h1 className="text-[22px] font-semibold leading-tight">Your position is open. Its strategy is not on yet.</h1>
-            <p className="mt-2 text-[14px] leading-relaxed text-[var(--ink2)]">It needs one more confirmation in your wallet. Until then, nothing happens by itself.</p>
+            <h1 className="text-[22px] font-semibold leading-tight">Your position is open. Its plan is not on yet.</h1>
+            <p className="mt-2 text-[14px] leading-relaxed text-[var(--ink2)]">One more confirmation in your wallet saves the plan for this position. Without it you keep a normal Uniswap position, and nothing happens by itself.</p>
           </div>
           <button className="btn btn-dark w-full !rounded-[14px] !py-3.5 !text-[15px]" disabled={tx.state.busy} onClick={finish}>
-            {tx.state.busy ? tx.state.message : "Switch on the strategy"}
+            {tx.state.busy ? tx.state.message : "Switch on the plan"}
           </button>
           <button className="btn btn-light w-full !rounded-[14px] !py-3" disabled={tx.state.busy} onClick={() => router.push(`/pool/${opened.id}`)}>
             Not now, show my position
@@ -367,9 +403,9 @@ function Form({ pool, onPool }: { pool: Pool; onPool: (index: number) => void })
 
         {/* range */}
         <section>
-          <div className="mb-2 flex items-center justify-between">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
             <div className="label">Price range</div>
-            <div className="flex gap-1">
+            <div className="flex flex-wrap gap-1">
               {(
                 [
                   ["2", "±2%"],
@@ -403,6 +439,7 @@ function Form({ pool, onPool }: { pool: Pool; onPool: (index: number) => void })
           {only !== "quote" && <TokenBox label={pool.base.symbol} token={pool.base} value={texts.base} onChange={(t) => type("base", t)} balance={balBase} />}
           {only !== "base" && <TokenBox label={pool.quote.symbol} token={pool.quote} value={texts.quote} onChange={(t) => type("quote", t)} balance={balQuote} />}
           {only && <p className="px-1 text-[12px] text-[var(--muted)]">At today&apos;s price, this range holds only {only === "base" ? pool.base.symbol : pool.quote.symbol}.</p>}
+          {!entered && !only && <p className="px-1 text-[12px] text-[var(--muted)]">Only have one of them? Enter it and put 0 in the other: part of it is swapped, and you see the swap before you confirm.</p>}
           {lacks && (
             <p className="px-1 text-[12px] text-[var(--muted)]">
               Lower the {lacks[0].symbol} to what you have: part of your {lacks[1].symbol} is then swapped for the rest.
@@ -450,9 +487,9 @@ function Form({ pool, onPool }: { pool: Pool; onPool: (index: number) => void })
             <ShieldCheck className="h-4 w-4" />
           </span>
           <span className="min-w-0">
-            <span className="block text-[13.5px] font-medium text-[var(--ink)]">{cond ? "Condition" : "Attach a condition"}</span>
+            <span className="block text-[13.5px] font-medium text-[var(--ink)]">{cond ? "Plan" : "Attach a plan"}</span>
             <span className="block text-[12px] leading-snug text-[var(--muted)]">
-              {!cond ? "Stop loss, take profit, trailing stop or your own: it runs while you are away" : hasRules ? (quick ? inPool(pool, TEMPLATES.find((x) => x.id === quick)!.name) : "Your own strategy") : "Pick one"}
+              {!cond ? "Say what happens when the price leaves, and test it first" : hasRules ? (quick ? inPool(pool, TEMPLATES.find((x) => x.id === quick)!.name) : fromBacktest ? "From the backtest" : "Your own plan") : "Pick one"}
             </span>
           </span>
           <Plus className="attach-x ml-auto h-4 w-4 shrink-0 text-[var(--muted)]" aria-label={cond ? "Remove the condition" : undefined} />
@@ -469,7 +506,7 @@ function Form({ pool, onPool }: { pool: Pool; onPool: (index: number) => void })
               {QUICK.map((id, i) => {
                 const tpl = TEMPLATES.find((x) => x.id === id)!;
                 const fits = !!quickRules(id);
-                return <Choice key={id} i={i} on={quick === id} name={inPool(pool, tpl.name)} text={fits ? inPool(pool, tpl.short) : "Not for this range"} disabled={!fits} onPick={() => pickQuick(id)} />;
+                return <Choice key={id} wide={i === 0} i={i} on={quick === id} name={inPool(pool, tpl.name)} text={fits ? inPool(pool, tpl.short) : "Not for this range"} disabled={!fits} onPick={() => pickQuick(id)} />;
               })}
             </div>
             {/* building your own is a different thing from a one-tap choice: it opens the builder */}
@@ -481,7 +518,7 @@ function Form({ pool, onPool }: { pool: Pool; onPool: (index: number) => void })
                 <Workflow className="h-4 w-4" />
               </span>
               <span className="min-w-0">
-                <span className="block text-[13.5px] font-medium text-[var(--ink)]">{hasRules && quick === null ? "Your own strategy" : "Build your own strategy"}</span>
+                <span className="block text-[13.5px] font-medium text-[var(--ink)]">{hasRules && quick === null ? (fromBacktest ? "Your plan from the backtest" : "Your own plan") : "Build your own plan"}</span>
                 <span className="block text-[12px] leading-snug text-[var(--muted)]">
                   {hasRules && quick === null ? "Open the builder to change it" : `Your own conditions for each side, one of ${TEMPLATES.length} templates, or ask Alucard`}
                 </span>
@@ -525,6 +562,25 @@ function Form({ pool, onPool }: { pool: Pool; onPool: (index: number) => void })
           </div>
         </div>
 
+        {hasRules && ticks && !ruleProblem && (
+          <div className="flex items-center justify-between gap-2 rounded-[12px] bg-[var(--line2)] px-3 py-2 text-[12px]">
+            {matched ? (
+              <span className="flex items-center gap-1.5 text-[var(--sage)]">
+                <CircleCheck className="h-3.5 w-3.5 shrink-0" />
+                <span>
+                  You tested exactly this plan{tested?.approx ? " (approximated)" : ""}
+                </span>
+              </span>
+            ) : (
+              <span className="text-[var(--muted)]">
+                {fromBacktest && !tested ? "Moved to today's price. Test it once more here." : "Not tested yet"}
+              </span>
+            )}
+            <button type="button" className="shrink-0 font-medium text-[var(--ink)] underline underline-offset-4 hover:text-[var(--glow)]" onClick={() => setReplayOpen(true)}>
+              {matched ? "Test again" : "Test it"}
+            </button>
+          </div>
+        )}
         <button
           className="btn btn-dark w-full !rounded-[14px] !py-3.5 !text-[15px]"
           disabled={isConnected && (!m || short || tx.state.busy || tooSmall || !!ruleProblem)}
@@ -536,6 +592,21 @@ function Form({ pool, onPool }: { pool: Pool; onPool: (index: number) => void })
         {!tx.state.busy && opened === null && asks.data && m && !short && !tooSmall && !ruleProblem && <AskPreview asks={asks.data} />}
       </div>
 
+      {replayOpen && ticks && (
+        <Backtest
+          pool={pool}
+          price={price}
+          range={full ? { full: true } : { loPct: (lo / price - 1) * 100, hiPct: (hi / price - 1) * 100 }}
+          rules={rules}
+          advanced={effectiveAdv}
+          fingerprint={currentHash}
+          useLabel="Keep this plan"
+          onSeen={(approx) => setTested({ hash: currentHash, approx })}
+          onUse={() => setReplayOpen(false)}
+          onClose={() => setReplayOpen(false)}
+        />
+      )}
+
       {editor && (
         <StrategyEditor
           pool={pool}
@@ -543,16 +614,18 @@ function Form({ pool, onPool }: { pool: Pool; onPool: (index: number) => void })
           rangeLabel={rangeLabel}
           amountsLabel={amountsLabel}
           initialRules={rules}
-          initialAdvanced={advanced}
+          initialAdvanced={effectiveAdv}
+          initialTested={tested}
           ticks={[tl, tu]}
           tick={tick}
-          saveLabel="Use this strategy"
+          saveLabel="Use this plan"
           range={full ? { full: true } : { loPct: (lo / price - 1) * 100, hiPct: (hi / price - 1) * 100 }}
           onClose={() => setEditor(false)}
-          onSave={(r, a) => {
+          onSave={(r, a, t) => {
             setRules(r);
             setQuick(null);
             setAdvanced(a);
+            if (t !== undefined) setTested(t);
             setEditor(false);
           }}
         />
@@ -579,6 +652,8 @@ function PriceBox({ label, value, quote, base, onCommit }: { label: string; valu
     <div className="rounded-[12px] bg-[var(--paper)] p-3 text-center shadow-[inset_0_0_0_1px_var(--line2)]">
       <div className="text-[12px] text-[var(--muted)]">{label}</div>
       <input
+        aria-label={`${label}, ${quote} per ${base}`}
+        inputMode="decimal"
         className="w-full bg-transparent text-center text-[20px] font-semibold outline-none"
         value={text}
         onChange={(e) => setText(e.target.value)}
@@ -602,9 +677,9 @@ function trim(n: number) {
 }
 
 /** One choice of what happens while the owner is away: its name, and what it does in a few words. */
-function Choice({ on, name, text, disabled, i, onPick }: { on: boolean; name: string; text: string; disabled?: boolean; i: number; onPick: () => void }) {
+function Choice({ on, name, text, disabled, i, wide, onPick }: { on: boolean; name: string; text: string; disabled?: boolean; i: number; wide?: boolean; onPick: () => void }) {
   return (
-    <button role="radio" aria-checked={on} className="choice stag" style={{ "--i": i } as React.CSSProperties} data-on={on} disabled={disabled} onClick={onPick}>
+    <button role="radio" aria-checked={on} className={`choice stag ${wide ? "col-span-2" : ""}`} style={{ "--i": i } as React.CSSProperties} data-on={on} disabled={disabled} onClick={onPick}>
       <span className="text-[13px] font-medium text-[var(--ink)]">{name}</span>
       <span className="text-[12px] leading-snug text-[var(--muted)]">{text}</span>
     </button>

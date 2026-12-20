@@ -1,106 +1,113 @@
-// The home page's simulated position: one price, one range, one rule, and what the rule does when the price gets there.
-// Prices are made up. What happens is what Autopilot does: below the price a position holds dollars, above it ETH, so all
-// of it is ETH under the range and all of it is USDC over it.
+// The home page's simulated position: one price, one range, and one plan. Prices are made up, and time runs fast (half an
+// hour is a second). What happens is what Autopilot does with this plan: lib/rules.ts's template "plan", at these prices.
 
-export type RuleId = "stop" | "trail" | "follow" | "profit" | "compound";
-export const RULES: { id: RuleId; name: string; what: string }[] = [
-  { id: "stop", name: "Stop loss", what: "Sell for USDC at $2,180" },
-  { id: "trail", name: "Trailing stop", what: "Sell when ETH falls 5% from its high" },
-  { id: "follow", name: "Re-range", what: "Move the range to the price" },
-  { id: "profit", name: "Take profit", what: "Take half out at $2,620" },
-  { id: "compound", name: "Compound", what: "Put the fees back in" },
-];
+export const PARTS = [
+  { id: "leave", name: "If ETH falls", what: "Below $2,180 for 30 minutes" },
+  { id: "earn", name: "Move all of it", what: "Into USDC / USDT, and earn there" },
+  { id: "back", name: "Come back", what: "Same range, once 1% inside" },
+  { id: "rise", name: "If it rises", what: "Sell 25% at $2,620, then 25% of the rest each 5% up" },
+] as const;
+export type PartId = (typeof PARTS)[number]["id"];
 
 export const P_MIN = 2080;
-export const P_MAX = 2740;
-const START = 2400;
-const HALF = 150; // half of the range's width
-const STOP = 2180;
-const PROFIT = 2620;
+export const P_MAX = 2800;
+const [START, LO, HI] = [2400, 2250, 2550];
+const LEAVE = 2180;
+const BACK = LO * 1.01;
+const [TAKE, STEP, TAKES] = [2620, 1.05, 4];
+const HOLD = 1; // seconds that stand for the 30 minutes
 
-export const FEES = 5; // full: worth putting back in
+export const FEES = 5; // full, shown as sparks in the ring
 export type Sim = {
-  rule: RuleId;
   price: number;
   lo: number;
   hi: number;
-  high: number; // the best price a trailing stop has seen
-  ran: boolean;
+  away: boolean; // the money is in the other pool
+  below: number; // seconds under the level, in a row
+  takes: number; // steps sold on the way up
+  trips: number; // times it came back
   runs: number;
-  fees: number; // 0..FEES, shown as sparks in the ring
-  grown: number; // runs of a compound
-  out: number; // how much of the position is in the wallet, 0..1
-  since: number; // seconds the price has been past the range
+  fees: number; // 0..FEES
+  last: { part: PartId; ago: number } | null; // the part that ran last, and how long ago
 };
 
-export const fresh = (rule: RuleId): Sim => ({ rule, price: START, lo: START - HALF, hi: START + HALF, high: START, ran: false, runs: 0, fees: 0, grown: 0, out: 0, since: 0 });
+export const fresh = (): Sim => ({ price: START, lo: LO, hi: HI, away: false, below: 0, takes: 0, trips: 0, runs: 0, fees: 0, last: null });
 
-/** Where the rule's line is, if it has one. */
-export function lineOf(s: Sim): { price: number; label: string } | null {
-  if (s.ran && s.rule !== "compound" && s.rule !== "follow") return null;
-  if (s.rule === "stop") return { price: STOP, label: "Stop $2,180" };
-  if (s.rule === "trail") return { price: s.high * 0.95, label: `Stop $${Math.round(s.high * 0.95).toLocaleString("en-US")}` };
-  if (s.rule === "profit") return { price: PROFIT, label: "Take profit $2,620" };
-  return null;
+/** The price of the next step on the way up. */
+const nextTake = (s: Sim) => TAKE * STEP ** s.takes;
+/** How much of the position is in the wallet, 0..1. */
+export const sold = (s: Sim) => 1 - 0.75 ** s.takes;
+/** How much is not in the range: everything while it is away. */
+export const out = (s: Sim) => (s.away ? 1 : sold(s));
+
+const usd = (n: number) => `$${Math.round(n).toLocaleString("en-US")}`;
+/** The prices the plan waits for now. */
+export function linesOf(s: Sim): { price: number; label: string }[] {
+  if (s.away) return [{ price: BACK, label: `Back at ${usd(BACK)}` }];
+  return [{ price: LEAVE, label: `Leave at ${usd(LEAVE)}` }, ...(s.takes < TAKES && nextTake(s) <= P_MAX ? [{ price: nextTake(s), label: `Take 25% at ${usd(nextTake(s))}` }] : [])];
 }
 
-/** Move the price and let the rule answer. Changes `s`. */
+/** Move the price and let the plan answer. Changes `s`. */
 export function step(s: Sim, price: number, dt: number) {
   const moved = Math.abs(price - s.price);
   s.price = price;
-  s.high = Math.max(s.high, price);
-  const inside = price >= s.lo && price <= s.hi;
-  s.since = inside ? 0 : s.since + dt;
-  if (inside && s.out < 1) s.fees = Math.min(FEES, s.fees + moved / (s.rule === "compound" ? 130 : 260));
-
-  if (s.rule === "stop" && !s.ran && price <= STOP) sell(s, 1);
-  if (s.rule === "trail" && !s.ran && price <= s.high * 0.95) sell(s, 1);
-  if (s.rule === "profit" && !s.ran && price >= PROFIT) sell(s, 0.5);
-  if (s.rule === "follow" && s.since > 0.35) {
-    const mid = Math.max(P_MIN + HALF, Math.min(P_MAX - HALF, price)); // stays on the screen
-    [s.lo, s.hi, s.since] = [mid - HALF, mid + HALF, 0];
-    s.ran = true;
-    s.runs += 1;
-  }
-  if (s.rule === "compound" && s.fees >= FEES) {
-    s.fees = 0;
-    s.grown = Math.min(6, s.grown + 1);
-    s.ran = true;
-    s.runs += 1;
+  if (s.last) s.last.ago += dt;
+  if (s.away || (price >= s.lo && price <= s.hi)) s.fees = Math.min(FEES, s.fees + moved / 260);
+  s.below = !s.away && price < LEAVE ? s.below + dt : 0;
+  if (s.below >= HOLD) {
+    s.away = true;
+    ran(s, "earn");
+  } else if (s.away && price >= BACK) {
+    s.away = false;
+    s.trips += 1;
+    ran(s, "back");
+  } else if (!s.away && s.takes < TAKES && price >= nextTake(s)) {
+    s.takes += 1;
+    ran(s, "rise");
   }
 }
 
-function sell(s: Sim, part: number) {
-  s.out = part;
-  s.fees = 0;
-  s.ran = true;
+function ran(s: Sim, part: PartId) {
   s.runs += 1;
+  s.fees = 0;
+  s.last = { part, ago: 0 };
+}
+
+/** The part of the plan that is at work now, if any. */
+export function partOf(s: Sim): PartId | null {
+  if (s.away) return "earn";
+  if (s.below > 0) return "leave";
+  return s.last && s.last.ago < 3 ? s.last.part : null;
 }
 
 /** What is going on, in one line. */
 export function say(s: Sim): string {
-  const inside = s.price >= s.lo && s.price <= s.hi;
-  if (s.out === 1) return "The rule ran. All of it is USDC, in the owner's wallet.";
-  if (s.out > 0) return inside ? "Half is in the wallet. The other half is in range, earning fees." : "The rule ran. Half went to the wallet in USDC, half stays.";
-  if (s.rule === "follow" && s.runs > 0 && inside) return "The range moved to the price. Earning fees again.";
-  if (s.rule === "compound" && s.runs > 0 && s.fees < 1.5) return "The fees went back in. The position is a little bigger.";
-  if (inside) return s.rule === "compound" ? "In range. Every trade leaves a fee." : "In range, earning fees.";
-  return s.price < s.lo ? "Below the range. All of it is ETH now, and it earns nothing." : "Above the range. All of it is USDC now, and it earns nothing.";
+  if (s.away) return "It left. All of it is dollars now, earning in USDC / USDT until ETH is back.";
+  if (s.below > 0) return "Below $2,180. It waits 30 minutes first, so a short dip does not move it.";
+  const now = partOf(s);
+  if (now === "back") return "Back in the same range. It sold low and bought higher: that is what this protection costs.";
+  if (now === "rise") return s.takes === 1 ? "25% went to the wallet, in USDC. The rest stays." : "5% higher, and 25% of what was left went to the wallet.";
+  if (s.price < s.lo) return "Below the range. All of it is ETH now, and it earns nothing.";
+  if (s.price > s.hi) return "Above the range. What is left is USDC now, and it earns nothing.";
+  return "In range, earning fees. The plan waits, and waiting costs nothing.";
 }
 
-/** What the price does when nobody touches it: [second, price], played once per rule. */
-const PATH: Record<RuleId, [number, number][]> = {
-  stop: [[0, 2400], [1.6, 2480], [3.2, 2350], [4.8, 2245], [6.2, 2160], [7.4, 2120], [9.5, 2145], [11, 2115]],
-  trail: [[0, 2400], [1.2, 2370], [3.4, 2545], [4.4, 2520], [6.4, 2395], [7.8, 2310], [10.5, 2345]],
-  follow: [[0, 2400], [1.2, 2440], [3, 2600], [4.6, 2640], [6.2, 2560], [8.2, 2360], [11, 2330]],
-  profit: [[0, 2400], [1.4, 2360], [3.6, 2540], [5, 2645], [7, 2610], [9, 2480], [11, 2430]],
-  compound: [[0, 2400], [1.2, 2500], [2.4, 2330], [3.6, 2490], [4.8, 2310], [6, 2480], [7.2, 2340], [8.4, 2470], [10, 2380], [12, 2430]],
-};
-export const pathLength = (r: RuleId) => PATH[r][PATH[r].length - 1][0];
-export function pathAt(r: RuleId, t: number): number {
-  const p = PATH[r];
+/** What the price does when nobody touches it: [second, price]. */
+const PATH: [number, number][] = [
+  [0, 2400], [1.6, 2470], [3.4, 2300], [4.8, 2160], [6.2, 2135], [8.6, 2110], [10.4, 2190], [12, 2300], [13.8, 2400], [15.6, 2540], [17, 2640], [18.6, 2600], [20.6, 2765], [22.6, 2700], [25, 2500],
+];
+export const PATH_LENGTH = PATH[PATH.length - 1][0];
+/** Where each part begins in it. */
+export const PART_AT: Record<PartId, number> = { leave: 3.2, earn: 5.2, back: 10.2, rise: 15.4 };
+export function pathAt(t: number): number {
   let i = 0;
-  while (i < p.length - 2 && t > p[i + 1][0]) i++;
-  const k = Math.max(0, Math.min(1, (t - p[i][0]) / (p[i + 1][0] - p[i][0])));
-  return p[i][1] + (p[i + 1][1] - p[i][1]) * (0.5 - Math.cos(k * Math.PI) / 2) + 6 * Math.sin(t * 5.1) * Math.sin(t * 1.7);
+  while (i < PATH.length - 2 && t > PATH[i + 1][0]) i++;
+  const k = Math.max(0, Math.min(1, (t - PATH[i][0]) / (PATH[i + 1][0] - PATH[i][0])));
+  return PATH[i][1] + (PATH[i + 1][1] - PATH[i][1]) * (0.5 - Math.cos(k * Math.PI) / 2) + 6 * Math.sin(t * 5.1) * Math.sin(t * 1.7);
+}
+/** The simulation as it is after `t` seconds of it. */
+export function simAt(t: number): Sim {
+  const s = fresh();
+  for (let x = 0; x < t; x += 0.03) step(s, pathAt(x), 0.03);
+  return s;
 }

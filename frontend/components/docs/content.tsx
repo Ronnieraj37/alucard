@@ -1,5 +1,6 @@
 "use client";
 
+import { GAS_FAUCETS } from "@/lib/chain";
 import { ArrowLeftRight, Bot, FlaskConical, KeyRound, Layers, ShieldCheck, Target, Wallet, Waypoints } from "lucide-react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
@@ -51,8 +52,8 @@ export const SECTIONS: DocSection[] = [
         </p>
         <h3>The idea</h3>
         <p>
-          You attach a <strong>strategy</strong> to the position: “when this happens, do that”. When the condition comes true, the steps run on-chain. It
-          works for positions you open here and for ones you already have.
+          You attach a <strong>plan</strong> to the position: when to act, what to do, where the money goes, and what brings it back. When a condition comes
+          true, its steps run on-chain. It works for positions you open here and for ones you already have.
         </p>
         <table>
           <thead>
@@ -72,15 +73,15 @@ export const SECTIONS: DocSection[] = [
         <Cards
           items={[
             { icon: Wallet, title: "You keep the position", text: "It is an ordinary Uniswap NFT in your own wallet, before, during and after.", href: "#custody" },
-            { icon: KeyRound, title: "Works with what you have", text: "Add a strategy to any Uniswap v4 position in a supported pool, whenever you like.", href: "#existing" },
+            { icon: KeyRound, title: "Works with what you have", text: "Add a plan to any Uniswap v4 position in a supported pool, whenever you like.", href: "#existing" },
             { icon: Waypoints, title: "Move to another pool and back", text: "Earn in a stablecoin pool while ETH is out of range, and come back by your own rule.", href: "#strategies" },
-            { icon: FlaskConical, title: "Backtests", text: "Replay real swap history with your strategy before you use it.", href: "#backtest" },
+            { icon: FlaskConical, title: "Backtests", text: "Replay your plan on real swaps before you sign, next to no plan and to just holding.", href: "#backtest" },
             { icon: Bot, title: "Anyone can run a step", text: "No company in the middle: whoever runs a step that is due gets its gas paid, and a margin.", href: "#keepers" },
             { icon: Target, title: "Limit orders", text: "Sell at a price you choose, and earn pool fees while it fills.", href: "#limit-orders" },
           ]}
         />
         <Callout kind="note">
-          Alucard does not pick strategies or claim that one beats holding. It gives you the parts, lets you test them on history, and runs what you build.
+          Alucard does not pick plans or claim that one beats holding. It gives you the parts, lets you test them on history, and runs what you build.
         </Callout>
         <Callout kind="warn" title="Testnet">
           Alucard runs on test networks with test tokens that have no value. The contracts have not been audited yet.
@@ -101,13 +102,13 @@ export const SECTIONS: DocSection[] = [
               <strong>Connect a wallet</strong> with <Kbd>Connect</Kbd>. Wallets connect through WalletConnect&apos;s window (browser wallets, phone wallets by QR code or link), and the app offers to switch to Ethereum Sepolia if needed.
             </>,
             <>
-              <strong>Get testnet ETH</strong> for gas from any public Ethereum Sepolia faucet.
+              <strong>Get test ETH</strong> for network fees. It is free: <a href={GAS_FAUCETS[11155111]} target="_blank" rel="noreferrer">ethereum.org lists the Sepolia faucets</a>.
             </>,
             <>
               <strong>Get test tokens</strong> with <Kbd>Faucet</Kbd> in the header: one transaction gives you some of each.
             </>,
             <>
-              <strong>Open a position</strong> under <Link href="/pool/new">New position</Link>, or add a strategy to one you have under <Link href="/pool">Pool</Link>.
+              <strong>Open a position</strong> under <Link href="/pool/new">New position</Link>, or add a plan to one you have under <Link href="/pool">Pool</Link>.
             </>,
           ]}
         />
@@ -129,7 +130,7 @@ export const SECTIONS: DocSection[] = [
               its routes, also through two pools, takes the best one, and shows you what the swap costs. <Kbd>Match without swapping</Kbd> fills in the other token instead.
             </>,
             <>
-              Add a strategy if you like, now or later. Without one it is a plain Uniswap position, and using Alucard for it is free.
+              Add a plan if you like, now or later. Without one it is a plain Uniswap position, and using Alucard for it is free.
             </>,
             <>
               Confirm. With a wallet that can bundle steps it is one confirmation. Otherwise the first time takes a few (Uniswap&apos;s own token approvals, the
@@ -156,9 +157,9 @@ export const SECTIONS: DocSection[] = [
     group: "guide",
     keywords: "existing position add strategy attach subscribe nft import v4 uniswap app",
     render: () => (
-      <Section id="existing" title="Positions you already have" lead="A strategy can be added to a Uniswap v4 position at any time, wherever you opened it.">
+      <Section id="existing" title="Positions you already have" lead="A plan can be added to a Uniswap v4 position at any time, wherever you opened it.">
         <p>
-          <Link href="/pool">Pool</Link> lists the Uniswap v4 positions in your wallet. Open one and press <Kbd>Add a strategy</Kbd>. Nothing is closed or
+          <Link href="/pool">Pool</Link> lists the Uniswap v4 positions in your wallet. Open one and press <Kbd>Add a plan</Kbd>. Nothing is closed or
           moved, and the range, liquidity and NFT stay the same. If one is missing from the list, open it by its number.
         </p>
         <h3>What is needed</h3>
@@ -169,7 +170,7 @@ export const SECTIONS: DocSection[] = [
             The position is worth <strong>${MIN_POSITION_USD} or more</strong>. Below that, a run would cost more than it is worth to you, and nobody would watch it.
           </li>
         </ul>
-        <p>Positions that cannot have a strategy are listed with the reason. Uniswap v3 positions are not supported.</p>
+        <p>Positions that cannot have a plan are listed with the reason. Uniswap v3 positions are not supported.</p>
       </Section>
     ),
   },
@@ -179,7 +180,7 @@ export const SECTIONS: DocSection[] = [
     group: "guide",
     keywords: "custody approval nft wallet unsubscribe revoke permission transfer stop",
     render: () => (
-      <Section id="custody" title="Who holds what" lead="You hold the position. You give one contract permission to do what your strategy says, and you can take it back.">
+      <Section id="custody" title="Who holds what" lead="You hold the position. You give one contract permission to do what your plan says, and you can take it back.">
         <table>
           <thead>
             <tr>
@@ -189,15 +190,15 @@ export const SECTIONS: DocSection[] = [
           </thead>
           <tbody>
             <tr><td>Normally</td><td>In your Uniswap position, in your wallet.</td></tr>
-            <tr><td>Moved to another pool</td><td>In a second Uniswap position, also in your wallet. It is opened with the strategy, holding about a cent.</td></tr>
+            <tr><td>Moved to another pool</td><td>In a second Uniswap position, also in your wallet. It is opened with the plan, holding about a cent.</td></tr>
             <tr><td>Waiting in plain tokens</td><td>In Uniswap&apos;s own contract, as a balance in your name. <Link href="/pool">Pool</Link> shows it, with a button to take it out.</td></tr>
           </tbody>
         </table>
         <h3>What you approve</h3>
         <p>
-          The contract gets permission for that position only. A strategy that follows the price opens new positions for you, which needs permission for all your
-          Uniswap v4 positions; the app asks for it only then. The contract can use the permission only to run a rule you set, and no admin can change it.
-          Every permission a strategy needs is asked for before the strategy is attached: the contract refuses a strategy that could never run, so you are
+          The contract gets permission for that position only. A plan that follows the price opens new positions for you, which needs permission for all your
+          Uniswap v4 positions; the app asks for it only then. Nobody else may be approved for the position when a plan is added: they could change it. The contract can use the permission only to run a rule you set, and no admin can change it.
+          Every permission a plan needs is asked for before the plan is attached: the contract refuses a plan that could never run, so you are
           never shown as covered when you are not. If you remove “follow the price”, you can take the wider permission back in your wallet.
         </p>
         <h3>How to stop</h3>
@@ -205,23 +206,24 @@ export const SECTIONS: DocSection[] = [
           <li>
             <Kbd>Take it off</Kbd> on the position&apos;s page. The position stays exactly as it is.
           </li>
-          <li>Or without us: unsubscribe, take the approval back, or transfer the NFT. Each ends the rule, at Uniswap&apos;s contract.</li>
-          <li>You can add or remove liquidity in any Uniswap app while a strategy is on.</li>
+          <li>Or without us: unsubscribe or transfer the NFT. Each ends the plan, at Uniswap&apos;s contract.</li>
+          <li>Taking the approval back only pauses it: if you approve again, it runs again.</li>
+          <li>You can add or remove liquidity in any Uniswap app while a plan is on.</li>
         </ul>
       </Section>
     ),
   },
   {
     id: "strategies",
-    title: "Strategies",
+    title: "Plans",
     group: "guide",
     keywords: "strategy rules condition trigger steps repeat side move another pool come back template take profit stop loss follow compound",
     render: () => (
-      <Section id="strategies" title="Strategies" lead="Two sides: what happens if the price falls, and what happens if it rises. Each side is: when this is true, do these steps.">
+      <Section id="strategies" title="Plans" lead="Two sides: what happens if the price falls, and what happens if it rises. Each side is: when this is true, do these steps.">
         <RangeSides />
-        <Shot src="/shots/editor.jpg" alt="The strategy builder: the position at the top, a plan for a fall and one for a rise" caption="The builder with the “move to another pool while out of range” template. Each card is one step; click it to open its settings." />
+        <Shot src="/shots/editor.jpg" alt="The plan builder: the position at the top, a plan for a fall and one for a rise" caption="The builder with the “Leave, earn, come back” template. Each card is one step; click it to open its settings." />
         <p>
-          The builder shows the strategy as a flow: your position at the top, branching into the two sides, each a short chain of step cards read top to
+          The builder shows the plan as a flow: your position at the top, branching into the two sides, each a short chain of step cards read top to
           bottom. Click a step to open its settings; the <Kbd>+</Kbd> at the end of a side only offers what fits after the steps above it, and greys out
           the rest with the reason. Or describe it to the
           assistant (<Kbd>⌘K</Kbd>): it asks back when something is missing, then fills in the same steps; nothing is signed until you save.
@@ -248,9 +250,28 @@ export const SECTIONS: DocSection[] = [
         </table>
         <p>
           Add <strong>a second condition</strong> (both, or either one), and <strong>only if it lasts</strong>: the condition must stay true for that many
-          minutes in a row (up to a day) before the step runs, so a short wick does not count. A price condition is true only when Chainlink&apos;s
-          price is past the level too, so nobody can fire it by pushing a pool. A trailing stop&apos;s best price and a hold&apos;s start time are recorded by an unpaid check (poke) that keepers send; a brief move between two checks can be missed.
+          minutes in a row (up to a day) before the step runs, so a short wick does not count.
         </p>
+        <h3>When Chainlink must agree</h3>
+        <ul>
+          <li>
+            A pool&apos;s price counts only within about {BAND.pct}% of Chainlink&apos;s ({BAND.stablePct}% for two stablecoins). Further off, nothing that swaps or puts money in runs.
+          </li>
+          <li>
+            <strong>An exit that runs once</strong> needs only the pool past your level, inside that band. A small push can trigger it early. To rule that out, add the
+            Chainlink price with “and”.
+          </li>
+          <li>
+            <strong>A side that repeats, follows the price, compounds or moves</strong> runs only once Chainlink&apos;s price is past the level too, so pushes cannot wear it down.
+          </li>
+          <li>
+            <strong>A withdrawal without a sale</strong> is never held back by a pushed pool: far from Chainlink, it goes by Chainlink&apos;s price.
+          </li>
+          <li>
+            A trailing stop&apos;s best price and the start of “only if it lasts” are noted by an unpaid check (poke). Today our bot sends it; a brief move between two
+            checks can be missed.
+          </li>
+        </ul>
         <h3>Then: steps</h3>
         <table>
           <thead>
@@ -294,9 +315,10 @@ export const SECTIONS: DocSection[] = [
         <h3>What you can combine</h3>
         <ul>
           <li><strong>Each side:</strong> one condition, or two joined with <em>and</em> (both) or <em>or</em> (either), plus optionally “only if it lasts” (1 to 1,440 minutes in a row).</li>
-          <li><strong>Steps, in order:</strong> withdraw (0.01% to 100%) → swap what was withdrawn to one token → send fees to your wallet or compound them; or re-range the whole position around the price; or move everything (a move is always alone).</li>
-          <li><strong>Repeat</strong> with an optional run limit (1 to 127). A repeating price level steps by the % you set after each run (a ladder); a trailing stop starts again from the price after the run; a side runs at most once a minute.</li>
+          <li><strong>Steps, in order:</strong> withdraw (1% to 100%) → swap what was withdrawn to one token → send fees to your wallet or compound them; or re-range the whole position around the price; or move everything (a move is always alone).</li>
+          <li><strong>Repeat</strong> with an optional run limit (1 to 127). A repeating price level steps by the % you set after each run (a ladder); a trailing stop starts again from the price after the run; each run takes its share of what is left; a side runs at most once a minute.</li>
           <li><strong>Both sides</strong> can be used at once: for example a stop below and take-profit steps above, or re-range both ways.</li>
+          <li><strong>Not together:</strong> a plan has two sides, so a stop, a profit target and compounding cannot all be on at once.</li>
           <li><strong>Following the price moves the range itself</strong>, so a side that watches “leaves my range” follows the new range too.</li>
         </ul>
         <h3>What is refused, and why</h3>
@@ -324,23 +346,27 @@ export const SECTIONS: DocSection[] = [
             <tr><td>A move into a pool with no token in common</td><td>It would need two swaps (planned, not yet supported).</td></tr>
             <tr><td>A way back already true when the money arrives</td><td>The money would come straight back; the builder says which level to use instead. (Builder only.)</td></tr>
             <tr><td>“Leaves my range” with a way back that ignores the range</td><td>The money could come back while the price is still outside, and leave again, paying for two swaps each time. (Builder only.)</td></tr>
+            <tr><td>“Or” with a price level that steps</td><td>The other condition would move the level too.</td></tr>
+            <tr><td>Withdraw less than 1%</td><td>It would cost you more than it does.</td></tr>
+            <tr><td>Your own condition with “only if it lasts”</td><td>Your contract can do that waiting itself.</td></tr>
+            <tr><td>Your own condition, repeating alone</td><td>Nothing would stop it: join it with a timer.</td></tr>
             <tr><td>A run limit without repeat</td><td>It only means something when the side repeats.</td></tr>
           </tbody>
         </table>
         <h3>Templates</h3>
         <p>
-          Starting points, not advice: move to another pool while out of range, hold the stable token and come back on a turn, take profit, stop loss, confirmed stop
+          Starting points, not advice: leave, earn and come back while selling on the way up; leave and come back; hold the stable token and come back on a turn, take profit, stop loss, confirmed stop
           loss (30 minutes), trailing stop, auto re-range, compound daily, compound when fees add up, leave when fees dry up, take profit in steps, exit both
           ways. Everything stays editable.
         </p>
         <p>
-          A strategy has no end date unless you set one under Settings. When both sides have run and are off, it ends, and whatever is left in the position stays
+          A plan has no end date unless you set one under Settings. When both sides have run and are off, it ends, and whatever is left in the position stays
           yours.
         </p>
         <Dev>
           <p>
             In storage each side is one 256-bit slot; the UI’s “falls/rises” sides map to the contract’s lower/upper sides through the pool’s token order. A
-            move is the rule’s second leg (<code>Plan</code>): see <a href="#storage">Rule storage</a> and <a href="#encoding">Encoding a strategy</a>.
+            move is the rule’s second leg (<code>Plan</code>): see <a href="#storage">Rule storage</a> and <a href="#encoding">Encoding a plan</a>.
           </p>
         </Dev>
       </Section>
@@ -355,8 +381,8 @@ export const SECTIONS: DocSection[] = [
       <Section id="costs" title="What it costs" lead="Nothing until something runs. Then the gas of that run, and a small fee.">
         <ul>
           <li>
-            <strong>Our fee, by what the run does, and never more than ${FEE.capUsd}:</strong> {FEE.exitPct}% of what an exit takes out (${Math.round(100 * FEE.exitPct)} on $10,000), {FEE.movePct}% of what moves
-            when it re-ranges or changes pool (${Math.round(100 * FEE.movePct)} on $10,000), and {FEE.feesPct}% of the fees when only fees are put back or collected.
+            <strong>Our fee, by what the run does, and never more than ${FEE.capUsd}:</strong> {FEE.exitPct}% of what an exit takes out, also into plain tokens that wait to come back (${Math.round(100 * FEE.exitPct)} on $10,000), {FEE.movePct}% of what moves
+            when it goes into a new range or another pool, or comes back (${Math.round(100 * FEE.movePct)} on $10,000), and {FEE.feesPct}% of the fees when only fees are put back or collected.
           </li>
           <li>
             <strong>The run&apos;s gas, plus {KEEPER_MARGIN_PCT}%</strong> for whoever runs it. It is a fixed amount of gas for each kind of step, at the network&apos;s price at
@@ -438,7 +464,7 @@ export const SECTIONS: DocSection[] = [
           The built-in conditions cover prices, ranges, time and fees. For anything else, a depeg, volatility, another protocol&apos;s state, write a
           contract with one function and paste its address into <Kbd>My own condition</Kbd> in the builder. The builder checks it as you paste: that it
           is an address, that a contract is there on this network, that it answers <code>isMet</code>, what it answers right now, and whether it is an
-          upgradeable proxy. Combine it with any built-in condition using “and” / “or”, and with “only if it lasts”.
+          upgradeable proxy. Combine it with any built-in condition using “and” / “or”.
         </p>
         <Code lang="solidity">{`interface IAlucardCondition {
     /// true = the step may run now
@@ -463,7 +489,7 @@ export const SECTIONS: DocSection[] = [
         </ul>
         <Callout kind="warn" title="Read a contract before you use it">
           It can say yes at a bad moment or never; one that reads a price someone can push can be pushed; one behind a proxy can change later (the builder
-          warns). The backtest cannot run its code on history, so a side that uses one is not replayed.
+          warns). A backtest cannot run its code on past prices, so a plan that uses one cannot be replayed.
         </Callout>
         <Dev>
           <p>
@@ -481,16 +507,16 @@ export const SECTIONS: DocSection[] = [
     group: "guide",
     keywords: "assistant ai gemini chat describe natural language build strategy ask",
     render: () => (
-      <Section id="assistant" title="The assistant" lead="Describe the strategy in words; it fills in the same steps you could pick by hand.">
+      <Section id="assistant" title="The assistant" lead="Describe the plan in words; it fills in the same steps you could pick by hand.">
         <p>
           In the builder, press <Kbd>Ask Alucard</Kbd> (or <Kbd>⌘K</Kbd>) and say what should happen, for example “if ETH drops out of my range, move it
           into USDT/USDC and come back when it&apos;s back in range”. If something it needs is missing (which way, what to do, how much), it asks one
           question with options to click. When it has enough, it fills in the steps and lists them in plain words, with <Kbd>Undo</Kbd> and{" "}
-          <Kbd>Replay on real history</Kbd>. A change (“also take 25% profit every 5% up”) keeps the side you did not mention.
+          <Kbd>Test it</Kbd>. A change (“also take 25% profit every 5% up”) keeps the side you did not mention.
         </p>
         <Callout title="It cannot do more than the builder">
           The answer is turned into the builder&apos;s own types (unknown kinds dropped, numbers clamped) and checked with the same validation as a
-          hand-built strategy; if that refuses it, the assistant is asked once more with the reason. It never signs anything: you read the steps, replay
+          hand-built plan; if that refuses it, the assistant is asked once more with the reason. It never signs anything: you read the steps, replay
           them, then save as usual.
         </Callout>
         <Dev>
@@ -509,16 +535,17 @@ export const SECTIONS: DocSection[] = [
     group: "guide",
     keywords: "backtest history replay results windows",
     render: () => (
-      <Section id="backtest" title="Backtesting" lead="See what your strategy would have done on real history before you use it.">
+      <Section id="backtest" title="Backtesting" lead="See what your plan would have done on real history before you use it.">
         <p>
-          In the builder, press <Kbd>Backtest</Kbd> (or <Kbd>Replay on real history</Kbd> after the assistant builds). The engine takes the exact words the
-          contract would store and replays them swap by swap: conditions, holds, the keeper&apos;s delay, withdrawals, swaps with your slippage limit,
-          re-ranges, moves and the way back, repeats, and our fee.
+          On the <Link href="/backtest">Backtest</Link> page, pick a pair and a range, or type the number of a real v3 or v4 position, and choose a plan. No wallet is
+          needed, and the link keeps everything, so you can share it. In the builder, <Kbd>Test it</Kbd> does the same with the plan you are making. The engine takes the
+          exact words the contract would store and replays them swap by swap: conditions, waits, the keeper&apos;s delay, withdrawals, swaps with your slippage
+          limit, re-ranges, moves and the way back, repeats, gas and our fee.
         </p>
         <Shot
           src="/shots/backtest.jpg"
-          alt="The backtest: the strategy, the same position without it, and just holding"
-          caption="One 90-day run of the “move to USDT/USDC while out of range” template ($10,000, ETH/USDC 0.30%, from 5 Apr 2026). One window can flatter or hide a strategy: use “Every 30-day window”. For this template a step ran in 9 of 22 windows, beat no strategy in 7 of those (the May–June fall) and lost 2; over the full 180 days it trailed."
+          alt="The backtest: the plan, the same position without it, and just holding"
+          caption="“Leave, earn, come back” on $10,000 of ETH/USDC over 180 days. Here it ended below the same position without a plan. One period can flatter or hide a plan: use “Every 30 days”."
         />
         <ul>
           <li>
@@ -531,26 +558,33 @@ export const SECTIONS: DocSection[] = [
             arbitrage trades that follow it (fees are a lower bound).
           </li>
           <li>
-            <strong>Shown next to</strong> the same position without the strategy and simply holding the tokens, in USD at each moment&apos;s prices.
-            Alucard does not rate strategies; the numbers are for you to judge.
+            <strong>Shown next to</strong> the same position without the plan and simply holding the tokens, in USD at each moment&apos;s prices.
+            Alucard does not rate plans; the numbers are for you to judge.
           </li>
           <li>
-            <strong>Every 30-day window</strong> repeats the test from each week&apos;s start. The windows overlap, so the page says how many independent
-            periods they amount to.
+            <strong>Every 30 days</strong> repeats the test from each week&apos;s start, and groups the results by what the price did: ended above the range, stayed
+            inside, left and came back, or ended below. The periods overlap, so the page says how many independent ones they amount to.
+          </li>
+          <li>
+            <strong>A label says how close the replay is</strong>: fully replayed, or approximated and why. A plan that asks your own contract cannot be replayed at all.
+          </li>
+          <li>
+            <strong>What waited is shown too</strong>: how often a step was due but could not run, for how long, and whether it never ran at all.
           </li>
           <li>
             <strong>Fast:</strong> 180 days of a million swaps replay in about 0.2 seconds.
           </li>
         </ul>
         <Callout title="How we know it runs what the contract runs">
-          500 random strategies, each on four made-up price paths, run on both the engine and the contracts: every step fires at the same swap, and what the
-          owner ends with is required to agree within 0.1% for every case, with the largest measured gap about 0.002% (<code>test/autopilot/Autopilot.parity.t.sol</code>). The test leaves out strategies that sell into one token, moves into
-          another pool, fee conditions and the price of gas.
+          500 random plans, each on four made-up price paths, run on both the engine and the contracts: every step runs at the same swap, and what the
+          owner ends with is required to agree within 0.1% for every case, with the largest measured gap about 0.002% (<code>test/autopilot/Autopilot.parity.t.sol</code>).
+          Plans that sell, trailing stops and fee conditions are in it. It leaves out moves into another pool, conditions on another pool, your own condition contract
+          and the price of gas.
         </Callout>
         <Callout kind="warn" title="What a backtest cannot tell you">
-          The past does not predict the future. Gas is counted at one fixed price. Not modelled: a step waiting for Chainlink&apos;s next update (the replay takes Chainlink to be the pool&apos;s
-          price; the real feed updates on about a 0.5% move or hourly), fees earned in the pool a move goes into (the money counts as held there), liquidity added or removed between swaps, and your own
-          swaps moving later prices.
+          The past does not predict the future. Gas is counted at one fixed price, and your gas limit is not applied. Chainlink&apos;s past prices are not in the data: the pool&apos;s own price stands in for them, and a
+          price that jumps away from where it was two minutes before runs nothing. The real feed updates on about a 0.5% move or hourly, so a real step can come later. Not counted: fees earned in
+          the pool a move goes into, liquidity added or removed between swaps, and your own swaps moving later prices.
         </Callout>
         <Dev>
           <p>
@@ -567,7 +601,7 @@ export const SECTIONS: DocSection[] = [
     group: "guide",
     keywords: "study research results evidence real lp positions replay trailing stop ethereum",
     render: () => (
-      <Section id="study" title="What real LPs would have got" lead="Real Uniswap positions, replayed with and without a strategy. Every result is shown, good and bad.">
+      <Section id="study" title="What real LPs would have got" lead="Real Uniswap positions, replayed with and without a plan. Every result is shown, good and bad.">
         <Study />
       </Section>
     ),
@@ -580,7 +614,7 @@ export const SECTIONS: DocSection[] = [
     render: () => (
       <Section id="keepers" title="Who runs the steps" lead="A blockchain does nothing by itself: someone has to send the transaction.">
         <p>
-          We run a keeper that checks every strategy every few seconds. But it has no special rights: <strong>anyone</strong> can run a step whose condition is
+          We run a keeper that checks every plan every few seconds. But it has no special rights: <strong>anyone</strong> can run a step whose condition is
           true, from the <Link href="/keeper">Keeper</Link> page or with their own bot, and gets the gas and the {KEEPER_MARGIN_PCT}% margin. If our keeper stops, others can
           carry on, and you can always run your own step.
         </p>
@@ -593,7 +627,7 @@ npm run bot -- --once     # one round, for a scheduler`}</Code>
           <p>
             It asks <code>Scanner.scan</code> what is due (no index or event history needed), runs stops in the same pool together with <code>runTogether</code>,
             skips what would lose it money, and keeps its tip under the base fee: a higher one is not paid back. On testnets it also keeps the
-            pools at Chainlink&apos;s price unless started with <code>--no-arb</code>. When a pool is more than {BAND.pct}% from Chainlink ({BAND.stablePct}% for two stablecoins), strategies there wait, and the app shows a notice on the deposit and position pages.
+            pools at Chainlink&apos;s price unless started with <code>--no-arb</code>. When a pool is more than {BAND.pct}% from Chainlink ({BAND.stablePct}% for two stablecoins), plans there wait, and the app shows a notice on the deposit and position pages.
           </p>
         </Dev>
       </Section>
@@ -623,7 +657,7 @@ npm run bot -- --once     # one round, for a scheduler`}</Code>
             </tr>
           </thead>
           <tbody>
-            <tr><td>Someone pushes the pool to fire your stop</td><td>Far from Chainlink, nothing fires. Inside the 2% band a push can fire a price level early, but the sale still has to fill near Chainlink&apos;s price. Add the <strong>Chainlink price</strong> condition with “and” to rule it out.</td></tr>
+            <tr><td>Someone pushes the pool to fire your stop</td><td>Far from Chainlink, nothing that swaps runs. Inside the band a push can trigger an exit early, and whoever pushes can gain up to your slippage from its sale. Add the <strong>Chainlink price</strong> condition with “and” to rule it out.</td></tr>
             <tr><td>Someone trades around the step&apos;s swap</td><td>The swap stops at your slippage from the better of the pool&apos;s and Chainlink&apos;s price.</td></tr>
             <tr><td>Someone pushes the price before money goes back into a pool</td><td>Liquidity is added only while the pool is within your slippage of Chainlink&apos;s price; otherwise the step waits. Taking money out is never held back by this.</td></tr>
             <tr><td>Someone pushes the pool to move your trailing stop or start a hold</td><td>A trailing stop remembers the worse of the pool&apos;s and Chainlink&apos;s price, and a hold starts or resets only when both agree.</td></tr>
@@ -636,7 +670,7 @@ npm run bot -- --once     # one round, for a scheduler`}</Code>
         </table>
         <Callout kind="warn" title="Known limits">
           The contracts have not been audited yet. A step whose own sale would move the pool by more than your slippage waits until you raise it. Keeper
-          transactions are public, so others can trade just before or after them, within these limits. A step can run late if no keeper is watching or gas is above your limit, and a step waits when its gas would be over {GAS_LIMIT.ofMovedPct}% of what it moves. A position that falls under ${MIN_POSITION_USD} after its strategy was set keeps the strategy, but keepers are not paid enough to run it. A very fast
+          transactions are public, so others can trade just before or after them, within these limits. A step can run late if no keeper is watching or gas is above your limit, and a step waits when its gas would be over {GAS_LIMIT.ofMovedPct}% of what it moves. A position that falls under ${MIN_POSITION_USD} after its plan was set keeps the plan, but keepers are not paid enough to run it. A very fast
           fall can pass your price before a step runs: a stop is not a guaranteed price.
         </Callout>
       </Section>
@@ -646,15 +680,15 @@ npm run bot -- --once     # one round, for a scheduler`}</Code>
     id: "faq",
     title: "FAQ",
     group: "guide",
-    keywords: "faq questions",
+    keywords: "faq questions help support problem bug report contact",
     render: () => (
       <Section id="faq" title="FAQ">
         <h3>Do I have to deposit anything with Alucard?</h3>
         <p>No. The position stays in your wallet. See <a href="#custody">Who holds what</a>.</p>
-        <h3>Can I change or remove a strategy?</h3>
+        <h3>Can I change or remove a plan?</h3>
         <p>
           Yes, at any time, with <Kbd>Edit</Kbd> or <Kbd>Take it off</Kbd>. While the money is away in another pool or waiting, it cannot be edited: wait until
-          it is back, or take the strategy off. Then the money stays where it is now, in your name.
+          it is back, or take the plan off. Then the money stays where it is now, in your name.
         </p>
         <h3>Why does a ready step say it cannot run yet?</h3>
         <p>
@@ -663,7 +697,12 @@ npm run bot -- --once     # one round, for a scheduler`}</Code>
         <h3>What happens if nobody runs a step?</h3>
         <p>It stays ready. If the price has moved back by the time someone does, it does not run.</p>
         <h3>Why did following the price give me a new NFT?</h3>
-        <p>A Uniswap position&apos;s range cannot change, so a new one is opened in your wallet, the old one is closed, and the strategy goes with it.</p>
+        <p>A Uniswap position&apos;s range cannot change, so a new one is opened in your wallet, the old one is closed, and the plan goes with it.</p>
+        <h3>Something does not work. Where do I say so?</h3>
+        <p>
+          Open an issue on <a href="https://github.com/Ronnieraj37/alucard/issues" target="_blank" rel="noreferrer">GitHub</a>. If it could put other people&apos;s positions at risk, please report it{" "}
+          <a href="https://github.com/Ronnieraj37/alucard/blob/main/SECURITY.md" target="_blank" rel="noreferrer">privately</a>.
+        </p>
       </Section>
     ),
   },
@@ -749,7 +788,7 @@ npm run bot -- --once     # one round, for a scheduler`}</Code>
           </div>
         ))}
         <h3>Pools this app opens positions in</h3>
-        <p>A strategy works in any other hookless pool of listed tokens too.</p>
+        <p>A plan works in any other hookless pool of listed tokens too.</p>
         <table>
           <thead>
             <tr>
@@ -803,11 +842,11 @@ npm run bot -- --once     # one round, for a scheduler`}</Code>
   },
   {
     id: "encoding",
-    title: "Encoding a strategy",
+    title: "Encoding a plan",
     group: "dev",
     keywords: "encoding encoderules side lane orientation baseis0 tick price checker actions validate",
     render: () => (
-      <Section dev id="encoding" title="Encoding a strategy" lead="How the editor’s cards become contract sides (lib/rules.ts).">
+      <Section dev id="encoding" title="Encoding a plan" lead="How the editor’s cards become contract sides (lib/rules.ts).">
         <h3>Lanes and sides</h3>
         <p>
           The UI speaks in the base token’s price (“if WETH falls”). Ticks measure token1 per token0, so when the base token is token1 a falling base price is a
@@ -942,9 +981,10 @@ tick(price) = log(t1per0 * 10^(dec1 - dec0)) / log(1.0001),  t1per0 = baseIs0 ? 
     render: () => (
       <Section dev id="execution" title="A run, step by step" lead="What Autopilot._runOne does, in order.">
         <Code lang="text">{`1  whyNot(id, upper): has a rule, not expired, side on, NFT still the owner's and subscribed,
-   approved, a minute since the last run, hold lasted, pool near Chainlink, condition true
+   approved, a minute since the last run, hold lasted, pool near Chainlink (an exit without a
+   sale may go by Chainlink's price alone), condition true (at Chainlink's price too if it repeats or moves)
 2  take out removeBps of the liquidity and all fees (PositionManager)
-3  fee = ${FEE.exitPct}% of an exit, ${FEE.movePct}% of a move or re-range, ${FEE.feesPct}% of fees when only they move, max $${FEE.capUsd};  gas = units x price x ${1 + KEEPER_MARGIN_PCT / 100}, under the owner's limit and ${GAS_LIMIT.ofMovedPct}%, and ${GAS_LIMIT.ofFeesPct}% when only fees move
+3  fee = ${FEE.exitPct}% of an exit (also into waiting tokens), ${FEE.movePct}% of a move into a range, ${FEE.feesPct}% of fees when only they move, max $${FEE.capUsd};  gas = units x price x ${1 + KEEPER_MARGIN_PCT / 100}, under the owner's limit and ${GAS_LIMIT.ofMovedPct}%, and ${GAS_LIMIT.ofFeesPct}% when only fees move
 4  fees the rule does not keep -> owner
 5  swap (bit 2): all of one token, limit = owner's slippage from the better of pool and Chainlink
 6  move (bit 4): check the other pool, swap to its range's mix, put in; or keep as ERC-6909
@@ -974,14 +1014,17 @@ POST /api/backtest  (JSON body)            # same, not cached`}</Code>
   "pool": "sepolia:<pool index>" | "eth_usdc_030" | "eth_usdc_005",
   "start": 1775347200, "days": 90,            // or "mode": "windows" (every 30-day window, weekly)
   "depositUsd": 10000,
-  "range": { "loPct": -5, "hiPct": 5 } | { "full": true },
+  "range": { "loPct": -5, "hiPct": 5 } | { "full": true },       // or "ticks": [lo, hi], a real position's own
   "order": { "lower", "upper", "home", "away", "awayLower", "awayUpper" },  // the sides as packed words
   "refTick": 0, "homeIndex": 1, "spacing": 60, "baseIs0": true,         // where the levels were made
-  "gasUsdPerM": 2, "slippagePct": 1, "delaySec": 12
+  "gasUsdPerM": 2, "slippagePct": 1, "delaySec": 12,
+  "maxCostUsd": 20,                           // the owner's limit: a run above it waits
+  "pokeSec": 0                                // how often a trailing high or a wait is noted (0 = every swap)
 }`}</Code>
         <p>
           The engine (<code>frontend/api/_engine.py</code>, numpy only) decodes the order words and runs the contract’s steps on each recorded swap.
-          Recorded pools are arbitraged to the market, so the Chainlink check always passes there. Price levels move with the history (a level x% from
+          For the Chainlink check, a recorded pool must be within the band of its own price two minutes before: traders bring a pool back to the market within seconds, so a
+          price one swap threw off runs nothing, as on chain. Price levels move with the history (a level x% from
           today stays x% from the start), mirrored when the history lists the tokens the other way round; re-centre widths keep their width in price on
           another fee tier. A keeper runs a set delay after a condition holds, at the price after that swap, and only if it still holds; a hold needs the
           condition true at every swap for its whole time. Fees follow lp_study’s validated

@@ -58,8 +58,8 @@ contract RuleBookTest is AutopilotFixture {
         book.checkDeposit(home, slippage);
     }
 
-    /// @notice A pool pushed past the band is not believed: no price condition is true there, and nothing runs.
-    function testFuzz_pushedPastTheBand_nothingRuns(int256 market, int256 push, int24 below, int24 above) public {
+    /// @notice A pool pushed past the band is not believed: no price condition is true there, and nothing that trades runs.
+    function testFuzz_pushedPastTheBand_nothingThatTradesRuns(int256 market, int256 push, int24 below, int24 above) public {
         _go(home, int24(bound(market, -3000, 3000)));
         (, int24 link) = prices.pairTick(Currency.unwrap(c0), Currency.unwrap(c1));
         int24 mid = link / 60 * 60;
@@ -72,7 +72,7 @@ contract RuleBookTest is AutopilotFixture {
             mid - 600,
             mid + 600,
             10_000e18,
-            _config(_exitAt(link + below, false, false), _exitAt(link + above, false, false))
+            _config(_exitAt(link + below, true, true), _exitAt(link + above, true, false))
         );
         _wait(2 minutes); // past MIN_GAP: the pushed price is the only reason left
         int256 by = bound(push, 201, 1000);
@@ -83,6 +83,21 @@ contract RuleBookTest is AutopilotFixture {
         assertFalse(book.met(pilot.lookOf(id, true)), "a condition was met at a pushed price");
         assertEq(pilot.whyNot(id, false), IAutopilot.PriceMoved.selector);
         assertEq(pilot.whyNot(id, true), IAutopilot.PriceMoved.selector);
+    }
+
+    /// @notice There, an exit that only takes liquidity out goes by Chainlink's price alone, whatever the pool says.
+    function testFuzz_pushedPastTheBand_aPlainExitGoesByChainlink(int256 market, int256 push, int24 level) public {
+        _go(home, int24(bound(market, -3000, 3000)));
+        (, int24 link) = prices.pairTick(Currency.unwrap(c0), Currency.unwrap(c1));
+        int24 mid = link / 60 * 60;
+        level = link + int24(bound(level, -3000, 3000));
+        uint256 rule = _exitAt(level, false, false);
+        uint256 id = _open(alice, home, mid - 600, mid + 600, 10_000e18, _config(rule, rule));
+        _wait(2 minutes);
+        int256 by = bound(push, 201, 1000);
+        _push(home, link + int24(push % 2 == 0 ? by : -by));
+        assertEq(pilot.whyNot(id, false) == 0, link < level, "lower");
+        assertEq(pilot.whyNot(id, true) == 0, link >= level, "upper");
     }
 
     /// @notice With nothing removed, a side only sends the fees out: one that also keeps them, swaps or adds could

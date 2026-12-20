@@ -131,7 +131,7 @@ export async function POST(req: Request) {
     }
     // the model returns the whole strategy; a side it took off is named to the owner (worked out here, not by the model)
     if (!rules.down.trigger && !rules.up.trigger)
-      return reply({ ok: false, error: "I could not turn that into a strategy. Try naming when (a price, leaving the range, a % drop) and what to do." });
+      return reply({ ok: false, error: "I could not turn that into a plan. Try naming when (a price, leaving the range, a % drop) and what to do." });
     return reply({ ok: true, kind: "build", rules, summary: summarize(own, rules), problems, note: cleanNote(out.note), removed: removedSides(own, body.current, rules) });
   } catch (e) {
     console.error("assistant:", (e as Error).message);

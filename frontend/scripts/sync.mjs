@@ -2,13 +2,15 @@
 // Run after every deploy: npm run sync
 // SYNC_DIR=deployments/fork npm run sync: use a rehearsal on a local fork instead.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { createPublicClient, http, zeroAddress } from "viem";
+import { sepolia, unichainSepolia } from "viem/chains";
 
 const root = new URL("../../", import.meta.url);
 const read = (p) => JSON.parse(readFileSync(new URL(p, root), "utf8"));
 
 const NETS = [
-  { name: "sepolia", chainId: 11155111 },
-  { name: "unichain-sepolia", chainId: 1301 },
+  { name: "sepolia", chainId: 11155111, chain: sepolia },
+  { name: "unichain-sepolia", chainId: 1301, chain: unichainSepolia },
 ];
 const dir = process.env.SYNC_DIR ?? "deployments";
 const chains = {};
@@ -16,6 +18,16 @@ for (const n of NETS) {
   const file = `${dir}/${n.name}-v2.json`;
   if (!existsSync(new URL(file, root))) continue;
   const { pools, chainId, ...core } = read(file);
+  // a deploy script writes the pool numbers of its simulation; anyone who registers a pool before its transactions are
+  // mined shifts them, so they are checked on the chain (RPC_URL: the node to ask)
+  const client = createPublicClient({ chain: n.chain, transport: http(process.env.RPC_URL) });
+  const tuple = { type: "tuple", components: [["currency0", "address"], ["currency1", "address"], ["fee", "uint24"], ["tickSpacing", "int24"], ["hooks", "address"]].map(([name, type]) => ({ name, type })) };
+  const poolKeyAt = [{ type: "function", name: "poolKeyAt", stateMutability: "view", inputs: [{ name: "index", type: "uint24" }], outputs: [tuple] }];
+  for (const [name, p] of Object.entries(pools)) {
+    const key = await client.readContract({ address: core.ruleBook, abi: poolKeyAt, functionName: "poolKeyAt", args: [p.poolIndex] });
+    const same = (k) => String(key[k]).toLowerCase() === String(p[k] ?? zeroAddress).toLowerCase();
+    if (!["currency0", "currency1", "fee", "tickSpacing", "hooks"].every(same)) throw new Error(`${file}: ${name} is not pool ${p.poolIndex} on the chain: write the number poolIndexOf gives`);
+  }
   const { faucet } = read(`deployments/${n.name}-faucet.json`);
   const listed = new Set(Object.values(pools).flatMap((p) => [p.currency0, p.currency1]));
   const tokens = Object.fromEntries(Object.entries(read(`deployments/${n.name}-tokens.json`)).filter(([, a]) => listed.has(a)));

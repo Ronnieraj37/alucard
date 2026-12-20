@@ -128,8 +128,9 @@ export async function keep(e: Env, log: (l: string) => void = console.log, dry =
     const call = { ...pilot, account, functionName, args } as never;
     let hash: `0x${string}` | undefined;
     try {
-      const gas = await client.estimateContractGas(call);
       const fees = await bid(e);
+      // with the real gas price, so a run not worth its pay fails here and not on-chain
+      const gas = await client.estimateContractGas({ ...(call as object), maxFeePerGas: fees.max, maxPriorityFeePerGas: fees.tip } as never);
       // on an OP Stack layer 2 (Base, Unichain...) posting the transaction to Ethereum costs extra; elsewhere 0
       const l1 = await estimateContractL1Fee(client as never, call as never).catch(() => 0n);
       const cost = Number(gas * fees.price + l1) * usdPerWei;
@@ -143,7 +144,7 @@ export async function keep(e: Env, log: (l: string) => void = console.log, dry =
       round.spentUsd += Number(receipt.gasUsed * receipt.effectiveGasPrice + posted) * usdPerWei;
       if (receipt.status !== "success") {
         round.waits.push(`${what}: someone else was first, or the price moved (${hash})`);
-        return null;
+        return functionName === "runTogether" ? false : null; // one member may be the cause: the halves are tried
       }
       const runs = parseEventLogs({ abi: autopilotAbi, logs: receipt.logs, eventName: "Ran" });
       round.earnedUsd += runs.reduce((s, r) => s + Number(r.args.cost) / 1e8, 0);

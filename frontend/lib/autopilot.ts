@@ -6,7 +6,7 @@ import { pricesAbi } from "./generated/abis";
 import { type Mix, driftFor, mintable, poolState } from "./mix";
 import { CORE, type Pool, type Token, ZERO, amountsFor, floorTo, liquidityFor, maxUsable, minUsable, ticksForPct } from "./pools";
 import { type Call, hopsOf, minOut, quotes, swapCall } from "./quote";
-import { type Advanced, type Rules, conditionOf, encodeRules, expiryOf, has, legPools } from "./rules";
+import { type Advanced, type Rules, conditionOf, encodeRules, expiryOf, has, isApr, legPools } from "./rules";
 
 /** One thing the wallet is asked for, and why, in words for the list beside the button. */
 export type Ask = { label: string; why: string; first?: boolean }; // first: not asked again next time
@@ -132,7 +132,8 @@ async function ruleApprovals(client: PublicClient, owner: `0x${string}`, pool: P
   for (const t of waitTokens(pool, r)) {
     const id = BigInt(t.address);
     const has_ = await client.readContract({ address: CORE.poolManager, abi: poolManagerAbi, functionName: "allowance", args: [owner, pilot, id] });
-    if (has_ < maxUint256 / 2n)
+    // only an unlimited one: it never runs out, so two waiting rules cannot use up each other's
+    if (has_ < maxUint256)
       steps.push({
         label: `Let Alucard bring your waiting ${t.symbol} back`,
         why: "It can only go back into your position.",
@@ -456,12 +457,17 @@ export async function attachCalls(client: PublicClient, o: AttachInput, deadline
   for (const i of [o.id, ...(parkId ? [parkId] : [])]) {
     const fresh = park && i === parkId;
     const approved = fresh ? ZERO : (await client.readContract({ address: posm, abi: positionManagerAbi, functionName: "getApproved", args: [i] })).toLowerCase();
-    // with a second position, the contract accepts nobody else approved for the first one alone (Steps.checkNeeds)
-    const ok = approved === pilot.toLowerCase() || (all && (approved === ZERO || !parkId || i !== o.id));
+    // the contract accepts nobody else approved for one position alone (Steps.checkNeeds)
+    const ok = approved === pilot.toLowerCase() || (all && approved === ZERO);
     if (!ok) calls.push(posmCall("approve", [pilot, i]));
   }
   // a position has one subscriber at a time: an earlier one (our old rule, or another app) is replaced
   if (o.subscriber !== ZERO) calls.push(posmCall("unsubscribe", [o.id]));
+  // ... and nobody may follow the second one: it would run in the middle of our runs
+  if (o.parkId && (await client.readContract({ address: posm, abi: positionManagerAbi, functionName: "subscriber", args: [o.parkId] })) !== ZERO)
+    calls.push(posmCall("unsubscribe", [o.parkId]));
+  // "fees earn less than" counts from now: fees earned before the rule go to the owner first
+  if (isApr(rules.down) || isApr(rules.up)) calls.push(posmCall("modifyLiquidities", [collectData(o.id, pool, owner), deadline]));
   calls.push(posmCall("subscribe", [o.id, pilot, configOf(pool, rules, o.range, o.adv, parkId)]));
   steps.push({ ...(o.subscriber.toLowerCase() === pilot.toLowerCase() ? ASK.change : ASK.attach), call: { to: posm, data: calls.length === 1 ? calls[0] : posmCall("multicall", [calls]), value: 0n } });
   return steps;
@@ -485,6 +491,13 @@ export async function burnMins(client: PublicClient, id: bigint, pool: Pool, bps
   const floor = (x: number) => BigInt(Math.max(0, Math.floor(x * 0.99999))); // room for the float maths
   return [floor(least0), floor(least1)];
 }
+
+/** Take a position's fees out to its owner. */
+const collectData = (id: bigint, pool: Pool, owner: `0x${string}`) =>
+  unlockData([
+    [ACTIONS.DECREASE_LIQUIDITY, encodeAbiParameters([{ type: "uint256" }, { type: "uint256" }, { type: "uint128" }, { type: "uint128" }, { type: "bytes" }], [id, 0n, 0n, 0n, "0x"])],
+    [ACTIONS.TAKE_PAIR, encodeAbiParameters([{ type: "address" }, { type: "address" }, { type: "address" }], [pool.key.currency0, pool.key.currency1, owner])],
+  ]);
 
 export function closeCall(parts: { id: bigint; pool: Pool; mins?: [bigint, bigint] }[], owner: `0x${string}`, deadline: bigint): Call {
   const actions: [number, `0x${string}`][] = parts.flatMap(({ id, pool, mins = [0n, 0n] }) => [

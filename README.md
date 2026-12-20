@@ -4,37 +4,34 @@
 
 # Alucard
 
-**Your Uniswap v4 position, with your own rules.**<br/>
-The position stays in your wallet. You say what should happen, and anyone can run it when it is due.
+**Give your liquidity a plan.**<br/>
+Decide where your money goes when the price leaves your Uniswap v4 range, and what brings it back. Replay the whole plan on real swaps before you sign.
 
-[App](https://www.alucard.finance) · [Security notes](audits/README.md) · [Deployments](deployments/README.md) · [Deploying](DEPLOY.md) · [Roadmap](ROADMAP.md)
+[Backtest a plan](https://www.alucard.finance/backtest) · [Compare tools](https://www.alucard.finance/compare) · [App](https://www.alucard.finance) · [Security notes](audits/README.md) · [Deployments](deployments/README.md)
 
 </div>
 
-> **Status.** Testnet only, not audited. This is version 2. Its contracts are live on Ethereum Sepolia
-> ([addresses](deployments/README.md)). Version 1, the hackathon version, is in git history (commit `2e2928f`).
+> **Status.** Testnet only, not audited. Contracts live on Ethereum Sepolia ([addresses](deployments/README.md)). Version 1 (hackathon) is in git history (`2e2928f`).
+
+![Alucard replay on real swaps](frontend/public/shots/backtest.jpg)
 
 ## What it does
 
-A Uniswap position has two buttons, add and remove. When the price leaves your range it stops earning, and nothing
-happens unless you are watching. Alucard lets you attach a rule to the position:
+Exits, new ranges and compounding are not new: [other tools](https://www.alucard.finance/compare) do them today, with real money. Alucard joins them into one **plan**: what to do if the price falls, what to do if it rises, and what brings the money back.
 
-- *If ETH falls out of my range,* hold USDC, and come back once ETH is back in my range.
-- *If it leaves my range,* open a new range around the price.
-- *If ETH rises 10%,* take 25% out, and again every 5% higher.
-- *Put my fees back in* whenever there are enough of them to be worth the gas.
+- **One example plan:** *When ETH drops below 2,000 and stays there for 30 minutes, move everything into USDC/USDT and earn there. Come back to my same range once ETH is 1% back inside it. Meanwhile, if ETH rises past 2,600, take out 25% of what is left every 5% higher, up to four times.*
+- **Replay before signing:** [Backtest](https://www.alucard.finance/backtest) your own plan swap-by-swap next to the same position without a plan and next to just holding. Leaving low and coming back higher locks in a loss, and the replay shows it.
+- **On existing or new positions:** Attach a plan to a Uniswap v4 position in a listed pool, wherever it was opened. Change it or take it off at any time. An assistant can draft the steps; only you sign.
+- **Honest limits today:** Five listed Sepolia pools, two sides per plan, two conditions per side; a plan that asks your own condition contract cannot be replayed, and re-ranging needs your approval for all your v4 positions.
 
-It works on positions you already have, can be added, changed or removed at any time, and costs nothing until it runs.
 Alucard does not pick strategies or promise returns.
 
 ## How it works
 
-1. Your position is an ordinary Uniswap v4 NFT in your wallet. You approve `Autopilot` for it and attach a rule with
-   Uniswap's own `subscribe`.
-2. When the rule is due, anyone calls `run`. The contract checks everything again itself: the condition, the pool's price
-   against Chainlink, your approval and your limits.
+1. Your position is an ordinary Uniswap v4 NFT in your wallet. You approve `Autopilot` for it and attach a plan with Uniswap's own `subscribe`.
+2. When a condition is due, anyone calls `run`. The contract checks everything again itself: the condition, the pool's price against Chainlink, your approval and your limits.
 3. The run happens in one transaction: take out, charge, swap if needed, and put back, move, or pay you.
-4. Transferring the NFT, unsubscribing or taking the approval back ends the rule, at Uniswap's contract.
+4. Transferring the NFT or unsubscribing ends the rule at Uniswap's contract. Taking the approval back pauses it: approving again lets it run.
 
 | While the rule is | The money is in |
 |---|---|
@@ -43,7 +40,7 @@ Alucard does not pick strategies or promise returns.
 | waiting in plain tokens | Uniswap's PoolManager, as a balance in your name |
 
 **What it costs.** Opening and holding a position is free. A run pays a fee and its gas, with
-20% on top for whoever runs it. The fee is 0.15% of what an exit takes out, 0.05% of what moves to another range or pool, or
+20% on top for whoever runs it. The fee is 0.15% of what an exit takes out (also into waiting plain tokens), 0.05% of what moves to another range or pool, or
 2% of the fees when only fees are reinvested or collected, and never more than $100. Gas is a fixed amount per kind of run, under the limit you set and never over 10% of
 what moves. Positions under $10 cannot have a rule.
 

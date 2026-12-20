@@ -8,11 +8,12 @@ import {Currency} from "@uniswap/v4-core/src/types/Currency.sol";
 import {StateLibrary} from "@uniswap/v4-core/src/libraries/StateLibrary.sol";
 import {TickMath} from "@uniswap/v4-core/src/libraries/TickMath.sol";
 import {FullMath} from "@uniswap/v4-core/src/libraries/FullMath.sol";
-import {SqrtPriceMath} from "@uniswap/v4-core/src/libraries/SqrtPriceMath.sol";
+import {LPFeeLibrary} from "@uniswap/v4-core/src/libraries/LPFeeLibrary.sol";
 import {LiquidityAmounts} from "@uniswap/v4-periphery/src/libraries/LiquidityAmounts.sol";
 
 import {OrderState} from "./libraries/OrderState.sol";
 import {PriceMath} from "./libraries/PriceMath.sol";
+import {Steps} from "./libraries/Steps.sol";
 import {IAlucardCondition} from "./interfaces/IAlucardCondition.sol";
 import {IPrices} from "./interfaces/IPrices.sol";
 import {IRuleBook} from "./interfaces/IRuleBook.sol";
@@ -30,8 +31,12 @@ contract RuleBook is IRuleBook {
     using OrderState for OrderState.Side;
     using PoolIdLibrary for PoolKey;
     using StateLibrary for IPoolManager;
+    using LPFeeLibrary for uint24;
 
     uint256 internal constant BPS = 10_000;
+    uint256 internal constant MIN_REMOVE = 100;
+    /// @dev Highest fee of a pool (10%). It comes on top of an owner's slippage, and Uniswap allows up to 100%.
+    uint24 internal constant MAX_POOL_FEE = 100_000;
     uint256 internal constant Q128 = 1 << 128;
 
     /// @inheritdoc IRuleBook
@@ -90,6 +95,7 @@ contract RuleBook is IRuleBook {
         index = poolIndexOf[id];
         if (index != 0) return index;
         if (!hookAllowed[address(key.hooks)]) revert PoolNotAllowed();
+        if (key.fee > MAX_POOL_FEE && !key.fee.isDynamicFee()) revert PoolNotAllowed();
         (uint160 sqrtPriceX96,,,) = poolManager.getSlot0(id);
         if (sqrtPriceX96 == 0) revert UnknownPool();
         if (!prices.isListed(Currency.unwrap(key.currency0)) || !prices.isListed(Currency.unwrap(key.currency1))) {
@@ -148,13 +154,19 @@ contract RuleBook is IRuleBook {
         return _met(look, MODE_POOL);
     }
 
-    function _met(Look memory look, uint8 mode) internal view returns (bool) {
-        Ctx memory ctx;
+    function _ctx(Look memory look, uint8 mode) internal pure returns (Ctx memory ctx) {
         ctx.look = look;
         ctx.mode = mode;
         ctx.low = OrderState.decodeSide(look.lower).edge;
         ctx.high = OrderState.decodeSide(look.upper).edge;
         ctx.side = OrderState.decodeSide(look.isUpper ? look.upper : look.lower);
+    }
+
+    function _met(Look memory look, uint8 mode) internal view returns (bool) {
+        Ctx memory ctx = _ctx(look, mode);
+        // a side that can run again (moves always can), or that puts the money back in: someone pushing the pool back and
+        // forth would wear the owner down run by run, so Chainlink must agree. An exit that runs once does not wait for it.
+        if (mode == MODE_POOL && (ctx.side.repeat || ctx.side.actions & OrderState.ACT_ADD != 0)) ctx.mode = MODE_ALL;
         bool a = _cond(ctx, ctx.side.checker, ctx.side.value, ctx.side.checkPool);
         if (ctx.side.combine == OrderState.COMBINE_AND) {
             return a && _cond(ctx, ctx.side.checker2, ctx.side.value2, ctx.side.checkPool2);
@@ -231,7 +243,7 @@ contract RuleBook is IRuleBook {
         word = look.isUpper ? look.upper : look.lower;
         OrderState.Side memory side = OrderState.decodeSide(word);
         if (side.checker == OrderState.CHECK_OFF) return (word, armed, false);
-        (bool trails, bool ok, int24 t) = _trail(look.pool, side, look.isUpper);
+        (bool trails, bool ok, int24 t,,) = _trail(look.pool, side, look.isUpper);
         if (trails && ok && (look.isUpper ? t < side.best : t > side.best)) {
             side.best = t;
             word = OrderState.encodeSide(side);
@@ -242,7 +254,7 @@ contract RuleBook is IRuleBook {
         if (side.holdMinutes != 0) {
             // a hold starts only when the pool and Chainlink both say the condition is true, and is forgotten only when
             // both say it is not: a push inside the band can neither start nor reset it
-            if (armed == 0 ? _met(look, MODE_ALL) : !_met(look, MODE_ANY) && _canJudge(look.pool, side)) {
+            if (armed == 0 ? _met(look, MODE_ALL) : _surelyNot(look, side)) {
                 armed = armed == 0 ? uint32(block.timestamp) : 0;
                 changed = true;
             }
@@ -250,13 +262,13 @@ contract RuleBook is IRuleBook {
         return (word, armed, changed);
     }
 
-    /// @dev Start a trailing condition from the current price of the pool it reads (it must be near Chainlink).
+    /// @dev Start a trailing condition from the current price of the pool it reads: from Chainlink's when that pool is
+    /// away from it, and from a price that can never fire when there is none (the next `poke` sets it). It never reverts:
+    /// that would undo the run it belongs to, like a stop-loss moving to a leg that trails.
     function _startTrail(uint24 pool, OrderState.Side memory side, bool upper) internal view {
         side.best = 0;
-        (bool trails, bool ok, int24 t) = _trail(pool, side, upper);
-        if (!trails) return;
-        if (!ok) revert NoPrice();
-        side.best = t;
+        (bool trails, bool ok, int24 t, bool linked, int24 link) = _trail(pool, side, upper);
+        if (trails) side.best = ok ? t : linked ? link : upper ? TickMath.MAX_TICK : TickMath.MIN_TICK;
     }
 
     /// @dev The price a side's trailing condition remembers now: the worse of the pool's and Chainlink's for the owner
@@ -265,7 +277,7 @@ contract RuleBook is IRuleBook {
     function _trail(uint24 own, OrderState.Side memory side, bool upper)
         internal
         view
-        returns (bool trails, bool ok, int24 tick)
+        returns (bool trails, bool ok, int24 tick, bool linked, int24 link)
     {
         uint24 pool;
         if (side.checker == OrderState.CHECK_TRAIL) {
@@ -273,16 +285,19 @@ contract RuleBook is IRuleBook {
         } else if (side.combine != OrderState.COMBINE_NONE && side.checker2 == OrderState.CHECK_TRAIL) {
             (trails, pool) = (true, side.checkPool2);
         }
-        if (!trails) return (false, false, 0);
-        int24 link;
-        (ok, tick,, link) = _prices(_pools[pool == 0 ? own : pool]);
+        if (!trails) return (false, false, 0, false, 0);
+        (ok, tick, linked, link) = _prices(_pools[pool == 0 ? own : pool]);
         if (upper ? link > tick : link < tick) tick = link;
     }
 
-    /// @dev Whether every condition of a side can be judged now (see _judgeable).
-    function _canJudge(uint24 pool, OrderState.Side memory side) internal view returns (bool) {
-        if (!_judgeable(side.checker, side.checkPool, pool)) return false;
-        return side.combine == OrderState.COMBINE_NONE || _judgeable(side.checker2, side.checkPool2, pool);
+    /// @dev Whether a side is false now at the pool's price and at Chainlink's, whatever a condition that cannot be judged
+    /// now would say: with "and" one false condition is enough, with "or" both must be.
+    function _surelyNot(Look memory look, OrderState.Side memory side) internal view returns (bool) {
+        Ctx memory ctx = _ctx(look, MODE_ANY);
+        bool a = _judgeable(side, side.checker, side.checkPool, look) && !_cond(ctx, side.checker, side.value, side.checkPool);
+        if (side.combine == OrderState.COMBINE_NONE || a == (side.combine == OrderState.COMBINE_AND)) return a;
+        return _judgeable(side, side.checker2, side.checkPool2, look)
+            && !_cond(ctx, side.checker2, side.value2, side.checkPool2);
     }
 
     function _clampTick(int256 t) internal pure returns (int24) {
@@ -303,7 +318,8 @@ contract RuleBook is IRuleBook {
         if (ok) bps = FullMath.mulDiv(fees, BPS, base);
     }
 
-    /// @dev The position's uncollected fees and its value, both in token1 at the pool's price.
+    /// @dev The position's uncollected fees and its value, both in token1 at the pool's price, x 2^32: an hour's fees can
+    /// be less than one unit of a token with few decimals.
     function _fees(address holder, uint256 live, uint24 pool, int24 low, int24 high)
         internal
         view
@@ -316,8 +332,8 @@ contract RuleBook is IRuleBook {
         (uint256 g0, uint256 g1) = poolManager.getFeeGrowthInside(id, low, high);
         unchecked {
             // fee growth counters wrap, like in Uniswap
-            g0 = FullMath.mulDiv(g0 - g0Last, liq, Q128);
-            g1 = FullMath.mulDiv(g1 - g1Last, liq, Q128);
+            g0 = FullMath.mulDiv(g0 - g0Last, liq, Q128 >> 32);
+            g1 = FullMath.mulDiv(g1 - g1Last, liq, Q128 >> 32);
         }
         int24 t;
         (ok, t) = tickOf(pool);
@@ -325,7 +341,7 @@ contract RuleBook is IRuleBook {
         uint160 p = TickMath.getSqrtPriceAtTick(t);
         (uint256 a0, uint256 a1) =
             PriceMath.amountsFor(p, TickMath.getSqrtPriceAtTick(low), TickMath.getSqrtPriceAtTick(high), liq);
-        base = PriceMath.in1(a0, p) + a1;
+        base = (PriceMath.in1(a0, p) + a1) << 32;
         if (base == 0) return (false, 0, 0);
         return (true, PriceMath.in1(g0, p) + g1, base);
     }
@@ -355,9 +371,10 @@ contract RuleBook is IRuleBook {
             (bool ok, int24 chain) = _link(p);
             return ok && (ctx.look.isUpper ? chain >= value : chain < value);
         }
-        // the pool price conditions: EDGE, TICK, TRAIL. A price too far from Chainlink never makes them true.
-        (bool live, int24 tick,, int24 link) = _prices(_pools[p]);
-        if (!live) return false;
+        // the pool price conditions: EDGE, TICK, TRAIL. A price too far from Chainlink never makes them true: a side that
+        // only takes out goes by Chainlink's then (see OrderState.onlyTakesOut), and any other waits
+        (bool live, int24 tick, bool linked, int24 link) = _prices(_pools[p]);
+        if (!live) return linked && ctx.side.onlyTakesOut() && _priceMet(ctx, checker, value, link);
         bool atPool = _priceMet(ctx, checker, value, tick);
         if (ctx.mode == MODE_POOL) return atPool;
         bool atLink = _priceMet(ctx, checker, value, link);
@@ -413,78 +430,29 @@ contract RuleBook is IRuleBook {
 
     /// @inheritdoc IRuleBook
     function centeredRange(PoolKey calldata key, uint24 below, uint24 above) external view returns (int24, int24) {
-        (, int24 tick,,) = poolManager.getSlot0(key.toId());
+        (, int24 tick,, int24 link) = _prices(key);
         int256 s = key.tickSpacing;
         int256 mid = _floor(tick, key.tickSpacing);
-        return (
-            _usable(mid - int256(uint256(below)) * s, key.tickSpacing),
-            _usable(mid + int256(uint256(above)) * s, key.tickSpacing)
-        );
+        // around a pushed price it would be out of range, and due again, as soon as the push is undone: the range holds
+        // Chainlink's price as well, moved towards it as far as that takes, or the run waits
+        int256 toLink = _floor(link, key.tickSpacing);
+        if (toLink < mid - int256(uint256(below)) * s) mid = toLink + int256(uint256(below)) * s;
+        else if (toLink >= mid + int256(uint256(above)) * s) mid = toLink - (int256(uint256(above)) - 1) * s;
+        int24 low = _usable(mid - int256(uint256(below)) * s, key.tickSpacing);
+        int24 high = _usable(mid + int256(uint256(above)) * s, key.tickSpacing);
+        if (link < low || link >= high || tick < low || tick >= high) revert PriceMoved();
+        return (low, high);
     }
 
     /// @inheritdoc IRuleBook
-    /// @dev The swap that turns holdings (h0, h1) into the mix the range needs: which token to sell, how much at
-    /// most, and the price to stop at (0 = no stop of its own). For a range around the price, the stop is the price
-    /// at which what is left after the swap fits the range, found by halving: as the price moves, the pool's active
-    /// liquidity sets how much was sold, and the range's own mix changes with it. Autopilot sells up to all of the
-    /// token and lets the pool stop there, so the pool's fee and real liquidity are accounted for.
+    /// @dev The same plan a run makes (MixPlanner): which token to sell, how much at most, and the price to stop at
+    /// (0 = no stop of its own).
     function mixFor(PoolKey calldata key, int24 tickLower, int24 tickUpper, uint256 h0, uint256 h1)
         external
         view
-        returns (bool zeroForOne, uint256 amountIn, uint160 stopAt)
+        returns (bool, uint256, uint160)
     {
-        PoolId id = key.toId();
-        (uint160 p,,,) = poolManager.getSlot0(id);
-        Mix memory m = Mix({
-            p: p,
-            a: TickMath.getSqrtPriceAtTick(tickLower),
-            b: TickMath.getSqrtPriceAtTick(tickUpper),
-            liquidity: poolManager.getLiquidity(id),
-            h0: h0,
-            h1: h1
-        });
-        (zeroForOne, amountIn) = PriceMath.sellForRange(p, m.a, m.b, h0, h1);
-        if (amountIn == 0 || p <= m.a || p >= m.b || m.liquidity == 0) return (zeroForOne, amountIn, 0);
-        // selling token0 moves the price down towards a, selling token1 up towards b
-        uint160 lo = zeroForOne ? m.a : p;
-        uint160 hi = zeroForOne ? p : m.b;
-        for (uint256 i; i < 48 && hi - lo > 1; ++i) {
-            uint160 q = lo + (hi - lo) / 2;
-            if (_tooMuchToken1(m, q)) lo = q; // the price has to go higher still
-            else hi = q;
-        }
-        return (zeroForOne, zeroForOne ? h0 : h1, zeroForOne ? hi : lo);
-    }
-
-    /// @dev Inputs of mixFor: the price, the range, the pool's active liquidity, the holdings.
-    struct Mix {
-        uint160 p;
-        uint160 a;
-        uint160 b;
-        uint128 liquidity;
-        uint256 h0;
-        uint256 h1;
-    }
-
-    /// @dev If the pool's price moved from m.p to q, would what is left hold more token1 than the range needs at q?
-    function _tooMuchToken1(Mix memory m, uint160 q) internal pure returns (bool) {
-        uint256 have0 = m.h0;
-        uint256 have1 = m.h1;
-        if (q >= m.p) {
-            // token1 sold for token0
-            uint256 spent = SqrtPriceMath.getAmount1Delta(m.p, q, m.liquidity, true);
-            if (spent > have1) return false; // more than we hold: the price cannot get this far
-            have1 -= spent;
-            have0 += SqrtPriceMath.getAmount0Delta(m.p, q, m.liquidity, false);
-        } else {
-            // token0 sold for token1
-            uint256 spent = SqrtPriceMath.getAmount0Delta(q, m.p, m.liquidity, true);
-            if (spent > have0) return true;
-            have0 -= spent;
-            have1 += SqrtPriceMath.getAmount1Delta(q, m.p, m.liquidity, false);
-        }
-        (uint256 need0, uint256 need1) = PriceMath.amountsFor(q, m.a, m.b, 1e18);
-        return FullMath.mulDiv(have1, need0, 1) > FullMath.mulDiv(have0, need1, 1);
+        return Steps.mixFor(poolManager, key, tickLower, tickUpper, h0, h1);
     }
 
     /// @inheritdoc IRuleBook
@@ -584,10 +552,14 @@ contract RuleBook is IRuleBook {
                 if (side.actions != (OrderState.ACT_KEEP_FEES | OrderState.ACT_ADD) || side.removeBps != 0) {
                     revert InvalidSide();
                 }
-            } else if (side.removeBps == 0 && side.actions != OrderState.ACT_REMOVE) {
-                revert InvalidSide(); // removing nothing only sends the fees out: nothing to keep, swap or add
+            } else if (side.removeBps == 0 ? side.actions != OrderState.ACT_REMOVE : side.removeBps < MIN_REMOVE) {
+                // removing nothing only sends the fees out: nothing to keep, swap or add. Less than 1% is the same, at an
+                // exit's price
+                revert InvalidSide();
             }
             if (swap && add) revert InvalidSide(); // swap-to-ratio is only done when moving
+            // out and back into the same range changes nothing and costs a fee: to reinvest is to compound
+            if (remove && add && side.addMode != OrderState.ADD_CENTERED) revert InvalidSide();
             if (side.repeat && leaves) revert InvalidSide(); // nothing would be left to run again
         }
         if (side.swapToToken1 && !swap) revert InvalidSide();
@@ -604,11 +576,19 @@ contract RuleBook is IRuleBook {
             if (side.combine > OrderState.COMBINE_OR || side.checker2 == OrderState.CHECK_OFF) revert InvalidSide();
             _checkCond(side.checker2, side.value2, side.checkPool2, poolIndex, upper, idle, leaves);
         }
-        // one remembered best price per side
-        if (side.checker == OrderState.CHECK_TRAIL && hasB && side.checker2 == OrderState.CHECK_TRAIL) {
+        // one remembered best price per side, and one paid question to the owner's condition contract
+        if (
+            hasB && side.checker == side.checker2
+                && (side.checker == OrderState.CHECK_TRAIL || side.checker == OrderState.CHECK_EXTERNAL)
+        ) {
             revert InvalidSide();
         }
         if (side.holdMinutes > MAX_HOLD_MINUTES) revert InvalidSide();
+        // the owner's condition contract can do the waiting itself: one that flaps would have keepers note it for free
+        if (
+            side.holdMinutes != 0
+                && (side.checker == OrderState.CHECK_EXTERNAL || side.checker2 == OrderState.CHECK_EXTERNAL)
+        ) revert InvalidSide();
         if (side.runsLeft != 0 && !side.repeat) revert InvalidSide(); // a run limit only means something with repeat
 
         // ---- shape
@@ -622,6 +602,8 @@ contract RuleBook is IRuleBook {
             }
         } else if (!move) {
             bool steps = side.repeat && (_isLevel(side.checker) || (hasB && _isLevel(side.checker2)));
+            // a level steps when it was reached: with "or", the other condition would move it as well
+            if (steps && side.combine == OrderState.COMBINE_OR) revert InvalidSide();
             if (steps ? (side.shape == 0 || side.shape > OrderState.MAX_SHAPE) : side.shape != 0) revert InvalidSide();
         }
 
@@ -629,6 +611,15 @@ contract RuleBook is IRuleBook {
         if (side.repeat && !move) {
             if (side.checker == OrderState.CHECK_EDGE && !recentre) revert InvalidSide(); // the range does not move
             if (_isLevel(side.checker) && recentre) revert InvalidSide(); // its level cannot step (shape holds widths)
+            // nothing makes the owner's condition contract stop: it repeats only together with a condition that does, like
+            // a timer (the least time between two runs)
+            bool mine = side.checker == OrderState.CHECK_EXTERNAL;
+            if (mine || (side.checker2 == OrderState.CHECK_EXTERNAL && side.combine == OrderState.COMBINE_OR)) {
+                if (
+                    !mine || side.combine != OrderState.COMBINE_AND
+                        || (side.checker2 == OrderState.CHECK_EDGE && !recentre) || (_isLevel(side.checker2) && recentre)
+                ) revert InvalidSide();
+            }
             if (side.combine == OrderState.COMBINE_OR) {
                 // either condition alone fires, so B must stop being true as well
                 if (side.checker2 == OrderState.CHECK_EDGE && !recentre) revert InvalidSide();
@@ -642,7 +633,7 @@ contract RuleBook is IRuleBook {
         checkSide(sides[0], false, home, OrderState.LEG_RANGE, legs != 0);
         checkSide(sides[1], true, home, OrderState.LEG_RANGE, legs != 0);
         if (legs == 0) {
-            if (sides[0] | sides[1] == 0 || sides[2] | sides[3] != 0) revert InvalidSide();
+            if (OrderState.bothOff(sides[0], sides[1]) || sides[2] | sides[3] != 0) revert InvalidSide();
             return;
         }
         uint8 kind = legs == 1 ? OrderState.LEG_IDLE : OrderState.LEG_RANGE;
@@ -699,7 +690,7 @@ contract RuleBook is IRuleBook {
         // a trailing distance is a fall of less than 99.99% (or the same number of ticks up)
         if (checker == OrderState.CHECK_TRAIL && (value <= 0 || value > OrderState.MAX_TRAIL)) revert InvalidSide();
         // conditions on the position itself: a waiting leg has none
-        if (checker == OrderState.CHECK_EDGE && (value < 0 || idle)) revert InvalidSide();
+        if (checker == OrderState.CHECK_EDGE && (value < 0 || value > OrderState.MAX_TRAIL || idle)) revert InvalidSide();
         if (checker == OrderState.CHECK_FEES && (value <= 0 || uint24(value) > BPS || idle)) revert InvalidSide();
         if (checker == OrderState.CHECK_APR && (value <= 0 || idle || upper || !leaves)) revert InvalidSide();
 
@@ -742,14 +733,26 @@ contract RuleBook is IRuleBook {
         return prices.pairTick(Currency.unwrap(k.currency0), Currency.unwrap(k.currency1));
     }
 
+    function _near(uint24 pool) internal view returns (bool near, bool linked) {
+        (near,, linked,) = _prices(_pools[pool]);
+    }
+
     /// @dev Whether one condition can be judged now: its price is one to believe (a pool near Chainlink, or a fresh
-    /// Chainlink price). Fees are valued at the own pool's price. A timer always can.
-    function _judgeable(uint8 checker, uint24 pool, uint24 own) internal view returns (bool ok) {
+    /// Chainlink price). Fees are valued at the own pool's price, and a yearly rate needs MIN_APR_TIME. A timer always can.
+    function _judgeable(OrderState.Side memory side, uint8 checker, uint24 pool, Look memory look)
+        internal
+        view
+        returns (bool ok)
+    {
+        if (checker == OrderState.CHECK_APR && block.timestamp < look.feesSince + MIN_APR_TIME) return false;
+        bool linked;
+        uint24 own = look.pool;
         uint24 p = pool == 0 ? own : pool;
         if (checker == OrderState.CHECK_LINK) (ok,) = _link(p);
         else if (checker == OrderState.CHECK_TIME || checker == OrderState.CHECK_EXTERNAL) ok = true;
         else if (checker == OrderState.CHECK_FEES || checker == OrderState.CHECK_APR) (ok,) = tickOf(own);
-        else (ok,) = tickOf(p);
+        else (ok, linked) = _near(p);
+        ok = ok || (linked && side.onlyTakesOut());
     }
 
     /// @dev A pool in the table.

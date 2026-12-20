@@ -11,7 +11,7 @@ const geistMono = Geist_Mono({ subsets: ["latin"], variable: "--font-geist-mono"
 const instrument = Instrument_Serif({ subsets: ["latin"], weight: "400", style: ["normal", "italic"], variable: "--font-instrument" });
 
 const title = `${APP_NAME}: ${TAGLINE}`;
-const description = "Run your own strategy on a Uniswap v4 position: exit, move the money into another pool and back, re-range, compound. Live on the Sepolia testnet.";
+const description = "Build a full plan for a Uniswap v4 position: your own prices and conditions, partial exits, re-ranging, moves to another pool and back. Replay it on real swaps before you sign. Testnet.";
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://www.alucard.finance"),

@@ -49,7 +49,7 @@ export type Lane = {
   /** A second condition: both must hold ("and") or either one ("or"). */
   trigger2?: Trigger | null;
   combine?: Combine;
-  /** Price conditions read the average over this many minutes (at least 2). 0 / unset = 2 minutes. */
+  /** How many minutes in a row the condition must hold (noted by a keeper poke). 0 / unset = runs as soon as true. */
   holdMinutes?: number;
   /** With repeat (or a move): switch the side off after this many runs. 0 / unset = no limit. */
   maxRuns?: number;
@@ -146,7 +146,7 @@ const BPS = 10_000;
 
 /** A price level (the pool's price, or Chainlink's): a fixed number the price crosses; a repeating one steps. */
 const isPrice = (t?: Trigger | null) => t?.kind === "price" || t?.kind === "otherPool" || t?.kind === "chainlink";
-const isApr = (l: Lane) => l.trigger?.kind === "apr" || l.trigger2?.kind === "apr";
+export const isApr = (l: Lane) => l.trigger?.kind === "apr" || l.trigger2?.kind === "apr";
 const live = (l: Lane) => !!l.trigger && l.actions.length > 0;
 
 /** Which contract side a lane uses: "up" (base rises) is the upper side when base is token0. */
@@ -198,9 +198,55 @@ export function withAction(lane: Lane, a: Action): Lane {
   if (a.kind === "readd" || a.kind === "follow") {
     actions = actions.filter((x) => x.kind !== "convert" && (a.kind === "readd" ? x.kind !== "follow" : x.kind !== "readd"));
   }
-  if (a.kind === "follow") actions = actions.filter((x) => x.kind !== "withdraw"); // follow moves everything
+  // compounding and following take the money out and put it back themselves; withdrawing is leaving
+  if (a.kind === "follow" || a.kind === "readd") actions = actions.filter((x) => x.kind !== "withdraw" && x.kind !== "collect");
+  if (a.kind === "withdraw" || a.kind === "collect") actions = actions.filter((x) => x.kind !== "readd" && x.kind !== "follow");
   actions.sort((x, y) => ACTION_ORDER.indexOf(x.kind) - ACTION_ORDER.indexOf(y.kind));
   return { ...lane, actions };
+}
+
+/** Add "move" to a lane, with a place to go and a way back if there is none yet. */
+export function addMove(p: Pool, r: Rules, lane: LaneId): Rules {
+  const next: Rules = { ...r, [lane]: withAction(r[lane], { kind: "move" }) };
+  const back = backLaneOf(lane);
+  if (!next.plan) next.plan = newPlan(lane, p);
+  else if (!next.plan.back[back].trigger) next.plan = { ...next.plan, back: { ...next.plan.back, [back]: { trigger: { kind: "price", backIn: true }, actions: [{ kind: "move" }], repeat: true } } };
+  if (next.plan.where === "wait") next[lane] = withAction(next[lane], { kind: "move", to: lane === "down" ? "quote" : "base" });
+  return next;
+}
+
+/** Remove a lane's move, its way back, and the place to go once nothing moves any more. */
+export function removeMove(r: Rules, lane: LaneId): Rules {
+  const next: Rules = { ...r, [lane]: { ...r[lane], actions: r[lane].actions.filter((a) => a.kind !== "move") } };
+  if (!next.plan) return next;
+  const other: LaneId = lane === "down" ? "up" : "down";
+  if (!has(next[other], "move")) delete next.plan;
+  else next.plan = { ...next.plan, back: { ...next.plan.back, [backLaneOf(lane)]: emptyLane() } };
+  return next;
+}
+
+/** The same strategy at another price: its levels keep their distance from the price (`by` = the new price / the old one). */
+export function rescale(p: Pool, r: Rules, by: number): Rules {
+  const fix = (t?: Trigger | null) => {
+    if (!t || t.price === undefined || t.backIn) return t;
+    const w = watchedBy(p, t);
+    return w.base.symbol === p.base.symbol && w.quote.symbol === p.quote.symbol ? { ...t, price: t.price * by } : t;
+  };
+  const lane = (l: Lane): Lane => ({ ...l, trigger: fix(l.trigger) ?? null, ...(l.trigger2 ? { trigger2: fix(l.trigger2) } : {}) });
+  return { down: lane(r.down), up: lane(r.up), ...(r.plan ? { plan: { ...r.plan, back: { down: lane(r.plan.back.down), up: lane(r.plan.back.up) } } } : {}) };
+}
+
+/** Whether a side would run as soon as it is signed: its price conditions are already true. Others (a timer, fees) are not yet. */
+export function trueNow(p: Pool, id: LaneId, lane: Lane, price: number, range?: [number, number]): boolean {
+  if (!live(lane) || !(price > 0)) return false;
+  const [lo, hi] = range ? [priceAtTick(p, range[0]), priceAtTick(p, range[1])].sort((a, b) => a - b) : [0, Infinity];
+  const yes = (t: Trigger) => {
+    const past = (at: number) => (id === "down" ? price < at : price > at);
+    if (t.kind === "leave") return past(id === "down" ? lo * (1 - (t.bufferPct ?? 0) / 100) : hi * (1 + (t.bufferPct ?? 0) / 100));
+    return (t.kind === "price" || t.kind === "chainlink") && !t.backIn && watchedBy(p, t).index === p.index && t.price !== undefined && past(t.price);
+  };
+  const [a, b] = [yes(lane.trigger!), lane.trigger2 ? yes(lane.trigger2) : null];
+  return b === null ? a : lane.combine === "or" ? a || b : a && b;
 }
 
 // ---------------------------------------------------------------- pools a move can go into
@@ -544,6 +590,7 @@ function triggerErrors(c: Ctx, laneId: LaneId, t: Trigger, which: string): strin
   const e: string[] = [];
   if (t.kind === "timer" && !(Math.round((t.hours ?? 0) * 60) >= 1)) e.push(`The timer${which} needs at least 1 minute.`);
   if (t.kind === "leave" && !((t.bufferPct ?? 0) >= 0)) e.push(`The distance past the edge${which} cannot be negative.`);
+  if (t.kind === "leave" && ticksForPct(t.bufferPct ?? 0) > MAX_TRAIL_TICKS) e.push(`The distance past the edge${which} is further than any price.`);
   if (isPrice(t)) {
     if (!(t.price! > 0)) e.push(`Set the trigger price${which}.`);
     else if (Math.abs(Math.round(tickAtPrice(watchedBy(c.own, t, c.watch), t.price!))) >= MAX_TICK) e.push(`The trigger price${which} is outside what Uniswap can price.`);
@@ -592,24 +639,32 @@ function laneErrors(c: Ctx, id: LaneId, lane: Lane): string[] {
       e.push("A repeating price level cannot step when the side follows the price, so it would fire again straight away. Use “Leaves my range”, or turn repeat off.");
     if (t2 && lane.combine === "or" && lane.repeat && isPrice(t2) && follows)
       e.push("With “or” and “Follow the price”, a repeating price level cannot move, so it would fire again straight away. Use “and”, or turn repeat off.");
+    // nothing makes an own condition stop saying yes, so it repeats only with one that does (like a timer)
+    const ends = !!t2 && lane.combine !== "or" && t2.kind !== "card" && !(t2.kind === "leave" && !follows) && !(isPrice(t2) && follows);
+    if (lane.repeat && ((t.kind === "card" && !ends) || (t2?.kind === "card" && lane.combine === "or")))
+      e.push("Your own contract could say yes again and again. To repeat, join it with a timer (“and”): that is the least time between two runs.");
     const priceLevel = isPrice(t) || isPrice(t2);
+    if (lane.repeat && priceLevel && !follows && t2 && lane.combine === "or")
+      e.push("With “or”, every run would move the repeating price level, even when the other condition ran. Use “and”, or turn repeat off.");
     if (lane.repeat && priceLevel && !follows && !(ticksForPct(lane.stepPct ?? 0) > 0)) e.push("Set how far the trigger price moves after each run.");
   }
   if ((t.kind === "apr" || t2?.kind === "apr") && !leaves) e.push("“Fees earn less than” is a reason to leave: withdraw everything, or move the money.");
   if (t.kind === "trail" && t2?.kind === "trail") e.push("Only one trailing stop per side.");
+  if (t.kind === "card" && t2?.kind === "card") e.push("Both conditions ask the same contract: use it once.");
   const hold = lane.holdMinutes ?? 0;
   if (hold && !(Number.isInteger(hold) && hold >= 1 && hold <= MAX_HOLD_MINUTES)) e.push(`“Only if it lasts” must be 1 to ${MAX_HOLD_MINUTES} whole minutes.`);
+  if (hold && (t.kind === "card" || t2?.kind === "card")) e.push("“Only if it lasts” does not work with your own contract: let the contract do the waiting.");
   const runs = lane.maxRuns ?? 0;
   if (runs && !lane.repeat && !moves) e.push("A run limit only applies when the side repeats.");
   if (runs && !(Number.isInteger(runs) && runs >= 1 && runs <= MAX_RUNS)) e.push(`The run limit must be 1 to ${MAX_RUNS}.`);
   // Both price conditions must point the same way on the contract's ticks.
 
-  if (w && !(Math.round((w.pct ?? 0) * 100) >= 1 && w.pct! <= 100)) e.push("Withdraw must be between 0.01% and 100%.");
+  if (w && !(Math.round((w.pct ?? 0) * 100) >= 100 && w.pct! <= 100)) e.push("Withdraw must be between 1% and 100%.");
   if (has(lane, "convert") && !w) e.push("“Convert” needs a “Withdraw” step before it: there is nothing to convert otherwise.");
   if (has(lane, "convert") && (has(lane, "readd") || follows)) e.push("“Convert” cannot be followed by putting the tokens back in.");
   if (follows && (w || has(lane, "readd"))) e.push("“Follow the price” already moves everything: remove the other steps.");
-  // collecting sends the fees out; with nothing withdrawn, nothing is left to put back, and every run would fail
-  if (has(lane, "collect") && has(lane, "readd") && !w) e.push("“Compound” needs something to put back: with “Send fees out” and no “Withdraw”, nothing is left. Withdraw some, or keep the fees.");
+  // out and back into the same range changes nothing and costs a fee; fees sent out cannot be put back
+  if (has(lane, "readd") && (w || has(lane, "collect"))) e.push("“Compound” puts the fees back by itself: remove the other steps.");
   return e;
 }
 
@@ -665,13 +720,13 @@ export function validate(p: Pool, r: Rules, range?: [number, number], opts: { pl
         out.advice.push(
           both
             ? `Both sides move the money, so both ways back watch it: right after a fall out of the range, “${p.base.symbol} drops below ${fmt(bd)}” is already true. Use a turn (% from the high or low) or a timer for one of them.`
-            : `After falling out of the range ${p.base.symbol} is already below ${fmt(bd)}, so the money would come straight back. Pick a level below the range.`,
+            : `After falling out of the range ${p.base.symbol} is already below ${fmt(bd)}, so the money would come straight back. Let it come back on a rise instead.`,
         );
       if (has(r.up, "move") && bu !== null && bu <= prices[1])
         out.advice.push(
           both
             ? `Both sides move the money, so both ways back watch it: right after a rise out of the range, “${p.base.symbol} rises above ${fmt(bu)}” is already true. Use a turn (% from the high or low) or a timer for one of them.`
-            : `After rising out of the range ${p.base.symbol} is already above ${fmt(bu)}, so the money would come straight back. Pick a level above the range.`,
+            : `After rising out of the range ${p.base.symbol} is already above ${fmt(bu)}, so the money would come straight back. Let it come back on a fall instead.`,
         );
       // and a way back in the other direction must not be one the price is already past when it arrives
       if (has(r.down, "move") && bu !== null && bu < prices[0])
@@ -697,20 +752,52 @@ export function validate(p: Pool, r: Rules, range?: [number, number], opts: { pl
       }
     }
   }
+  if (range) {
+    if ([r.down, r.up].some((l) => live(l) && [l.trigger, l.trigger2].some((t) => t?.kind === "leave")) && !canLeave(p, range))
+      out.advice.push("A full range is never left: use a price level instead of “leaves my range”.");
+    if (out.advice.length === 0 && contractValid(out) && waysOverlap(p, r, range))
+      out.advice.push("The way out and the way back can both be true at the same price, so the money would go back and forth, and every trip costs a fee. Leave a gap between the two prices, or come back from the other direction.");
+    const often = (l: Lane) => live(l) && l.repeat && !has(l, "move") && [l.trigger, l.trigger2].some((t, i) => t?.kind === "timer" && (i ? l.combine === "or" : !l.trigger2 || l.combine === "or") && (t.hours ?? 0) < 2);
+    if ((isApr(r.down) && often(r.up)) || (isApr(r.up) && often(r.down)))
+      out.advice.push("“Fees earn less than” needs time to measure: let the other side run every 2 hours or less often.");
+  }
   // both legs of a move are fixed positions, so the range cannot follow the price as well
-  if (r.plan && (has(r.down, "follow") || has(r.up, "follow"))) out.plan.push("A strategy either moves the money away and back, or follows the price: not both.");
+  if (r.plan && (has(r.down, "follow") || has(r.up, "follow"))) out.plan.push("A plan either moves the money away and back, or follows the price: not both.");
   return out;
+}
+
+/** Steps._level: an edge further out than this is beyond every price. */
+const canLeave = (p: Pool, [lo, hi]: [number, number]) => lo > -MAX_TICK + 1000 && hi < MAX_TICK - 1000;
+
+/** Steps._checkWays: whether a way out and a way back are both true at some price. Ways joined with "and" are not judged. */
+function waysOverlap(p: Pool, r: Rules, range: [number, number]): boolean {
+  if (!r.plan) return false;
+  const e = encodeRules(p, r, range);
+  const levels = (word: bigint, own: number, home: boolean, above: boolean) => {
+    const s = decodeSide(word);
+    if (!(s.actions & ACT.MOVE) || s.combine === COMBINE.AND) return [];
+    const conds = [[s.checker, s.value, s.checkPool], ...(s.combine ? [[s.checker2, s.value2, s.checkPool2]] : [])];
+    return conds.flatMap(([checker, value, pool]) => {
+      if (checker === CHECK.EDGE && home) return [{ pool: own, above, tick: above ? range[1] + value : range[0] - value }];
+      return isLevel(checker) ? [{ pool: pool || own, above, tick: value }] : [];
+    });
+  };
+  const away = e.away.poolIndex || p.index;
+  const out = [...levels(e.lower, p.index, true, false), ...levels(e.upper, p.index, true, true)];
+  const back = [...levels(e.awayLower, away, false, false), ...levels(e.awayUpper, away, false, true)];
+  return out.some((a) => back.some((b) => a.pool === b.pool && (a.above === b.above || (a.above ? a.tick < b.tick : b.tick < a.tick))));
 }
 
 // ---------------------------------------------------------------- the position's own condition contract
 
 const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
+const ZERO_ADDRESS = /^0x0{40}$/i;
 const cardTriggers = (r: Rules): Trigger[] =>
   [r.down, r.up, ...(r.plan ? [r.plan.back.down, r.plan.back.up] : [])].flatMap((l) => [l.trigger, l.trigger2]).filter((t): t is Trigger => t?.kind === "card");
 
 /** The contract the order's "own condition" sides ask (one per position), or undefined. */
 export const conditionOf = (r: Rules): `0x${string}` | undefined => {
-  const c = cardTriggers(r).find((t) => t.contract && ADDRESS.test(t.contract))?.contract;
+  const c = cardTriggers(r).find((t) => t.contract && ADDRESS.test(t.contract) && !ZERO_ADDRESS.test(t.contract))?.contract;
   return c as `0x${string}` | undefined;
 };
 
@@ -725,11 +812,36 @@ export function withCondition(r: Rules, address?: string): Rules {
   return { ...r, down: fix(r.down), up: fix(r.up), plan: r.plan ? { ...r.plan, back: { down: fix(r.plan.back.down), up: fix(r.plan.back.up) } } : r.plan };
 }
 
+/** A short hash of the exact rules, range and limits about to be signed. The gas limit is left out: it follows the gas price of
+ * the minute, and a replay does not use it. */
+export function planFingerprint(p: Pool, r: Rules, adv: Advanced, range?: [number, number]): string {
+  const e = encodeRules(p, r, range);
+  const payload = JSON.stringify({
+    pool: p.index,
+    range: range ?? null,
+    lower: e.lower.toString(),
+    upper: e.upper.toString(),
+    home: e.home,
+    away: e.away,
+    awayLower: e.awayLower.toString(),
+    awayUpper: e.awayUpper.toString(),
+    slippagePct: adv.slippagePct,
+    expiryDays: adv.expiryDays,
+    condition: conditionOf(r)?.toLowerCase() ?? null,
+  });
+  let h = 0x811c9dc5;
+  for (let i = 0; i < payload.length; i++) {
+    h ^= payload.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(16).padStart(8, "0");
+}
+
 /** What the contract accepts but would not work as meant: an own-condition side with no contract, or two contracts. */
 function conditionAdvice(r: Rules): string[] {
   const cards = cardTriggers(r);
   if (!cards.length) return [];
-  if (cards.some((t) => !t.contract || !ADDRESS.test(t.contract))) return ["Paste the address of your condition contract."];
+  if (cards.some((t) => !t.contract || !ADDRESS.test(t.contract) || ZERO_ADDRESS.test(t.contract))) return ["Paste a non-zero address of your condition contract."];
   if (new Set(cards.map((t) => t.contract!.toLowerCase())).size > 1)
     return ["A position has one condition contract: use the same address on every side (it is told which side asks)."];
   return [];
@@ -840,7 +952,8 @@ export function describeAction(p: Pool, a: Action, plan?: PlanB): string {
 
 export function describeLane(p: Pool, id: LaneId, lane: Lane, plan?: PlanB): string | null {
   if (!lane.trigger || !lane.actions.length) return null;
-  const steps = lane.actions.map((a) => describeAction(p, a, plan)).join(", then ");
+  // a repeated part is taken of what the runs before it left
+  const steps = lane.actions.map((a) => describeAction(p, a, plan) + (lane.repeat && a.kind === "withdraw" && (a.pct ?? 100) < 100 ? " of what is left" : "")).join(", then ");
   const limit = lane.maxRuns ? ` up to ${lane.maxRuns} time${lane.maxRuns === 1 ? "" : "s"}` : "";
   if (has(lane, "move")) return `${describeWhen(p, id, lane)}: ${steps}${limit ? `. At most${limit}` : ""}.`;
   const priceLevel = isPrice(lane.trigger) || isPrice(lane.trigger2);
@@ -881,6 +994,22 @@ const leave = (bufferPct = 0): Trigger => ({ kind: "leave", bufferPct });
 
 export const TEMPLATES: Template[] = [
   {
+    id: "plan",
+    name: "Leave, earn, come back",
+    group: "Keep earning",
+    hint: "If {base} stays below your range for 30 minutes, earn in another pool; come back once it is 1% inside. If it rises, take profit in steps",
+    short: "Out on a fall, back on a rise",
+    build: (p, price, range) => {
+      const q = defaultPark(p);
+      if (!q) return null;
+      return {
+        down: { trigger: { kind: "price", price: outside(p, price, range, "down", 8) }, actions: [{ kind: "move" }], repeat: false, holdMinutes: 30 },
+        up: { trigger: { kind: "price", price: outside(p, price, range, "up", 8) }, actions: [{ kind: "withdraw", pct: 25 }], repeat: true, stepPct: 5, maxRuns: 4 },
+        plan: { where: "park", parkPool: q.index, parkWidthPct: defaultWidthPct(q), back: { down: emptyLane(), up: moveLane({ kind: "price", backIn: true, bufferPct: 1 }) } },
+      };
+    },
+  },
+  {
     id: "exitRange",
     name: "Exit when out of range",
     group: "Protect",
@@ -901,7 +1030,7 @@ export const TEMPLATES: Template[] = [
   },
   {
     id: "otherPool",
-    name: "Move to another pool while out of range",
+    name: "Leave at the range edge",
     group: "Keep earning",
     hint: "Below the range: earn in another pool; come back once the price is 1% back inside the range",
     short: "Earn elsewhere, then come back",
@@ -958,12 +1087,14 @@ export const TEMPLATES: Template[] = [
     id: "follow",
     name: "Auto re-range",
     group: "Keep earning",
-    hint: "Move the range to the price whenever the price leaves it, so it keeps earning fees",
+    hint: "Open a new range around the price whenever it goes 1% past the edge, so it keeps earning fees",
     short: "Move the range to the price",
-    build: () => ({
-      down: { trigger: leave(1), actions: [{ kind: "follow", widthPct: 5 }], repeat: true },
-      up: { trigger: leave(1), actions: [{ kind: "follow", widthPct: 5 }], repeat: true },
-    }),
+    build: (p) => {
+      // two dollar tokens hardly move: their ranges are narrow, and 1% past the edge would never come
+      const width = defaultWidthPct(p);
+      const lane = (): Lane => ({ trigger: leave(width < 1 ? 0.1 : 1), actions: [{ kind: "follow", widthPct: width }], repeat: true });
+      return { down: lane(), up: lane() };
+    },
   },
   {
     id: "compound",
@@ -996,7 +1127,7 @@ export const TEMPLATES: Template[] = [
     id: "ladder",
     name: "Take profit in steps",
     group: "Take profit",
-    hint: "Withdraw 25% each time {base} rises another 5%, at most 4 times",
+    hint: "Withdraw 25% of what is left each time {base} rises another 5%, at most 4 times: about 32% stays in",
     short: "25% out every 5% up",
     build: (p, price, range) => ({
       down: emptyLane(),
@@ -1036,7 +1167,7 @@ export function defaultTrigger(kind: TriggerKind, p: Pool, lane: LaneId, price: 
     case "price":
       return { kind, price: outside(p, price, range, lane, 5) };
     case "otherPool":
-      return { kind, price: lane === "down" ? price * 0.95 : price * 1.05, poolIndex: otherPools[0]?.index ?? p.index };
+      return { kind, poolIndex: otherPools[0]?.index ?? p.index }; // its price is filled in once that pool's is known
     case "chainlink":
       return { kind, price: outside(p, price, range, lane, 5) };
     case "trail":

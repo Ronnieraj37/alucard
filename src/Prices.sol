@@ -123,7 +123,10 @@ contract Prices is IPrices {
         uint256 gasPrice = tx.gasprice < block.basefee * 3 ? tx.gasprice : block.basefee * 3;
         uint256 amount = units * gasPrice;
         if (l1Fee != address(0)) {
-            amount += IL1FeeOracle(l1Fee).getL1FeeUpperBound(L1_BYTES) / (shares == 0 ? 1 : shares);
+            // without an answer only the runner's refund is smaller: it must never stop a run
+            try IL1FeeOracle(l1Fee).getL1FeeUpperBound(L1_BYTES) returns (uint256 fee) {
+                amount += fee / (shares == 0 ? 1 : shares);
+            } catch {}
         }
         return usd(address(0), amount + amount * GAS_MARGIN_BPS / 10_000);
     }

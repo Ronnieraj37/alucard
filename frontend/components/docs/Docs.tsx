@@ -60,7 +60,7 @@ export default function Docs() {
           How {APP_NAME} <em>works.</em>
         </h1>
         <p className="mt-3 max-w-[620px] text-[15px] text-[var(--muted)]">
-          How to swap, place limit orders and put a strategy on your liquidity, and how it all works inside: contracts, storage, encodings, formulas and APIs.
+          How to swap, place limit orders and put a plan on your liquidity, and how it all works inside: contracts, storage, encodings, formulas and APIs.
         </p>
       </div>
 

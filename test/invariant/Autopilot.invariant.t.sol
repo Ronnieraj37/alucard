@@ -143,13 +143,12 @@ contract AutopilotInvariantTest is Test {
     }
 
     /// @notice What an owner's rules wait in, summed over all of them, is in the owner's own balances in the
-    /// PoolManager, unless the owner took them out (cashOut is theirs to call; a rule then comes back with what is left).
+    /// PoolManager, also after a cash-out.
     function invariant_waitingRulesAddUp() public view {
         address[3] memory owners = handler.owners();
         uint256 n = pilot.count();
         uint256[] memory ids = pilot.ids(0, n);
         for (uint256 o; o < 3; ++o) {
-            if (handler.cashedOut(owners[o])) continue;
             uint256 sum0;
             uint256 sum1;
             for (uint256 i; i < n; ++i) {

@@ -134,10 +134,10 @@ interface IAutopilot {
 
     // ---------------------------------------------------------------- constants
 
-    /// @notice The protocol's fee for moving the money to another range or pool, in bps of what moves
+    /// @notice The protocol's fee for moving the money into another range or pool, or back, in bps of what moves
     function FEE_BPS() external view returns (uint256);
 
-    /// @notice The protocol's fee for an exit (stop loss, take profit), in bps of what it takes out
+    /// @notice The protocol's fee for an exit (stop loss, take profit, a move to plain tokens), in bps of what it takes out
     function EXIT_FEE_BPS() external view returns (uint256);
 
     /// @notice The protocol's fee when only fees are moved (reinvested or sent out), in bps of those fees

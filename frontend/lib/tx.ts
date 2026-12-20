@@ -7,7 +7,7 @@ import { encodeFunctionData } from "viem";
 import { useAccount, useBalance, useConfig, usePublicClient, useReadContract, useSendTransaction, useSwitchChain } from "wagmi";
 import { getCapabilities, sendCalls, waitForCallsStatus } from "wagmi/actions";
 import { type Ask, type Step } from "./autopilot";
-import { CHAIN_ID } from "./chain";
+import { CHAIN, CHAIN_ID, GAS_FAUCETS } from "./chain";
 import { errorName, firstLine } from "./errors";
 import { faucetAbi, testTokenAbi } from "./generated/abis";
 import { HUMAN_ERRORS } from "./human";
@@ -149,7 +149,7 @@ export function useTx() {
       setState({ busy: false, message: null, error: msg, hash: null });
       // a failure on-chain already has its own notice, and a list shows the reason under itself; any other refusal gets one here
       const told = e instanceof Error && (e.message.endsWith("failed on-chain") || [CANCELLED, REPLACED, SENT_NOT_CONFIRMED].includes(e.message));
-      if (!listed.current && !told) toast({ tone: "error", title: "Not sent", body: msg });
+      if (!listed.current && !told) toast({ tone: "error", title: "Not sent", body: msg, link: msg === NO_ETH ? { href: GAS_FAUCETS[CHAIN_ID], label: "Where to get free test ETH" } : undefined });
       return false;
     } finally {
       listed.current = null;
@@ -163,12 +163,15 @@ export function useTx() {
   return { state, sendStep, sendBatch, canBatch, plan, signing, say, run, faucet };
 }
 
+const NO_ETH = `There is not enough ${CHAIN.name} ETH in your wallet. You need a little for the network fee. It is free.`;
+
 /** Turn wallet and revert errors into one short sentence. */
 export function explain(e: unknown): string {
   const name = errorName(e);
   if (name) return HUMAN_ERRORS[name] ?? `The contract refused: ${name}`;
   if (/ConnectorAccountNotFound|ConnectorChainMismatch|ChainMismatch/.test(String((e as Error)?.name) + String(((e as Error)?.cause as Error)?.name))) return "Your wallet was switched to another account or network. Switch back, or start again.";
   if (/user rejected|user denied/i.test(String((e as Error)?.message))) return "You cancelled in your wallet.";
+  if (/exceeds the balance of the account|insufficient funds/i.test(String((e as Error)?.message))) return NO_ETH;
   return firstLine(e);
 }
 

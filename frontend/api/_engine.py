@@ -3,8 +3,8 @@
 It runs the exact order the app's editor sends to the contract (the packed words of lib/rules.ts encodeRules), the way
 src/Autopilot.sol and src/RuleBook.sol run it:
   * every pool condition reads the pool's price after each swap. The contract also requires that price to be near
-    Chainlink; recorded pools are arbitraged to the market, so here that check always passes. A Chainlink price level
-    (LINK) is replayed on the pool's price too: no Chainlink history is loaded
+    Chainlink (except single-shot removal-only exits); recorded pools use a 2-minute market proxy when Chainlink history
+    is not loaded. A Chainlink price level (LINK) is replayed on the pool's price too: no Chainlink history is loaded
   * a swap of a step sells everything within the owner's slippage or the run reverts and waits (counted as refused)
   * a hold ("only if it lasts") needs the condition true for the whole time, from the first swap it was true at
     (a keeper pokes it there) to the run
@@ -40,12 +40,14 @@ MIN_TICK, MAX_TICK = -887272, 887272
 BPS = 10_000
 CHECK_OFF, CHECK_EDGE, CHECK_TICK, CHECK_TIME, CHECK_TRAIL = 0, 1, 2, 3, 4
 CHECK_LINK = 5  # the pair's Chainlink price against a level (replayed on the pool's price: see the caveats)
+PRICED = (CHECK_EDGE, CHECK_TICK, CHECK_LINK, CHECK_TRAIL)
 LEVELS = (CHECK_TICK, CHECK_LINK)  # a price level: a repeating one steps
 COMBINE_NONE, COMBINE_AND, COMBINE_OR = 0, 1, 2
 BASE_TIME = 1_767_225_600  # OrderState.BASE_TIME: stored times round up to the minute after this
 ACT_KEEP_FEES, ACT_REMOVE, ACT_SWAP, ACT_ADD = 1, 2, 4, 8
 ADD_SAME, ADD_CENTERED = 0, 1
 MAX_RUNS = 5000
+OFTEN = 2_000  # refused runs after which a side is tried hourly
 
 QUOTE_RANK = ["USDC", "USDT", "DAI", "WETH", "ETH", "WBTC", "LINK"]
 DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_data")
@@ -81,7 +83,8 @@ class Series:
     source: str = "recorded"  # "recorded": real mainnet swaps; "chainlink": one of our pools, see chain_series
     # rows that are swaps (None: all); a path replayed in a test may stay on a price without swapping
     swapped: np.ndarray | None = None
-    # when the pool's oracle started (None: the first row); its history before that is the first row's price
+    # rows where the pool is close enough to the market for the contract to act (None: all), see near_market
+    near: np.ndarray | None = None
 
     @property
     def base_is0(self) -> bool:
@@ -99,6 +102,19 @@ class Series:
         return math.log(t1per0 * 10.0 ** (self.dec1 - self.dec0)) / LN
 
 
+BAND, STABLE_BAND = 200, 50  # Prices.BAND, STABLE_BAND: the most ticks a pool may be from Chainlink (2%, and 0.5% for two dollars)
+DOLLARS = {"USDC", "USDT", "DAI"}
+MARKET_LAG = 120  # seconds
+
+
+def near_market(ts: np.ndarray, tick: np.ndarray, band: int) -> np.ndarray:
+    """Stands in for "the pool is near Chainlink" in a record without Chainlink's prices: the pool is within the band of
+    its own price two minutes before. One swap can throw a pool far off until the next one brings it back; the contract
+    acts on none of those prices."""
+    before = np.maximum(np.searchsorted(ts, ts - MARKET_LAG, side="right") - 1, 0)
+    return np.abs(tick - tick[before]) <= band
+
+
 def load(key: str) -> Series:
     if key in _CACHE:
         return _CACHE[key]
@@ -112,6 +128,7 @@ def load(key: str) -> Series:
     )
     s.label = POOL_LABELS.get(key, "")
     s.address = m.get("address", "")
+    s.near = near_market(s.ts, s.tick, STABLE_BAND if {s.token0, s.token1} <= DOLLARS else BAND)
     quote = s.token1 if s.base_is0 else s.token0
     if quote in ("WETH", "ETH") and key != "eth_usdc_005":
         # values in USD: ETH's price from the ETH/USDC history at the same moments
@@ -134,6 +151,20 @@ POOL_LABELS = {
 }
 # a condition that watches another pool reads this pool's history (the same pair at another fee tier)
 OTHER_POOL = {"eth_usdc_030": "eth_usdc_005", "eth_usdc_005": "eth_usdc_030"}
+
+
+def other_series(s: Series, req: dict) -> Series:
+    """The history of the pool a condition watches: the recorded pool of that pair (req["otherPool"]). Both pools must be
+    mirrored, or neither: "falls" in one would mean "rises" in the other otherwise (see Placement.flip)."""
+    key = str(req.get("otherPool") or OTHER_POOL.get(s.key, ""))
+    if s.source != "recorded" or key not in POOL_LABELS:
+        raise ValueError("This rule watches a pool that has no recorded history, so it cannot be replayed.")
+    o = load(OTHER_POOL.get(key, key) if key == s.key else key)
+    if (bool(req.get("otherBaseIs0", o.base_is0)) != o.base_is0) != (bool(req.get("baseIs0", s.base_is0)) != s.base_is0):
+        raise ValueError("This rule watches a pool quoted the other way round, which the replay cannot follow.")
+    return o
+
+
 CHAIN_PREFIX = "sepolia:"  # "sepolia:<pool index>": one of our pools, history from Chainlink (chain_series)
 def arb_swaps(ts, t1per0, L: float, fee_pips: int) -> dict:
     """The swaps that keep a pool on an outside price: after each new price an arbitrageur trades the pool to the edge
@@ -421,6 +452,9 @@ class Params:
     gas_usd_per_m: float = 0.0  # what a million units of gas cost, in dollars
     slippage_steps: int = 10  # x10 ticks, like Order.maxSlippage
     delay_s: float = 12.0
+    max_cost_usd: float = 0.0  # the most a run may pay for its gas (Autopilot.Config.maxCostCents); 0 = no limit given
+    poke_s: float = 0.0  # how often someone notes a new best price for a trailing side (0 = at every swap)
+    expiry_s: float = 0.0  # relative seconds after start when the rule expires (0 = no expiry)
 
 
 MOVE_FEE, EXIT_FEE, FEES_FEE = 0.0005, 0.0015, 0.02  # Autopilot.FEE_BPS, EXIT_FEE_BPS, FEES_FEE_BPS
@@ -470,6 +504,7 @@ class State:
     held0: float = 0.0  # held while away, raw
     held1: float = 0.0
     moves: int = 0
+    row: int = 0  # the swap row up to which f0 and f1 are counted
 
 
 def _copy(st: State) -> State:
@@ -487,6 +522,8 @@ class Sim:
             self.other_row = np.clip(np.searchsorted(other.ts, s.ts, side="right") - 1, 0, len(other.ts) - 1)
         self._avg_cache: dict[tuple, tuple] = {}
         self.failed = 0
+        self.unpaid = 0  # of those, the runs whose gas the owner's limit (or 10% of the money) would not cover
+        self.waited_s = 0.0  # how long due steps waited in all
 
     def usd(self, a0: float, a1: float, sp: float, k: int | None = None) -> float:
         """Value in USD at swap row k: the quote token's USD price of that moment (the window's start when k is None)."""
@@ -504,14 +541,24 @@ class Sim:
 
     # ---- prices
     def px(self, pool: str, i: int, j: int) -> tuple[np.ndarray, np.ndarray]:
-        """(ok, tick) of a pool's price right after each of our rows i..j-1."""
+        """RuleBook.tickOf right after each of our rows i..j-1: the pool's tick, and whether it is near the market."""
         if pool == "other":
             if self.other is None:
                 raise ValueError("a condition reads another pool, but no other pool's history is loaded")
-            t = self.other.tick[self.other_row[i:j]]
+            rows, s = self.other_row[i:j], self.other
         else:
-            t = self.s.tick[i:j]
-        return np.ones(j - i, dtype=bool), t.astype(np.int64)
+            rows, s = slice(i, j), self.s
+        t = s.tick[rows].astype(np.int64)
+        return np.ones(j - i, dtype=bool) if s.near is None else s.near[rows], t
+
+    def _market(self, pool: str, k: int) -> int:
+        """Where a trailing side starts (RuleBook._startTrail): the pool's tick, or the market's while the pool is off it."""
+        pool = "other" if pool == "other" else "own"
+        ok, t = self.px(pool, k, k + 1)
+        while not ok[0] and k > 0:
+            k -= 1
+            ok, t = self.px(pool, k, k + 1)
+        return int(t[0])
 
     def _pool_of(self, st: State, pool: str) -> str:
         """A condition's pool by role: the leg's own pool is the position's pool, unless the money is parked elsewhere."""
@@ -521,12 +568,13 @@ class Sim:
 
     # ---- fees of the live position, for FEES and APR (Rules.feeBps)
     def _earned(self, st: State, i: int, j: int) -> tuple[np.ndarray, np.ndarray]:
-        """Fees of the position at rows i..j-1: what it holds now plus what swaps i+1.. add."""
+        """Fees of the position at rows i..j-1: what it holds at st.row plus what every swap after that adds."""
         s = self.s
         n = j - i
         if st.L <= 0 or n <= 0:
             return np.full(n, st.f0), np.full(n, st.f1)
-        sl = slice(i + 1, j)
+        since = min(st.row, i)
+        sl = slice(since + 1, j)
         sa, sb = sqrt_at(st.tl), sqrt_at(st.tu)
         frac = overlap_frac(s.sp0[sl], s.sp1[sl], sa, sb)
         if s.fee_per_l is not None:
@@ -537,7 +585,7 @@ class Sim:
         t0 = s.t0in[sl]
         c0 = np.concatenate([[0.0], np.cumsum(np.where(t0, earned, 0.0))])
         c1 = np.concatenate([[0.0], np.cumsum(np.where(t0, 0.0, earned))])
-        return st.f0 + c0, st.f1 + c1
+        return (st.f0 + c0)[i - since :], (st.f1 + c1)[i - since :]
 
     def fee_bps(self, st: State, i: int, j: int) -> tuple[np.ndarray, np.ndarray]:
         n = j - i
@@ -588,37 +636,66 @@ class Sim:
         if pool is None:
             return None
         ok, t = self.px(self._pool_of(st, pool), i, j)
+        if self.p.poke_s:
+            # someone looks only now and then: a new best counts from the first swap of each stretch of `poke_s`
+            turn = np.floor(self.s.ts[max(i - 1, 0) : j] / self.p.poke_s)
+            first = np.diff(turn) > 0 if i > 0 else np.concatenate([[True], np.diff(turn) > 0])
+            ok = ok & first
         if slot == "upper":
             return np.minimum(d.best, np.minimum.accumulate(np.where(ok, t, d.best)))
         return np.maximum(d.best, np.maximum.accumulate(np.where(ok, t, d.best)))
 
     def met(self, st: State, slot: str, d: Side, i: int, j: int) -> np.ndarray:
         """Rules.met at rows i..j-1: the side's conditions (no hold, no MIN_GAP)."""
+        return self._met(st, slot, d, i, j)[0]
+
+    def _met(self, st: State, slot: str, d: Side, i: int, j: int) -> tuple[np.ndarray, list[np.ndarray]]:
         best = self._best(st, slot, d, i, j)
         cs = d.conds()
-        m = self._cond_mask(st, slot, d, cs[0], i, j, best)
+        masks = [self._cond_mask(st, slot, d, c, i, j, best) for c in cs]
+        m = masks[0]
         if len(cs) == 2:
-            m2 = self._cond_mask(st, slot, d, cs[1], i, j, best)
-            m = (m & m2) if d.combine == COMBINE_AND else (m | m2)
-        return m
+            m = (m & masks[1]) if d.combine == COMBINE_AND else (m | masks[1])
+        return m, masks
 
-    def _armed(self, m: np.ndarray, d: Side, i: int) -> np.ndarray:
-        """When each row's run of true conditions began (poke arms at its first row; 0 where it is false). A run
-        that began before row i carries d.armed."""
-        ts = self.s.ts[i : i + len(m)]
-        prev = np.concatenate([[d.armed > 0], m[:-1]])
-        starts = m & ~prev
-        last = np.maximum.accumulate(np.where(starts, np.arange(len(m)), -1))
-        at = np.where(last >= 0, ts[np.maximum(last, 0)], d.armed)
-        return np.where(m, at, 0.0)
+    def _surely_not(self, st: State, d: Side, m: np.ndarray, masks: list[np.ndarray], i: int, j: int) -> np.ndarray:
+        """RuleBook._surelyNot at rows i..j-1: false whatever a condition that cannot be judged yet (a fee rate in its first
+        hour, a price while its pool is off the market) would say. Only then is a hold forgotten."""
+        clock = max(x.last_run for x in st.sides.values())
+        young = self.s.ts[i:j] - clock < MIN_APR_TIME
+        far = lambda c, pool: c in PRICED and ~self.px(self._pool_of(st, pool), i, j)[0]  # noqa: E731
+        no = [~x & ~(young & (c == CHECK_APR)) & ~np.bool_(far(c, pool)) for x, (c, _, pool) in zip(masks, d.conds())]
+        if len(no) == 1:
+            return no[0]
+        return (no[0] | no[1]) if d.combine == COMBINE_AND else (no[0] & no[1])
+
+    def _armed(self, st: State, slot: str, d: Side, i: int, j: int) -> tuple[np.ndarray, np.ndarray]:
+        """(met, armed) at rows i..j-1: a hold begins at the first row its conditions are true (poke notes it there) and is
+        kept until one where they surely are not. A hold that began before row i carries d.armed; 0 = none."""
+        m, masks = self._met(st, slot, d, i, j)
+        ts = self.s.ts[i:j]
+        n = len(m)
+        at = np.arange(n)
+        cleared = np.maximum.accumulate(np.where(self._surely_not(st, d, m, masks, i, j), at, -1))
+        # the first true row after the last one that cleared it
+        nxt = np.full(n + 1, n)
+        nxt[:n] = np.minimum.accumulate(np.where(m, at, n)[::-1])[::-1]
+        first = nxt[cleared + 1]
+        armed = np.where(first <= at, ts[np.minimum(first, n - 1)], 0.0)
+        if d.armed > 0:
+            armed = np.where(cleared < 0, d.armed, armed)
+        return m, armed
 
     def mask(self, st: State, slot: str, d: Side, i: int, j: int) -> np.ndarray:
-        m = self.met(st, slot, d, i, j)
         ts = self.s.ts[i:j]
         if d.hold_min:
-            m = m & (ts >= self._armed(m, d, i) + d.hold_min * 60)
-        # Autopilot.MIN_GAP: at most once a minute after the side's last run (kept to the minute)
-        return m & (ts >= d.last_run + MIN_GAP)
+            m, armed = self._armed(st, slot, d, i, j)
+            m = m & (ts >= armed + d.hold_min * 60)
+        else:
+            m = self.met(st, slot, d, i, j)
+        # Steps.priced: nothing runs while the pool is off the market. Autopilot.MIN_GAP: at most once a minute after the
+        # side's last run (kept to the minute)
+        return m & self.px("own", i, j)[0] & (ts >= d.last_run + MIN_GAP)
 
     def cond_at(self, st: State, slot: str, d: Side, k: int) -> bool:
         return bool(self.mask(st, slot, d, k, k + 1)[0])
@@ -628,7 +705,7 @@ class Sim:
         if j <= i:
             return
         if d.hold_min:
-            d.armed = float(self._armed(self.met(st, slot, d, i, j), d, i)[-1])
+            d.armed = float(self._armed(st, slot, d, i, j)[1][-1])
         b = self._best(st, slot, d, i, j)
         if b is not None:
             d.best = int(b[-1])
@@ -645,8 +722,9 @@ class Sim:
         for slot, d in st.sides.items():
             if d.checker == CHECK_OFF or not d.hold_min:
                 continue
-            true_now = bool(self.met(st, slot, d, k, k + 1)[0])
-            d.armed = (d.armed if (d.armed and slot != ran) else float(self.s.ts[k])) if true_now else 0.0
+            if slot == ran:
+                d.armed = 0.0
+            d.armed = float(self._armed(st, slot, d, k, k + 1)[1][0])
 
     def first_true(self, st: State, slot: str, d: Side, i: int) -> int | None:
         """First row >= i where the side can run (searches in growing chunks)."""
@@ -684,12 +762,13 @@ class Sim:
                 a0, a1 = amounts(st.L, s.sp1[idx], sa, sb)
                 self.samples[idx] = self.usd(st.w0 + a0 + f0[r], st.w1 + a1 + f1[r], s.sp1[idx], idx)
                 self.ranges[idx] = (st.tl, st.tu)
-            st.f0, st.f1 = float(f0[-1]), float(f1[-1])
+            st.f0, st.f1, st.row = float(f0[-1]), float(f1[-1]), k
             dur = np.diff(s.ts[i : k + 1])
             inr = (s.sp1[i + 1 : k + 1] >= sa) & (s.sp1[i + 1 : k + 1] <= sb)
             st.in_range_s += float(np.sum(dur * inr))
             st.live_s += float(np.sum(dur))
         else:
+            st.row = k
             for idx in [x for x in self.samples_wanted if i < x <= k]:
                 self.samples[idx] = self.usd(st.w0 + st.held0, st.w1 + st.held1, s.sp1[idx], idx)
 
@@ -701,7 +780,7 @@ class Sim:
         s, p = self.s, self.p
         amount_in = w0 if zero_for_one else w1
         if amount_in <= 0:
-            return w0, w1, "nothing to convert"
+            return w0, w1, ""
         ref = int(s.tick[k])
         slip = p.slippage_steps * 10
         sl = sqrt_at(max(MIN_TICK + 1, min(MAX_TICK - 1, ref - slip if zero_for_one else ref + slip)))
@@ -718,9 +797,9 @@ class Sim:
             return None  # SlippageLimit: the run waits
         if zero_for_one:  # token0 in, price falls
             sp_new = L * sp / (L + used * sp)
-            return w0 - used / (1 - s.fee), w1 + L * (sp - sp_new), "converted"
+            return w0 - used / (1 - s.fee), w1 + L * (sp - sp_new), f"swapped to {s.token1.replace('WETH', 'ETH')}"
         sp_new = sp + used / L
-        return w0 + L * (1 / sp - 1 / sp_new), w1 - used / (1 - s.fee), "converted"
+        return w0 + L * (1 / sp - 1 / sp_new), w1 - used / (1 - s.fee), f"swapped to {s.token0.replace('WETH', 'ETH')}"
 
     def zap(self, w0: float, w1: float, tl: int, tu: int, k: int):
         """MixPlanner.plan + Autopilot's swap: sell towards the range's mix, stopping where what is left fits it. The
@@ -784,13 +863,20 @@ class Sim:
         value = self.usd(w0, w1, sp, k)
         if value <= 0:
             return None  # NothingToMove
-        cost = gas_units(d) * GAS_MARGIN * p.gas_usd_per_m
+        gas = gas_units(d) * p.gas_usd_per_m
+        cost = gas * GAS_MARGIN
+        offer = min(cost, value * MAX_COST, p.max_cost_usd or math.inf)
+        if offer < gas:
+            self.unpaid += 1
+            return None  # the run would not repay its gas: no keeper sends it
         only_fees = not d.actions & ACT_MOVE and (not d.actions & ACT_REMOVE or d.remove_bps == 0)
         if only_fees and cost > value * FEES_COST:
             return None  # NotWorthIt: wait for more fees
-        rate = FEES_FEE if only_fees else MOVE_FEE if d.actions & (ACT_MOVE | ACT_ADD) else EXIT_FEE
+        # into plain tokens is leaving, like an exit; into another range or pool is a move
+        waits = st.home and self.plan is not None and self.plan.away_kind == LEG_IDLE
+        rate = FEES_FEE if only_fees else MOVE_FEE if d.actions & (ACT_MOVE | ACT_ADD) and not waits else EXIT_FEE
         fee = min(value * rate, FEE_CAP_USD)
-        paid = fee + min(cost, value * MAX_COST)
+        paid = fee + offer
         new.keeper_usd += paid
         left = 1.0 - paid / value
         w0, w1 = w0 * left, w1 * left
@@ -799,6 +885,10 @@ class Sim:
             pay0, pay1 = min(f0 * left, w0), min(f1 * left, w1)
             w0, w1 = w0 - pay0, w1 - pay1
         note = []
+        if st.home and d.actions & ACT_REMOVE and d.remove_bps and not d.actions & (ACT_ADD | ACT_MOVE):
+            note.append("took out " + ("everything" if d.remove_bps >= BPS else f"{d.remove_bps / 100:g}%"))
+        elif only_fees and not d.actions & ACT_ADD:
+            note.append("sent the fees to the wallet")
         # a parked leg's swap (into the shared token) is in the parking pool: the money is already counted as that token
         if d.actions & ACT_SWAP and st.home:
             r = self.swap(w0, w1, d.swap_to_token1, k)
@@ -814,8 +904,7 @@ class Sim:
         e.last_run = stored_time(float(self.s.ts[k]))
         e.armed = 0.0
         if e.trail_pool() is not None:
-            ok, t = self.px("other" if e.trail_pool() == "other" else "own", k, k + 1)
-            e.best = int(t[0]) if ok[0] else 0
+            e.best = self._market(e.trail_pool(), k)
         return e
 
     def _close(self, new: State, sp: float, note: list) -> None:
@@ -825,7 +914,7 @@ class Sim:
         new.w1 += r1 + new.held1
         new.L = new.held0 = new.held1 = 0.0
         new.open = False
-        note.append("closed")
+        note.append("position closed")
 
     # ---- one run of one side at row k (None: the contract would revert, a keeper tries again later)
     def execute(self, st: State, slot: str, k: int) -> State | None:
@@ -870,7 +959,7 @@ class Sim:
                 c0, c1 = amounts(la, sp, sa, sb)
                 w0, w1 = w0 - c0, w1 - c1
                 new.L += la
-                note.append(f"re-added {fmt(self.usd(c0, c1, sp, k))} USD")
+                note.append(f"put back ${fmt(self.usd(c0, c1, sp, k))}")
 
         nd.last_run = stored_time(float(s.ts[k]))
         again = d.repeat
@@ -879,8 +968,7 @@ class Sim:
             again = nd.runs_left != 0
         if again:
             if nd.trail_pool() is not None:
-                ok, t = self.px("other" if nd.trail_pool() == "other" else "own", k, k + 1)
-                nd.best = int(t[0]) if ok[0] else nd.best  # starts again from the price after the run
+                nd.best = self._market(nd.trail_pool(), k)  # starts again from the price after the run
             if not (d.actions & ACT_ADD and d.add_mode == ADD_CENTERED):
                 step = d.shape if slot == "upper" else -d.shape
                 if d.checker in LEVELS:
@@ -896,7 +984,7 @@ class Sim:
         if new.L <= 0:
             self._close(new, sp, note)  # nothing left in the position
         elif all(x.checker == CHECK_OFF for x in new.sides.values()):
-            note.append("rule done")  # the position stays the owner's and keeps earning
+            note.append("the plan is finished")  # the position stays the owner's and keeps earning
         self.events.append({"t": float(s.ts[k]), "price": float(s.price(sp)), "side": slot, "note": note})
         return new
 
@@ -938,7 +1026,7 @@ class Sim:
             w0, w1 = w0 - c0, w1 - c1
             new.L, new.tl, new.tu = la, tl, tu
             lo_, hi_ = sorted((float(s.price(sa)), float(s.price(sb))))
-            note.append(f"back in {fmt(lo_)}-{fmt(hi_)}")
+            note.append(f"back in the range {fmt(lo_)}-{fmt(hi_)}")
             edges = (tl, tu)
         else:
             # waiting (or parked: modelled as holding the token the parking pool shares)
@@ -947,10 +1035,10 @@ class Sim:
                     new.held0, w0 = w0, 0.0
                 else:
                     new.held1, w1 = w1, 0.0
-                note.append("parked")
+                note.append("moved into the other pool")
             else:
                 new.held0, new.held1, w0, w1 = w0, w1, 0.0, 0.0
-                note.append("waiting")
+                note.append("waiting outside the pool")
             new.tl = new.tu = 0
             edges = (0, 0)
         new.home = to_home
@@ -961,7 +1049,7 @@ class Sim:
         new.runs += 1
         new.moves += 1
         if all(x.checker == CHECK_OFF for x in new.sides.values()):
-            note.append("rule done")  # the money stays where it is
+            note.append("the plan is finished")  # the money stays where it is
             if not new.home:
                 self._close(new, sp, note)
         self.events.append({"t": float(s.ts[k]), "price": float(s.price(sp)), "side": slot, "note": note})
@@ -972,8 +1060,12 @@ class Sim:
         """Like a keeper that looks after every swap: at each swap, every side that can run does, lower side first.
         A run the contract would refuse is tried again at the next swaps."""
         self.samples_wanted = sample_idx
+        s_ts = self.s.ts
         i = self.i0
+        expiry_ts = (float(s_ts[self.i0]) + self.p.expiry_s) if self.p.expiry_s > 0 else 0.0
         done: set[str] = {"lower", "upper"}  # nothing at the first row: the order was just created there
+        refused: dict[str, int] = {}  # per side, for the whole replay
+        later: dict[str, int] = {}  # side: the row it is tried again from, once it was refused very often
         guard = 4 * (self.i1 - self.i0) + 10_000
         while st.open and st.runs < MAX_RUNS and guard > 0:
             guard -= 1
@@ -981,13 +1073,19 @@ class Sim:
             for slot, d in st.sides.items():
                 if d.checker == CHECK_OFF:
                     continue
-                k = self.next_event(st, slot, d, i + (1 if slot in done else 0))
+                k = self.next_event(st, slot, d, max(i + (1 if slot in done else 0), later.get(slot, 0)))
                 if k is not None and (best is None or k < best[0]):
                     best = (k, slot)
             if best is None:
                 break
             k, slot = best
             if k >= self.i1:
+                break
+            if expiry_ts and float(s_ts[k]) > expiry_ts:
+                exp_i = min(self.i1 - 1, int(np.searchsorted(s_ts, expiry_ts, side="right")) - 1)
+                if exp_i > i:
+                    self.accrue(st, i, exp_i)
+                    i = exp_i
                 break
             if k != i:
                 done = set()
@@ -1001,6 +1099,11 @@ class Sim:
             nxt = self.execute(st, slot, k)
             if nxt is None:
                 self.failed += 1  # the contract reverts; the keeper tries again later
+                refused[slot] = refused.get(slot, 0) + 1
+                again = k + 1
+                if refused[slot] >= OFTEN:  # a run that never fits or never pays: try hourly, not at each of a million swaps
+                    again = later[slot] = max(again, int(np.searchsorted(s_ts, s_ts[k] + 3600)))
+                self.waited_s += float(s_ts[min(again, self.i1 - 1)] - s_ts[k])
                 continue
             st = nxt
             self.rearm(st, k, slot)
@@ -1024,15 +1127,44 @@ def _reads_other(order: dict) -> bool:
     return False
 
 
+def _asks_contract(order: dict) -> bool:
+    words = [decode_word(int(order.get(k, "0") or 0), 0) for k in ("lower", "upper", "awayLower", "awayUpper")]
+    return any(c == CHECK_EXTERNAL for d in words for c, _, _ in d.conds())
+
+
+def price_path(s: Series, i0: int, i1: int, tl: int, tu: int) -> str:
+    """Where the price went, seen from the range it began in: it ended "above" or "below" it, stayed "inside", or left
+    and "returned"."""
+    t = s.tick[i0:i1]
+    if t[-1] < tl or t[-1] >= tu:
+        return "above" if (t[-1] >= tu) == s.base_is0 else "below"
+    return "returned" if (t < tl).any() or (t >= tu).any() else "inside"
+
+
+def coverage(s: Series, sides: list[Side], plan: Plan | None) -> list[str]:
+    """What this replay approximates compared with on-chain execution."""
+    cs = [c for d in sides for c in d.conds()]
+    out = []
+    if s.source != "recorded":
+        out.append("This pool has no history of its own, so its swaps are worked out from Chainlink's prices.")
+    if any(p == "other" for _, _, p in cs):
+        out.append("Conditions on another pool read its recorded swaps at the nearest time before each swap here.")
+    if any(c == CHECK_LINK for c, _, _ in cs):
+        out.append("Chainlink's price is taken from the pool's. The real one updates less often.")
+    if any(c == CHECK_TRAIL for c, _, _ in cs):
+        out.append("A trailing stop needs someone to note each new high. Here that happens at every swap.")
+    if plan is not None and plan.away_kind != LEG_IDLE:
+        out.append("Fees earned in the other pool are not counted.")
+    return out
+
+
 def run(req: dict, s: Series | None = None) -> dict:
     s = s if s is not None else series_for(req)
     order = req.get("order") or {}
     reads = _reads_other({**order, "homeIndex": req.get("homeIndex", 0)})
-    if reads and s.source != "recorded":
-        raise ValueError("rules that watch another pool can be backtested on the recorded ETH/USDC history only")
-    if reads and s.key not in OTHER_POOL:
-        raise ValueError("rules that watch another pool can be backtested on the ETH/USDC histories only")
-    other = load(OTHER_POOL[s.key]) if reads else None
+    if _asks_contract(order):
+        raise ValueError("This rule asks your own contract. A replay cannot run its code on past prices, so it cannot be replayed.")
+    other = other_series(s, req) if reads else None
     return run_series(s, other, req)
 
 
@@ -1065,6 +1197,9 @@ def run_series(s: Series, other: Series | None, req: dict) -> dict:
         gas_usd_per_m=float(req.get("gasUsdPerM", 0)),
         slippage_steps=max(1, round(float(req.get("slippagePct", 1)) * 10)),
         delay_s=float(req.get("delaySec", 12)),
+        max_cost_usd=max(0.0, float(req.get("maxCostUsd", 0) or 0)),
+        poke_s=max(0.0, float(req.get("pokeSec", 0) or 0)),
+        expiry_s=max(0.0, float(req.get("expirySec", 0) or 0)),
     )
     deposit = float(req.get("depositUsd", 10_000))
 
@@ -1114,7 +1249,7 @@ def run_series(s: Series, other: Series | None, req: dict) -> dict:
         plan = Plan(home_kind=int(home.get("kind", LEG_RANGE)), home_a=ha, home_b=hb, away_kind=int(away["kind"]), shared=shared)
 
     def start_state() -> State:
-        st = State(tl=tl, tu=tu)
+        st = State(tl=tl, tu=tu, row=i0)
         unit0, unit1 = amounts(1.0, sp_in, sa, sb)
         st.L = deposit / Sim(s, i0, i1, p, None).usd(unit0, unit1, sp_in)
         if req.get("liquidity"):  # an exact position size (scripts/parity_engine.py: the contract test's order)
@@ -1153,6 +1288,15 @@ def run_series(s: Series, other: Series | None, req: dict) -> dict:
     v_hold = sim.usd(a0_in, a1_in, sp_end, i1 - 1)
     fees_rules = final.fees_usd + sim.usd(final.f0, final.f1, sp_end, i1 - 1)
     fees_plain = plain_final.fees_usd + plain.usd(plain_final.f0, plain_final.f1, sp_end, i1 - 1)
+
+    slow = None
+    if not p.poke_s and any(d.trail_pool() for d in [*created.values(), *(sides_of("awayLower", "awayUpper").values() if plan else [])]):
+        sim2 = Sim(s, i0, i1, replace(p, poke_s=3600.0), other, plan)
+        st2 = start_state()
+        st2.sides = {n: replace(d) for n, d in created.items()}
+        if plan:
+            st2.other_sides = sides_of("awayLower", "awayUpper")
+        slow = {"everySec": 3600, "final": value(sim2.run(st2, []), sim2)}
 
     t, price, strat, pl_, hold, lo, hi = [], [], [], [], [], [], []
     for idx in sample_idx:
@@ -1206,10 +1350,18 @@ def run_series(s: Series, other: Series | None, req: dict) -> dict:
             "runs": final.runs,
             "moves": final.moves,
             "refused": sim.failed,
+            "unpaid": sim.unpaid,
+            "waitedSec": sim.waited_s,
             "timeInRange": final.in_range_s / max(plain_final.live_s, 1.0),
             "closed": not final.open,
             "away": not final.home,
         },
+        "path": price_path(s, i0, i1, tl, tu),
+        "approximated": coverage(s, [*created.values(), *(sides_of("awayLower", "awayUpper").values() if plan else [])], plan),
+        # with a trailing side: the same if its high (or low) is noted once an hour only
+        "slowPokes": slow,
+        # how much of the pool's liquidity at the start the position is
+        "poolShare": st.L / (st.L + float(s.lpost[i0])),
         "noRules": {"final": v_plain, "fees": fees_plain, "timeInRange": plain_final.in_range_s / max(plain_final.live_s, 1.0)},
         "hold": {"final": v_hold},
         "usdc": {"final": deposit},
@@ -1229,18 +1381,14 @@ def run_series(s: Series, other: Series | None, req: dict) -> dict:
         ] if s.quote_usd is not None else []) + [
             "Real swaps from the recorded window; past results do not predict future ones." if s.source == "recorded"
             else "Past results do not predict future ones.",
-            "Conditions read the pool's price after each swap. On chain a step also needs that price within about 2% of Chainlink; "
-            "the replay assumes it is (arbitrage keeps deep pools there).",
-            "A step whose swap cannot sell everything within your slippage waits and is tried again (shown as refused): "
+            "Conditions read the pool's price after each swap. On chain nothing runs while that price is more than about 2% from Chainlink's (0.5% for two dollar tokens). "
+            "The record has no Chainlink prices, so here nothing runs while the pool is that far from its own price two minutes before.",
+            "A step whose swap cannot sell everything within your slippage waits and is tried again (the result says how often, and for how long): "
             "if that happens often, your position is large next to the pool, so raise the slippage.",
             "Your own swaps do not move later prices in the replay, and they use the pool's liquidity at that moment.",
-        ] + ([
-            "A side that uses your own condition contract is not replayed: the replay cannot run its code on history, so "
-            "that condition is never true here.",
-        ] if any(x.checker == CHECK_EXTERNAL or x.checker2 == CHECK_EXTERNAL for x in list(created.values())) else []) + [
             "Fees assume your position is small next to the pool.",
         ] + ([
-            f"Each run pays our fee (0.15% of an exit, 0.05% of a re-range or a move, 2% of reinvested fees; $100 at most) and its gas at ${p.gas_usd_per_m:.2f} per million units (1 gwei with ETH at $2,000). "
+            f"Each run pays our fee (0.15% of an exit or a move to plain tokens, 0.05% of a re-range or a move into a range, 2% of reinvested fees; $100 at most) and its gas at ${p.gas_usd_per_m:.2f} per million units (1 gwei with ETH at $2,000). "
             "Gas changes all the time: less on a layer 2, more on a busy day.",
         ] if p.gas_usd_per_m else []) + [
             "A keeper runs each rule a fixed delay after its condition is met; price manipulation and MEV are not modelled.",
@@ -1262,7 +1410,7 @@ def run_windows(req: dict, window_days: int = 30, every_days: int = 7) -> dict:
     while start + window_days * 86400 <= t1:
         r = run({**req, "start": start, "days": window_days}, s)
         caveats = r.get("caveats", caveats)
-        out.append({"start": r["start"], "rules": r["rules"]["final"], "noRules": r["noRules"]["final"], "hold": r["hold"]["final"], "runs": r["rules"]["runs"]})
+        out.append({"start": r["start"], "rules": r["rules"]["final"], "noRules": r["noRules"]["final"], "hold": r["hold"]["final"], "runs": r["rules"]["runs"], "path": r["path"]})
         start += every_days * 86400
     beat_plain = sum(1 for x in out if x["rules"] > x["noRules"])
     # a window where no step ran is a tie, not a loss: say how often it acted, and how it did when it did
@@ -1270,7 +1418,15 @@ def run_windows(req: dict, window_days: int = 30, every_days: int = 7) -> dict:
     fired_diffs = [x["rules"] - x["noRules"] for x in fired]
     beat_hold = sum(1 for x in out if x["rules"] > x["hold"])
     diffs = sorted(x["rules"] - x["noRules"] for x in out)
+    paths = []
+    for path in ("above", "inside", "returned", "below"):
+        g = [x for x in out if x["path"] == path]
+        if g:
+            paths.append({"path": path, "count": len(g), **{k: sum(x[k] for x in g) / len(g) for k in ("rules", "noRules", "hold")}})
     return {
+        "paths": paths,  # the average end value, by where the price went
+        "approximated": r["approximated"] if out else [],
+        "deposit": r["deposit"] if out else 0.0,
         "windows": out,
         "count": len(out),
         "beatNoRules": beat_plain,

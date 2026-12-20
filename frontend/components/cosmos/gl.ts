@@ -15,7 +15,6 @@ export type Scene = {
   price: number;
   lines: [number, number]; // the rules' orbits, 0 = none
   left: number; // how much of the position is still in the ring
-  grown: number;
   fees: number;
   pulse: number; // 1 right after a run, then down to 0
   stream: number; // 0..1 while what was sold flies to the wallet, else -1
@@ -28,7 +27,7 @@ const FRAG = `
 precision highp float;
 uniform vec2 res, center, moon, lines;
 uniform float time, dpr, R, st, ct, cr, sr, dim, veil;
-uniform float lo, hi, price, left, grown, fees, pulse, stream;
+uniform float lo, hi, price, left, fees, pulse, stream;
 uniform vec3 wallet;
 
 const vec3 ICE = vec3(0.56, 0.76, 1.0);
@@ -51,7 +50,7 @@ float fbm3(vec3 p){ return 0.52 * n3(p) + 0.27 * n3(p * 2.03 + 4.1) + 0.14 * n3(
 float grooves(float r){ return 0.35 + 0.65 * n1(r * 34.0) * (0.45 + 0.55 * n1(r * 121.0 + 3.0)) + 0.25 * n1(r * 260.0); }
 float band(float r, float w){ return smoothstep(lo - w, lo + w, r) * fall(hi - w, hi + w, r); }
 float faint(float r){ return smoothstep(1.34, 1.42, r) * fall(2.9, 3.5, r) * (0.05 + 0.10 * n1(r * 9.0 + 2.0)); }
-float density(float r){ return grooves(r) * (faint(r) + band(r, 0.012) * left * (0.85 + 0.04 * grown)); }
+float density(float r){ return grooves(r) * (faint(r) + band(r, 0.012) * left * 0.85); }
 
 vec4 ring(vec2 q, float px){
   float v = q.y / st;
@@ -75,7 +74,7 @@ vec4 ring(vec2 q, float px){
   float dark = shade < 0.0 ? fall(0.90, 1.04, length(off)) : 0.0;
   float light = (0.62 + 0.38 * smoothstep(-2.5, 2.5, dot(P, vec3(-0.6, 0.6, 0.5)))) * (1.0 - 0.94 * dark);
 
-  vec3 col = tint * g * b * (1.05 + 0.05 * grown) + vec3(0.62, 0.55, 0.95) * g * faint(r);
+  vec3 col = tint * g * b * 1.05 + vec3(0.62, 0.55, 0.95) * g * faint(r);
   float alpha = g * (b * 0.92 + faint(r));
 
   // grains that catch the light, more of them when there are fees to collect
@@ -215,7 +214,7 @@ void main(){
 
 export type Cosmos = { resize(w: number, h: number, dpr: number): void; draw(v: View, s: Scene, time: number): void; destroy(): void };
 
-const NAMES = ["res", "center", "moon", "time", "dpr", "R", "st", "ct", "cr", "sr", "dim", "veil", "lo", "hi", "price", "lines", "left", "grown", "fees", "pulse", "stream", "wallet"] as const;
+const NAMES = ["res", "center", "moon", "time", "dpr", "R", "st", "ct", "cr", "sr", "dim", "veil", "lo", "hi", "price", "lines", "left", "fees", "pulse", "stream", "wallet"] as const;
 
 export function createCosmos(canvas: HTMLCanvasElement): Cosmos | null {
   const gl = canvas.getContext("webgl", { alpha: true, premultipliedAlpha: true, antialias: false });
@@ -258,7 +257,7 @@ export function createCosmos(canvas: HTMLCanvasElement): Cosmos | null {
       f("time", time), f("dpr", ratio), f("R", v.r), f("dim", v.dim), f("veil", v.veil);
       f("st", Math.sin(v.tilt)), f("ct", Math.cos(v.tilt)), f("cr", Math.cos(v.roll)), f("sr", Math.sin(v.roll));
       f("lo", s.lo), f("hi", s.hi), f("price", s.price), f("left", s.left);
-      f("grown", s.grown), f("fees", s.fees), f("pulse", s.pulse), f("stream", s.stream);
+      f("fees", s.fees), f("pulse", s.pulse), f("stream", s.stream);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     },
     // the context itself stays: React mounts twice in development, and one canvas never gives a second context

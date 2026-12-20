@@ -2,13 +2,14 @@
 
 import { type RefObject, useCallback, useEffect, useRef, useState } from "react";
 import { createCosmos, type Scene, type View } from "./gl";
-import { P_MAX, P_MIN, RULES, type RuleId, type Sim, fresh, lineOf, pathAt, pathLength, say, step } from "./sim";
+import { PART_AT, PATH_LENGTH, P_MAX, P_MIN, type PartId, type Sim, fresh, linesOf, out, partOf, pathAt, say, simAt, sold, step } from "./sim";
 
 export type Pose = "hero" | "near" | "far" | "side" | "horizon";
 const IDLE = 5; // seconds after the last touch before it plays by itself again
 const usd = (n: number) => `$${Math.round(n).toLocaleString("en-US")}`;
 /** A price as a distance from the planet, in planet radii. */
-const orbit = (price: number) => 1.5 + ((price - P_MIN) / (P_MAX - P_MIN)) * 1.6;
+const SPAN = 1.32;
+const orbit = (price: number) => 1.5 + ((price - P_MIN) / (P_MAX - P_MIN)) * SPAN;
 
 /** Where the camera is for each part of the page. */
 function poseOf(p: Pose, w: number, h: number): View {
@@ -32,21 +33,21 @@ const mix = (a: View, b: View, k: number): View => Object.fromEntries((Object.ke
 export function useSky(canvas: RefObject<HTMLCanvasElement | null>, page: RefObject<HTMLElement | null>, stage: RefObject<HTMLElement | null>) {
   const els = useRef<Record<string, HTMLElement | null>>({});
   const label = useCallback((k: string) => (el: HTMLElement | null) => void (els.current[k] = el), []);
-  const jump = useRef(() => {});
-  const sim = useRef<Sim>(fresh("stop"));
-  const ctl = useRef({ want: 2400, hand: -99, t: 0, play: true, locked: false, still: false });
-  const [rule, setRule] = useState<RuleId>("stop");
-  const [text, setText] = useState("In range, earning fees.");
+  const jump = useRef((_move?: boolean) => {});
+  const sim = useRef<Sim>(fresh());
+  const ctl = useRef({ want: 2400, hand: -99, t: 0, play: true, still: false });
+  const [part, setPart] = useState<PartId | null>(null);
+  const [text, setText] = useState(() => say(fresh()));
   const [ran, setRan] = useState(false);
   const [playing, setPlaying] = useState(true);
   const [still, setStill] = useState(false); // reduced motion: nothing to play or pause
 
-  const start = useCallback((r: RuleId) => {
-    sim.current = fresh(r);
-    Object.assign(ctl.current, { t: 0, want: 2400 });
-    setRule(r);
-    setRan(false);
-    setText(say(sim.current));
+  const start = useCallback((t = 0) => {
+    const s = (sim.current = simAt(t));
+    Object.assign(ctl.current, { t, want: s.price });
+    setPart(partOf(s));
+    setRan(s.runs > 0);
+    setText(say(s));
   }, []);
 
   useEffect(() => {
@@ -61,7 +62,7 @@ export function useSky(canvas: RefObject<HTMLCanvasElement | null>, page: RefObj
     let [w, h, raf, last, clock, slow, quality] = [0, 0, 0, 0, 20, 0, 1.5];
     let stops: { at: number; pose: View }[] = [];
     let [lookX, lookY, toX, toY, onHero] = [0, 0, 0, 0, true];
-    const s3: Scene = { lo: 0, hi: 0, price: 0, lines: [0, 0], left: 1, grown: 0, fees: 0, pulse: 0, stream: -1, moon: [0, 0], wallet: [0, 0, 0] };
+    const s3: Scene = { lo: 0, hi: 0, price: 0, lines: [0, 0], left: 1, fees: 0, pulse: 0, stream: -1, moon: [0, 0], wallet: [0, 0, 0] };
     const toward = (a: number, b: number, k: number) => a + (b - a) * k;
 
     const measure = () => {
@@ -74,6 +75,12 @@ export function useSky(canvas: RefObject<HTMLCanvasElement | null>, page: RefObj
       // the ring stays faint up to where the headline ends
       const title = stage.current?.querySelector("h1 em")?.getBoundingClientRect();
       if (title && stops[0].pose.veil) stops[0].pose.veil = title.right / w + 0.13;
+      // on a phone the planet takes the room between the words and the dock
+      const [copy, dock] = [".lo-hero-copy", ".lo-dock"].map((q) => stage.current?.querySelector(q)?.getBoundingClientRect());
+      if (copy && dock && w < 900) {
+        const room = dock.top - copy.bottom;
+        Object.assign(stops[0].pose, { cy: (copy.bottom + dock.top) / 2 + window.scrollY - 6, r: Math.max(34, Math.min(w * 0.14, room * 0.24)) });
+      }
       stops[stops.length - 1].at = Math.max(1, document.documentElement.scrollHeight - h);
       paint(1);
     };
@@ -95,21 +102,20 @@ export function useSky(canvas: RefObject<HTMLCanvasElement | null>, page: RefObj
       const s = sim.current;
       const v = view();
       const st = Math.sin(v.tilt);
-      const line = lineOf(s);
-      const out = onHero ? s.out : 0; // further down the page the ring is whole again
+      const lines = linesOf(s);
+      const gone = onHero ? out(s) : 0; // further down the page the ring is whole again
       s3.price = orbit(s.price);
       s3.lo = toward(s3.lo || orbit(s.lo), orbit(s.lo), k);
       s3.hi = toward(s3.hi || orbit(s.hi), orbit(s.hi), k);
-      s3.lines[0] = line && onHero ? orbit(line.price) : 0;
-      s3.left = toward(s3.left, 1 - out, k * 0.55);
+      for (const i of [0, 1]) s3.lines[i] = lines[i] && onHero ? orbit(lines[i].price) : 0;
+      s3.left = toward(s3.left, 1 - gone, k * 0.55);
       if (Math.abs(s3.left - 1) < 0.004) s3.left = 1;
-      s3.grown = toward(s3.grown, s.grown, k);
-      s3.fees = s.fees;
+      s3.fees = s.away ? 0 : s.fees;
       // the moon sways at the near right of its orbit, so that it can be held
       const a = -0.42 + 0.2 * Math.sin(clock * 0.21);
       s3.moon = [Math.cos(a) * s3.price, Math.sin(a) * s3.price * st];
       const phone = w < 900;
-      const big = toward(s3.wallet[2], out > 0 ? Math.sqrt(out) : 0, k * 0.4);
+      const big = toward(s3.wallet[2], gone > 0 ? Math.sqrt(gone) : 0, k * 0.4);
       const [cr, sr] = [Math.cos(v.roll), Math.sin(v.roll)];
       const [wx, wy] = phone ? WALLET.phone : WALLET.wide;
       s3.wallet = [cr * wx + sr * wy, cr * wy - sr * wx, big];
@@ -119,14 +125,15 @@ export function useSky(canvas: RefObject<HTMLCanvasElement | null>, page: RefObj
         const el = els.current[key];
         if (!el) return;
         el.style.opacity = show && onHero ? "1" : "0";
-        if (show) el.style.transform = `translate3d(${(v.cx + (cr * x - sr * y) * v.r).toFixed(1)}px, ${(v.cy - (sr * x + cr * y) * v.r).toFixed(1)}px, 0)`;
+        if (show) el.style.transform = `translate3d(${Math.min(w - 64, v.cx + (cr * x - sr * y) * v.r).toFixed(1)}px, ${(v.cy - (sr * x + cr * y) * v.r).toFixed(1)}px, 0)`;
       };
       const on = (radius: number, angle: number): [number, number] => [Math.cos(angle) * radius, Math.sin(angle) * radius * st];
       put("price", ...s3.moon, true);
-      put("lo", ...on(s3.lo, -1.95), s.out < 1);
-      put("hi", ...on(s3.hi, -1.95), s.out < 1);
-      put("line", ...on(s3.lines[0], -2.5), !!line);
-      put("wallet", s3.wallet[0] - sr * 0.32, s3.wallet[1] - cr * 0.32, s.out > 0);
+      put("lo", ...on(s3.lo, -1.95), !s.away);
+      put("hi", ...on(s3.hi, -1.95), !s.away);
+      put("line", ...on(s3.lines[0], -2.5), true);
+      put("line2", ...on(s3.lines[1], -2.5), !!lines[1]);
+      put("wallet", s3.wallet[0] - sr * 0.32, s3.wallet[1] - cr * 0.32, gone > 0);
       const write = (key: string, t: string) => {
         const el = els.current[key];
         if (el && el.textContent !== t) el.textContent = t;
@@ -134,7 +141,9 @@ export function useSky(canvas: RefObject<HTMLCanvasElement | null>, page: RefObj
       write("priceT", usd(s.price));
       write("loT", usd(s.lo));
       write("hiT", usd(s.hi));
-      if (line) write("lineT", line.label);
+      write("lineT", lines[0].label);
+      if (lines[1]) write("line2T", lines[1].label);
+      if (gone > 0) write("walletT", s.away ? "earning in USDC / USDT" : `${Math.round(sold(s) * 100)}% in the wallet`);
       const slider = els.current.slider as HTMLInputElement | null;
       if (slider) {
         if (document.activeElement !== slider) slider.value = String(Math.round(s.price));
@@ -161,13 +170,12 @@ export function useSky(canvas: RefObject<HTMLCanvasElement | null>, page: RefObj
       s3.pulse = Math.max(0, s3.pulse - dt * 0.75);
       if (s3.stream >= 0) s3.stream = s3.stream > 1.1 ? -1 : s3.stream + dt * 0.5;
 
-      const s = sim.current;
       const held = clock - c.hand < IDLE;
       if (onHero || held) {
         if (c.play && !held) {
           c.t += dt;
-          if (c.t > pathLength(s.rule) + 1.6) start(c.locked ? s.rule : RULES[(RULES.findIndex((r) => r.id === s.rule) + 1) % RULES.length].id);
-          else c.want = pathAt(s.rule, c.t);
+          if (c.t > PATH_LENGTH + 1.6) start();
+          else c.want = pathAt(c.t);
         }
         const cur = sim.current;
         const before = cur.runs;
@@ -176,8 +184,9 @@ export function useSky(canvas: RefObject<HTMLCanvasElement | null>, page: RefObj
         if (cur.runs !== before) {
           setRan(true);
           s3.pulse = 1;
-          if (cur.out > 0) s3.stream = 0;
+          if (cur.last?.part !== "back") s3.stream = 0;
         }
+        setPart(partOf(cur));
         const words = say(cur);
         setText((t) => (t === words ? t : words));
       }
@@ -185,13 +194,15 @@ export function useSky(canvas: RefObject<HTMLCanvasElement | null>, page: RefObj
     };
 
     /** Reduced motion: nothing moves by itself, each change is drawn once. */
-    jump.current = () => {
+    jump.current = (move = true) => {
       const s = sim.current;
       const from = s.price;
-      for (let i = 1; i <= 40; i++) step(s, from + ((c.want - from) * i) / 40, 0.02);
-      s3.wallet[2] = s.out > 0 ? Math.sqrt(s.out) : 0;
-      s3.left = 1 - s.out;
+      // then it stays there long enough for a hold
+      for (let i = 1; move && i <= 120; i++) step(s, from + (c.want - from) * Math.min(1, i / 40), 0.02);
+      s3.wallet[2] = Math.sqrt(out(s));
+      s3.left = 1 - out(s);
       setRan(s.runs > 0);
+      setPart(partOf(s));
       setText(say(s));
       paint(1);
     };
@@ -219,7 +230,7 @@ export function useSky(canvas: RefObject<HTMLCanvasElement | null>, page: RefObj
     const move = (e: PointerEvent) => {
       if (e.pointerType === "mouse") [toX, toY] = [(e.clientX / w) * 2 - 1, (e.clientY / h) * 2 - 1];
       if (!grab || e.pointerId !== grab.id) return;
-      const perPx = (P_MAX - P_MIN) / (1.6 * poseOf("hero", w, h).r);
+      const perPx = (P_MAX - P_MIN) / (SPAN * poseOf("hero", w, h).r);
       c.want = Math.max(P_MIN + 10, Math.min(P_MAX - 10, grab.price + (e.clientX - grab.x) * perPx));
       c.hand = clock;
       if (c.still) jump.current();
@@ -248,20 +259,17 @@ export function useSky(canvas: RefObject<HTMLCanvasElement | null>, page: RefObj
   const redraw = () => ctl.current.still && jump.current();
   return {
     label,
-    rule,
+    part,
     text,
     ran,
     playing,
     still,
-    choose(r: RuleId) {
-      Object.assign(ctl.current, { locked: true, hand: -99 });
-      start(r);
-      redraw();
-    },
-    again() {
-      ctl.current.hand = -99;
-      start(sim.current.rule);
-      redraw();
+    /** Play it from where this part begins (all of it without one). */
+    play(p?: PartId) {
+      Object.assign(ctl.current, { hand: -99, play: !ctl.current.still });
+      setPlaying(!ctl.current.still);
+      start(p ? PART_AT[p] + (ctl.current.still ? 2 : 0) : 0);
+      if (ctl.current.still) jump.current(false);
     },
     toggle() {
       Object.assign(ctl.current, { play: !playing, hand: -99 });

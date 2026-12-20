@@ -1,272 +1,149 @@
 "use client";
 
+// A plan replayed on real swaps: its settings, and what came out. The editor opens it over the steps; the public
+// /backtest page (components/BacktestPage.tsx) shows the same result beside its own settings.
 import { useQuery } from "@tanstack/react-query";
-import { CHAIN_ID, CHAINS } from "@/lib/chain";
-import { ArrowLeft, Info, Loader2 } from "lucide-react";
+import { ArrowLeft, Check, Info, Loader2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { type PublicClient } from "viem";
 import { usePublicClient } from "wagmi";
-import { ruleBookAbi } from "@/lib/generated/abis";
-import { CORE, type Pool, fmt, maxUsable, minUsable, poolByIndex, tickAtPrice } from "@/lib/pools";
-import { type Advanced, type Rules, LANES, describeBack, describeLane, encodeRules, laneTitle, sharedToken } from "@/lib/rules";
+import { CHAIN_ID, CHAINS } from "@/lib/chain";
+import { type Pool, fmt } from "@/lib/pools";
+import { DATA_END, DATA_START, type PricePath, type ReplayInput, type ReplayRange, type Single, type Windows, historiesFor, replay } from "@/lib/replay";
+import { type Advanced, type Rules, LANES, atPrices, describeBack, describeLane, laneTitle, rescale } from "@/lib/rules";
 
 // Series colors: validated with the dataviz palette checker (contrast, chroma, color-blind separation).
 const C_RULES = "#f7a8cf"; // pink: the position with its rules
 const C_PLAIN = "#7d7a9c"; // grey violet: the same position without rules
 const C_HOLD = "#ffb46b"; // ember: just holding the tokens
+const DAY = 86_400;
 
-export type BacktestRange = { loPct: number; hiPct: number } | { full: true };
+/** What is replayed on: the history, the period and the deposit. */
+export type Period = { history: string; days: number; month: number; windows: boolean; deposit: number };
+export const firstPeriod = (pool: Pool): Period => ({ history: historiesFor(pool)[0]?.key ?? "own", days: 90, month: 0, windows: false, deposit: 10_000 });
+// our own pools: the last 180 days, ending at the last full hour (so a repeated backtest within the hour is cached)
+const startOf = (p: Period) => (p.history === "own" ? Math.floor(Date.now() / 3_600_000) * 3600 - 180 * DAY : DATA_START) + p.month * 30 * DAY;
 
-type Single = {
-  poolLabel: string;
-  base: string;
-  quote: string;
-  address: string | null;
-  source: "recorded" | "chainlink";
-  start: number;
-  end: number;
-  dataFrom: number;
-  dataTo: number;
-  swaps: number;
-  entryPrice: number;
-  endPrice: number;
-  deposit: number;
-  range: { lo: number; hi: number; full: boolean };
-  rules: { final: number; fees: number; keeperPaid: number; runs: number; moves: number; timeInRange: number; closed: boolean; away: boolean };
-  noRules: { final: number; fees: number; timeInRange: number };
-  hold: { final: number };
-  usdc?: { final: number };
-  series: { t: number[]; price: number[]; rules: number[]; noRules: number[]; hold: number[]; lo: (number | null)[]; hi: (number | null)[] };
-  events: { t: number; price: number; side: string; note: string[] }[];
-  caveats: string[];
-};
-type Windows = {
-  windows: { start: number; rules: number; noRules: number; hold: number; runs: number }[];
-  count: number;
-  beatNoRules: number;
-  beatHold: number;
-  medianVsNoRules: number;
-  worstVsNoRules: number;
-  bestVsNoRules: number;
-  fired?: number;
-  firedBeatNoRules?: number;
-  firedBeatHold?: number;
-  firedMeanVsNoRules?: number;
-  windowDays: number;
-  independent?: number;
-  caveats?: string[];
-};
-
-// "own": this pool, rebuilt from the chain (its tokens' Chainlink prices, arbitrage trades); the others are real mainnet
-// swaps recorded by lp_study.
-// Real swaps of Ethereum mainnet Uniswap v3 pools (api/_data), by pair. A testnet pool has no real traders, so the
-// backtest replays the mainnet pool with the same two tokens.
-const RECORDED: { key: string; pair: [string, string]; label: string; hint: string }[] = [
-  { key: "eth_usdc_005", pair: ["WETH", "USDC"], label: "Mainnet 0.05%", hint: "Ethereum mainnet Uniswap v3 ETH/USDC 0.05%: every real swap" },
-  { key: "eth_usdc_030", pair: ["WETH", "USDC"], label: "Mainnet 0.30%", hint: "Ethereum mainnet Uniswap v3 ETH/USDC 0.30%: every real swap" },
-  { key: "wbtc_usdc_030", pair: ["WBTC", "USDC"], label: "Mainnet 0.30%", hint: "Ethereum mainnet Uniswap v3 WBTC/USDC 0.30%: every real swap" },
-  { key: "wbtc_eth_005", pair: ["WBTC", "WETH"], label: "Mainnet 0.05%", hint: "Ethereum mainnet Uniswap v3 WBTC/WETH 0.05%: every real swap" },
-  { key: "usdc_usdt_001", pair: ["USDC", "USDT"], label: "Mainnet 0.01%", hint: "Ethereum mainnet Uniswap v3 USDC/USDT 0.01%: every real swap" },
-  { key: "dai_usdc_001", pair: ["DAI", "USDC"], label: "Mainnet 0.01%", hint: "Ethereum mainnet Uniswap v3 DAI/USDC 0.01%: every real swap" },
-  { key: "link_eth_030", pair: ["LINK", "WETH"], label: "Mainnet 0.30%", hint: "Ethereum mainnet Uniswap v3 LINK/WETH 0.30%: every real swap" },
-];
-const sym = (s: string) => (s === "ETH" ? "WETH" : s);
-const historiesFor = (p: Pool) => {
-  const pair = [sym(p.base.symbol), sym(p.quote.symbol)];
-  const same = RECORDED.filter((h) => h.pair.every((t) => pair.includes(t)));
-  // the matching tier first
-  return same.sort((a, b) => Math.abs(Number(a.label.match(/[\d.]+/)![0]) * 1e4 - p.key.fee) - Math.abs(Number(b.label.match(/[\d.]+/)![0]) * 1e4 - p.key.fee));
-};
-// recorded window: 2026-04-05 to 2026-10-03 (lp_study)
-const DATA_START = 1775347200;
-// our pools: the last 180 days, ending at the last full hour (so a repeated backtest within the hour is cached)
-const ownStart = () => Math.floor(Date.now() / 3_600_000) * 3600 - 180 * 86400;
-
-function encode(req: object) {
-  const json = JSON.stringify(req);
-  return btoa(json).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+export function useReplay(o: { pool: Pool; price: number; range: ReplayRange; rules: Rules; advanced: Advanced; period: Period; enabled?: boolean }) {
+  const client = usePublicClient({ chainId: CHAIN_ID }) as PublicClient | undefined;
+  const { pool, price, range, rules, advanced, period } = o;
+  const input: ReplayInput = { pool, price, range, rules, advanced, history: period.history, start: startOf(period), days: period.days, deposit: period.deposit, windows: period.windows };
+  return useQuery({
+    retry: 1,
+    enabled: (o.enabled ?? true) && price > 0,
+    queryKey: ["backtest", pool.index, price, JSON.stringify([range, rules, advanced.slippagePct, advanced.expiryDays, period]), input.start],
+    staleTime: Infinity,
+    queryFn: () => replay(client, input),
+  });
 }
 
+const label = (fee: number) => `Mainnet ${fee / 10_000}%`;
+
+export function PeriodFields({ pool, value: v, onChange }: { pool: Pool; value: Period; onChange: (p: Period) => void }) {
+  const own = v.history === "own";
+  const set = (x: Partial<Period>) => onChange({ ...v, ...x });
+  const months = v.days === 90 ? 4 : 6;
+  const items = [
+    ...historiesFor(pool).map((h) => ({ id: h.key, label: label(h.fee), title: "Every real swap of this pool on Ethereum mainnet" })),
+    { id: "own", label: "Chainlink path", title: "This pool, rebuilt from its tokens' Chainlink prices: only the arbitrage that follows them" },
+  ];
+  return (
+    <>
+      <Control label="Swaps of">
+        <Seg value={v.history} onChange={(history) => set({ history, month: history === "own" ? Math.max(0, 6 - Math.round(v.days / 30)) : 0 })} items={items} />
+      </Control>
+      <Control label="Period">
+        <Seg
+          value={v.windows ? "all" : String(v.days)}
+          onChange={(id) => (id === "all" ? set({ windows: true }) : set({ windows: false, days: Number(id), month: own ? 6 - Math.round(Number(id) / 30) : 0 }))}
+          items={[
+            { id: "30", label: "30 days" },
+            { id: "90", label: "90 days" },
+            { id: "180", label: "180 days" },
+            { id: "all", label: "Every 30 days", title: "A replay that starts every week and runs for 30 days" },
+          ]}
+        />
+      </Control>
+      {!v.windows && v.days < 180 && (
+        <Control label="Starting">
+          <select className="input !w-auto !py-1.5 text-[13px]" aria-label="Start date" value={v.month} onChange={(e) => set({ month: Number(e.target.value) })}>
+            {Array.from({ length: months }, (_, month) => (
+              <option key={month} value={month}>
+                {new Date(startOf({ ...v, month }) * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" })}
+              </option>
+            ))}
+          </select>
+        </Control>
+      )}
+      <Control label="Deposit">
+        <div className="relative">
+          <span className="absolute left-2.5 top-1.5 text-[13px] text-[var(--muted)]">$</span>
+          <input
+            className="input !w-[110px] !py-1.5 !pl-5 text-[13px]"
+            aria-label="Deposit in dollars"
+            inputMode="numeric"
+            value={v.deposit}
+            onChange={(e) => set({ deposit: Math.min(1e9, Number(e.target.value.replace(/\D/g, "")) || 0) })}
+          />
+        </div>
+      </Control>
+    </>
+  );
+}
+
+/** Over the editor: the plan being built, replayed. `onSeen` tells the editor which plan was tested. */
 export default function Backtest({
   pool,
   price,
   range,
   rules,
   advanced,
+  fingerprint,
+  useLabel,
+  onSeen,
+  onUse,
   onClose,
 }: {
   pool: Pool;
   price: number;
-  range: BacktestRange;
+  range: ReplayRange;
   rules: Rules;
   advanced: Advanced;
+  fingerprint?: string;
+  useLabel: string;
+  onSeen: (approx: boolean) => void;
+  onUse: () => void;
   onClose: () => void;
 }) {
-  const client = usePublicClient({ chainId: CHAIN_ID });
-  const histories = historiesFor(pool);
-  const HISTORY = [
-    ...histories.map((h) => ({ key: h.key, label: h.label, hint: h.hint })),
-    { key: "own", label: "Chainlink path", hint: "This pool's price from its tokens' Chainlink feeds; swaps are only the arbitrage that follows it (fees: a lower bound)" },
-  ];
-  const [history, setHistory] = useState(histories[0]?.key ?? "own");
-  const own = history === "own";
-  const dataStart = own ? ownStart() : DATA_START;
-  const [days, setDays] = useState(90);
-  const [startMonth, setStartMonth] = useState(0); // months after the data start
-  // our pools: start on the most recent window (ending now); the recorded history: on its first one
+  const [period, setPeriod] = useState(() => firstPeriod(pool));
+  const q = useReplay({ pool, price, range, rules, advanced, period, enabled: period.deposit > 0 });
+  const seen = !!q.data;
+  const approx = !!q.data && "approximated" in q.data && q.data.approximated.length > 0;
   useEffect(() => {
-    setStartMonth(own ? (days === 90 ? 3 : days === 30 ? 5 : 0) : 0);
-  }, [own, days]);
-  const [allWindows, setAllWindows] = useState(false);
-  const [deposit, setDeposit] = useState(10_000);
-
-  const q = useQuery({
-    retry: 1,
-    queryKey: ["backtest", history, pool.index, dataStart, days, startMonth, allWindows, deposit, JSON.stringify(rules), JSON.stringify(range), JSON.stringify(advanced)],
-    staleTime: Infinity,
-    queryFn: async () => {
-      // The engine runs the exact order the contract would get (encodeRules), made at today's price. It moves the
-      // order's price levels to the backtest window: a level x% from today's price stays x% from the window's start.
-      const read = async (index: number) =>
-        Number((await client!.readContract({ address: CORE.ruleBook, abi: ruleBookAbi, functionName: "poolState", args: [index] }))[1]);
-      const refTick = client ? await read(pool.index) : 0;
-      const s = pool.key.tickSpacing;
-      const at = (pct: number) => tickAtPrice(pool, price * (1 + pct / 100));
-      const ticks: [number, number] =
-        "full" in range
-          ? [minUsable(s), maxUsable(s)]
-          : [Math.floor(Math.min(at(range.loPct), at(range.hiPct)) / s) * s, Math.floor(Math.max(at(range.loPct), at(range.hiPct)) / s) * s + s];
-      const enc = encodeRules(pool, rules, ticks);
-      const lanes = [rules.down, rules.up, rules.plan?.back.down, rules.plan?.back.up];
-      const otherIndex = lanes.flatMap((l) => [l?.trigger, l?.trigger2]).find((t) => (t?.kind === "otherPool" || t?.kind === "trail") && t.poolIndex && t.poolIndex !== pool.index)?.poolIndex;
-      const otherRefTick = otherIndex && client ? await read(otherIndex) : undefined;
-      const park = rules.plan?.where === "park" && rules.plan.parkPool ? poolByIndex(rules.plan.parkPool) : undefined;
-      const order = {
-        lower: enc.lower.toString(),
-        upper: enc.upper.toString(),
-        home: enc.home,
-        away: { ...enc.away, shared: park ? sharedToken(pool, park) : null },
-        awayLower: enc.awayLower.toString(),
-        awayUpper: enc.awayUpper.toString(),
-      };
-      const req = {
-        pool: own ? `sepolia:${pool.index}` : history,
-        days,
-        start: dataStart + startMonth * 30 * 86400,
-        depositUsd: deposit,
-        range,
-        order,
-        refTick,
-        otherRefTick,
-        homeIndex: pool.index,
-        chainId: CHAIN_ID,
-        spacing: pool.key.tickSpacing, // one-sided widths are in spacings: the replay keeps their width in price
-        baseIs0: pool.baseIs0,
-        gasUsdPerM: 2, // gas of a run: 1 gwei with ETH at $2,000, a normal day on Ethereum
-        slippagePct: advanced.slippagePct,
-        delaySec: 12,
-        ...(allWindows ? { mode: "windows", windowDays: 30, everyDays: 7 } : {}),
-      };
-      const res = await fetch(`/api/backtest?q=${encode(req)}`);
-      const text = await res.text();
-      let body: { error?: string } | null = null;
-      try {
-        body = JSON.parse(text);
-      } catch {
-        // not JSON: the backtest service itself is down (locally: `npm run dev:api` is not running)
-      }
-      if (!res.ok || !body) throw new Error(body?.error ?? "The backtest service is not available right now. Try again in a moment.");
-      return body as Single | Windows;
-    },
-  });
+    if (seen) onSeen(approx);
+  }, [seen, approx]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <div className="fixed inset-0 z-50 flex flex-col bg-[var(--paper)]">
-      <div className="flex h-14 shrink-0 items-center gap-3 border-b border-[var(--line)] bg-[var(--white)] px-4">
-        <button className="btn btn-light !px-2.5" onClick={onClose}>
-          <ArrowLeft className="h-4 w-4" /> Back to strategy
+      <div className="ed-top">
+        <button className="ed-ghost" onClick={onClose}>
+          <ArrowLeft className="h-4 w-4" /> Back to the steps
         </button>
-        <div className="truncate text-sm font-semibold">Backtest</div>
+        <div className="min-w-0 flex-1 truncate text-[12px] text-[var(--muted)]">
+          {fingerprint && <span>Plan #{fingerprint}</span>}
+        </div>
+        {seen && (
+          <button className="btn btn-dark !px-4 !py-2 text-[13px]" onClick={onUse}>
+            {useLabel}
+          </button>
+        )}
       </div>
-
       <div className="flex-1 overflow-y-auto">
-        <div className="mx-auto flex max-w-[1100px] flex-col gap-4 p-4">
-          {/* settings: one row */}
+        <div className="mx-auto flex max-w-[1100px] flex-col gap-4 p-4 sm:py-6">
           <div className="card flex flex-wrap items-end gap-4 p-3">
-            <Control label="History">
-              <Seg value={history} onChange={setHistory} items={HISTORY.map((h) => ({ id: h.key, label: h.label, title: h.hint }))} />
-            </Control>
-            <Control label="Period">
-              <Seg
-                value={allWindows ? "all" : String(days)}
-                onChange={(v) => {
-                  if (v === "all") setAllWindows(true);
-                  else {
-                    setAllWindows(false);
-                    setDays(Number(v));
-                  }
-                }}
-                items={[
-                  { id: "30", label: "30 days" },
-                  { id: "90", label: "90 days" },
-                  { id: "180", label: "180 days" },
-                  { id: "all", label: "Every 30-day window" },
-                ]}
-              />
-            </Control>
-            {!allWindows && days < 180 && (
-              <Control label="Starting">
-                <select className="input !w-auto !py-1.5 text-[13px]" value={startMonth} onChange={(e) => setStartMonth(Number(e.target.value))}>
-                  {Array.from({ length: days === 90 ? 4 : 6 }, (_, m) => (
-                    <option key={m} value={m}>
-                      {new Date((dataStart + m * 30 * 86400) * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}
-                    </option>
-                  ))}
-                </select>
-              </Control>
-            )}
-            <Control label="Deposit">
-              <div className="relative">
-                <span className="absolute left-2.5 top-1.5 text-[13px] text-[var(--muted)]">$</span>
-                <input
-                  className="input !w-[110px] !py-1.5 !pl-5 text-[13px]"
-                  inputMode="numeric"
-                  value={deposit}
-                  onChange={(e) => setDeposit(Math.max(100, Number(e.target.value.replace(/\D/g, "")) || 0))}
-                />
-              </div>
-            </Control>
+            <PeriodFields pool={pool} value={period} onChange={setPeriod} />
           </div>
-
-          {own && (
-            <div className="flex gap-2 rounded-[10px] bg-[var(--line2)] p-3 text-[12px] text-[var(--muted)]">
-              <Info className="mt-0.5 h-4 w-4 shrink-0" />
-              <span>
-                {pool.base.symbol}/{pool.quote.symbol}&apos;s price is taken from every round of its tokens&apos; Chainlink feeds on {CHAINS[CHAIN_ID].label}, read from the chain.
-                A testnet pool has almost no traders, so the swaps are the arbitrage trades that keep it on that price, with this pool&apos;s fee tier: fees
-                are a lower bound for a real pool.
-              </span>
-            </div>
-          )}
-          {!own && (
-            <p
-              className="flex items-center gap-2 text-[12px] text-[var(--muted)]"
-              title="Your pool is on a testnet, where nobody trades, so the replay uses every real swap of the same pair on mainnet: real prices, volume and fees. Your range and price levels keep their distance from the price, and every swap runs your strategy the way the contract would."
-            >
-              <Info className="h-3.5 w-3.5 shrink-0" />
-              Replayed on every real swap of mainnet {HISTORY.find((h) => h.key === history)?.hint.split(":")[0].replace("Ethereum mainnet Uniswap v3 ", "")}. History available: 5 Apr – 3 Oct 2026
-            </p>
-          )}
-
-          <RulesSummary pool={pool} rules={rules} />
-
-          {q.isLoading && (
-            <div className="card flex items-center justify-center gap-2 p-16 text-[13px] text-[var(--muted)]">
-              <Loader2 className="h-4 w-4 animate-spin" /> {own ? "Reading Chainlink history and replaying…" : "Replaying swaps…"}
-            </div>
-          )}
-          {q.error && <div className="card p-4 text-[13px] text-[var(--rose)]">{(q.error as Error).message}</div>}
-          {q.data && "windows" in q.data && <WindowsResult r={q.data} />}
-          {q.data && "series" in q.data && <SingleResult r={q.data} />}
+          <ReplayResult q={q} pool={pool} price={price} rules={rules} own={period.history === "own"} />
         </div>
       </div>
     </div>
@@ -275,7 +152,7 @@ export default function Backtest({
 
 // ---------------------------------------------------------------- pieces
 
-function Control({ label, children }: { label: string; children: React.ReactNode }) {
+export function Control({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div>
       <div className="label mb-1">{label}</div>
@@ -284,15 +161,17 @@ function Control({ label, children }: { label: string; children: React.ReactNode
   );
 }
 
-function Seg({ value, onChange, items }: { value: string; onChange: (v: string) => void; items: { id: string; label: string; title?: string }[] }) {
+export function Seg({ value, onChange, items }: { value: string; onChange: (v: string) => void; items: { id: string; label: string; title?: string }[] }) {
   return (
-    <div className="flex rounded-[10px] bg-[var(--line2)] p-0.5">
+    <div className="flex max-w-full overflow-x-auto rounded-[10px] bg-[var(--line2)] p-0.5" role="radiogroup">
       {items.map((it) => (
         <button
           key={it.id}
+          role="radio"
+          aria-checked={value === it.id}
           title={it.title}
           onClick={() => onChange(it.id)}
-          className={`rounded-[8px] px-2.5 py-1 text-[12px] font-medium ${value === it.id ? "bg-[var(--white)] text-[var(--ink)] shadow-sm" : "text-[var(--muted)] hover:text-[var(--ink)]"}`}
+          className={`shrink-0 rounded-[8px] px-2.5 py-1 text-[12px] font-medium ${value === it.id ? "bg-[var(--white)] text-[var(--ink)] shadow-sm" : "text-[var(--muted)] hover:text-[var(--ink)]"}`}
         >
           {it.label}
         </button>
@@ -301,71 +180,158 @@ function Seg({ value, onChange, items }: { value: string; onChange: (v: string) 
   );
 }
 
-function RulesSummary({ pool, rules }: { pool: Pool; rules: Rules }) {
+/** The plan in words. */
+export function RulesInWords({ pool, rules, range }: { pool: Pool; rules: Rules; range?: [number, number] }) {
+  const say = (t: string) => (range ? atPrices(pool, t, range) : t);
   return (
-    <div className="flex flex-wrap gap-x-6 gap-y-1 px-1 text-[12px] text-[var(--muted)]">
+    <div className="flex flex-col gap-1.5 text-[13.5px] leading-relaxed text-[var(--ink2)]">
       {LANES.map((l) => {
         const t = describeLane(pool, l, rules[l], rules.plan);
         return t ? (
-          <div key={l}>
-            <span className="font-semibold text-[var(--ink)]">{laneTitle(pool, l, rules[l])}: </span>
-            {t}
-          </div>
+          <p key={l}>
+            <span className={`font-semibold ${l === "up" ? "text-[var(--sage)]" : "text-[var(--rose)]"}`}>{laneTitle(pool, l, rules[l])}: </span>
+            {say(t)}
+          </p>
         ) : null;
       })}
       {rules.plan &&
         describeBack(pool, rules.plan).map((t) => (
-          <div key={t}>
+          <p key={t}>
             <span className="font-semibold text-[var(--ink)]">Coming back: </span>
-            {t}
-          </div>
+            {say(t)}
+          </p>
         ))}
     </div>
   );
 }
 
-const usd = (n: number) => `$${n.toLocaleString("en-US", { maximumFractionDigits: n >= 1000 ? 0 : 2 })}`;
-const signed = (n: number) => `${n >= 0 ? "+" : "−"}${usd(Math.abs(n))}`;
-const day = (t: number) => new Date(t * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+const usd = (n: number) => `${n < 0 ? "−" : ""}$${Math.abs(n).toLocaleString("en-US", Math.abs(n) >= 1000 ? { maximumFractionDigits: 0 } : { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const signed = (n: number) => (Math.abs(n) < 0.005 ? "$0.00" : `${n > 0 ? "+" : "−"}${usd(Math.abs(n))}`);
+const share = (n: number) => `${Math.abs(n) < 0.0005 ? "" : n > 0 ? "+" : "−"}${Math.abs(n * 100).toFixed(1)}%`;
+const day = (t: number) => new Date(t * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
+const tone = (n: number) => (Math.abs(n) < 0.005 ? "text-[var(--muted)]" : n > 0 ? "text-[var(--sage)]" : "text-[var(--rose)]");
+const long = (s: number) => (s < 5400 ? `${Math.max(1, Math.round(s / 60))} min` : s < 2 * DAY ? `${Math.round(s / 3600)} h` : `${Math.round(s / DAY)} days`);
 
-function Tile({ label, value, sub, tone }: { label: string; value: string; sub?: string; tone?: "good" | "bad" }) {
+/** Loading, an error, or what came out. */
+export function ReplayResult({ q, pool, price, rules, own }: { q: ReturnType<typeof useReplay>; pool: Pool; price: number; rules: Rules; own: boolean }) {
+  if (q.isLoading)
+    return (
+      <div className="card flex items-center justify-center gap-2 p-16 text-[13px] text-[var(--muted)]" role="status">
+        <Loader2 className="h-4 w-4 animate-spin" /> {own ? "Reading Chainlink history and replaying…" : "Replaying every swap…"}
+      </div>
+    );
+  if (q.error) {
+    const text = (q.error as Error).message;
+    return (
+      <div className="card p-5" role="alert">
+        {/cannot be replayed|cannot follow/.test(text) && <span className="pill amber mb-2">Cannot be replayed</span>}
+        <p className="text-[14px] text-[var(--ink2)]">{text}</p>
+      </div>
+    );
+  }
+  if (!q.data) return null;
+  return "windows" in q.data ? <WindowsResult r={q.data} base={pool.base.symbol} /> : <SingleResult r={q.data} pool={pool} price={price} rules={rules} own={own} />;
+}
+
+/** How much of the replay matches the contract, in one label and, if approximated, why. */
+function Coverage({ approximated }: { approximated: string[] }) {
+  const exact = approximated.length === 0;
   return (
-    <div className="card p-3">
-      <div className="text-[12px] text-[var(--muted)]">{label}</div>
-      <div className="text-[22px] font-semibold tracking-tight">{value}</div>
-      {sub && <div className={`text-[12px] ${tone === "good" ? "text-[var(--sage)]" : tone === "bad" ? "text-[var(--rose)]" : "text-[var(--muted)]"}`}>{sub}</div>}
+    <div className="max-w-[26rem] text-[12.5px] leading-relaxed text-[var(--muted)]">
+      <span className={`pill ${exact ? "sage" : "amber"} mb-1.5 gap-1`}>
+        {exact && <Check className="h-3 w-3" />}
+        {exact ? "Fully replayed" : "Approximated"}
+      </span>
+      {exact ? (
+        <p>Contract rule types replayed on real swaps (with gas at 1 gwei and ETH at $2,000, not your gas limit, and the pool&apos;s price two minutes before in place of Chainlink&apos;s).</p>
+      ) : (
+        approximated.map((t) => <p key={t}>{t}</p>)
+      )}
     </div>
   );
 }
 
-function SingleResult({ r }: { r: Single }) {
-  const diff = r.rules.final - r.noRules.final;
+const WENT: Record<PricePath, (b: string) => string> = {
+  above: (b) => `${b} ended above the range`,
+  inside: (b) => `${b} stayed inside the range`,
+  returned: (b) => `${b} left the range and came back`,
+  below: (b) => `${b} ended below the range`,
+};
+
+function SingleResult({ r, pool, price, rules, own }: { r: Single; pool: Pool; price: number; rules: Rules; own: boolean }) {
+  const [vsPlain, vsHold] = [r.rules.final - r.noRules.final, r.rules.final - r.hold.final];
+  const ran = r.rules.runs > 0;
+  const rows = [
+    { name: "With the plan", color: C_RULES, final: r.rules.final, fees: r.rules.fees, cost: r.rules.keeperPaid },
+    { name: "No plan", color: C_PLAIN, final: r.noRules.final, fees: r.noRules.fees, cost: 0 },
+    { name: "Just holding", color: C_HOLD, final: r.hold.final, fees: 0, cost: 0 },
+  ];
+  // the levels as they were in that period: they keep their distance from the price
+  const then = useMemo(() => rescale(pool, rules, r.entryPrice / price), [pool, rules, r.entryPrice, price]);
   return (
     <>
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
-        <Tile label="With the strategy" value={usd(r.rules.final)} sub={`${signed(diff)} vs without`} tone={diff >= 0 ? "good" : "bad"} />
-        <Tile label="Same position, no strategy" value={usd(r.noRules.final)} sub={`fees earned ${usd(r.noRules.fees)}`} />
-        <Tile label="Just holding the tokens" value={usd(r.hold.final)} sub={`strategy ${signed(r.rules.final - r.hold.final)} vs holding`} tone={r.rules.final >= r.hold.final ? "good" : "bad"} />
-        {r.usdc && (
-          <Tile
-            label="Kept in dollars"
-            value={usd(r.usdc.final)}
-            sub={`strategy ${signed(r.rules.final - r.usdc.final)} vs this`}
-            tone={r.rules.final >= r.usdc.final ? "good" : "bad"}
-          />
-        )}
-        <Tile
-          label="Steps run"
-          value={`${r.rules.runs}×`}
-          sub={`${r.rules.moves ? `${r.rules.moves} ${r.rules.moves === 1 ? "move" : "moves"} · ` : ""}fees ${usd(r.rules.fees)} · running cost ${usd(r.rules.keeperPaid)}${r.rules.closed ? " · closed" : r.rules.away ? " · still moved at the end" : ""}`}
-        />
+      <div className="card flex flex-wrap items-start justify-between gap-x-10 gap-y-4 p-5 sm:p-6">
+        <div className="min-w-[260px] flex-1">
+          <p className="text-[13px] text-[var(--muted)]">
+            {day(r.start)} to {day(r.end)}: {WENT[r.path](r.base)}, from {fmt(r.entryPrice)} to {fmt(r.endPrice)} {r.quote}
+          </p>
+          {ran ? (
+            <>
+              <h2 className="mt-2 text-[26px] font-medium leading-[1.15] tracking-tight sm:text-[30px]">
+                The plan ended at {usd(r.rules.final)}
+              </h2>
+              <p className="mt-2 text-[14.5px] text-[var(--ink2)]">
+                <span className={tone(vsPlain)}>{usd(Math.abs(vsPlain))} {vsPlain >= 0 ? "more" : "less"}</span> than the same position with no plan,{" "}
+                <span className={tone(vsHold)}>{usd(Math.abs(vsHold))} {vsHold >= 0 ? "more" : "less"}</span> than holding the tokens.
+              </p>
+            </>
+          ) : (
+            <>
+              <h2 className="mt-2 text-[26px] font-medium leading-[1.15] tracking-tight text-[var(--amber)] sm:text-[30px]">It never ran</h2>
+              <p className="mt-2 text-[14.5px] text-[var(--ink2)]">
+                {r.rules.refused ? "Its conditions were met, but every run had to wait (see below)" : "Its conditions were never met in this period"}, so the result is the same as with no plan: {usd(r.rules.final)}.
+              </p>
+            </>
+          )}
+        </div>
+        <Coverage approximated={r.approximated} />
       </div>
 
-      <div className="card p-4">
+      <div className="card overflow-x-auto p-5">
+        <table className="w-full min-w-[560px] text-[13.5px]">
+          <thead>
+            <tr className="text-left text-[12px] text-[var(--muted)]">
+              <th className="pb-2 font-normal">From {usd(r.deposit)}</th>
+              <th className="pb-2 text-right font-normal">Ended at</th>
+              <th className="pb-2 text-right font-normal">Fees earned</th>
+              <th className="pb-2 text-right font-normal">Price and swaps</th>
+              <th className="pb-2 text-right font-normal">Paid for runs</th>
+            </tr>
+          </thead>
+          <tbody className="tabular-nums">
+            {rows.map((x) => (
+              <tr key={x.name} className="border-t border-[var(--line2)]">
+                <td className="py-2.5">
+                  <span className="mr-2 inline-block h-2 w-2 rounded-full" style={{ background: x.color }} />
+                  {x.name}
+                </td>
+                <td className="py-2.5 text-right font-semibold">
+                  {usd(x.final)} <span className="ml-1 font-normal text-[var(--muted)]">{share(x.final / r.deposit - 1)}</span>
+                </td>
+                <td className="py-2.5 text-right text-[var(--ink2)]">{x.fees ? signed(x.fees) : "–"}</td>
+                <td className="py-2.5 text-right text-[var(--ink2)]">{signed(x.final - r.deposit - x.fees + x.cost)}</td>
+                <td className="py-2.5 text-right text-[var(--ink2)]">{x.cost ? signed(-x.cost) : "–"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      <div className="card p-5">
         <div className="mb-1 flex flex-wrap items-baseline justify-between gap-2">
-          <div className="text-[14px] font-semibold">Position value</div>
+          <h3 className="text-[14px] font-semibold">Value over time</h3>
           <div className="text-[12px] text-[var(--muted)]">
-            {day(r.start)} – {day(r.end)} · {r.swaps.toLocaleString()} {r.source === "recorded" ? "real swaps" : "arbitrage swaps"} ·{" "}
+            {r.swaps.toLocaleString("en-US")} {r.source === "recorded" ? "real swaps of " : "arbitrage swaps of "}
             {r.address ? (
               <a className="underline decoration-[var(--line)] underline-offset-4 hover:decoration-[var(--glow)]" href={`https://etherscan.io/address/${r.address}`} target="_blank" rel="noreferrer">
                 {r.poolLabel}
@@ -379,120 +345,158 @@ function SingleResult({ r }: { r: Single }) {
         <LineChart
           t={r.series.t}
           series={[
-            { name: "With rules", color: C_RULES, values: r.series.rules },
-            { name: "No strategy", color: C_PLAIN, values: r.series.noRules },
-            { name: "Hold", color: C_HOLD, values: r.series.hold, dashed: true },
+            { name: "With the plan", color: C_RULES, values: r.series.rules },
+            { name: "No plan", color: C_PLAIN, values: r.series.noRules },
+            { name: "Just holding", color: C_HOLD, values: r.series.hold, dashed: true },
           ]}
           markers={r.events.map((e) => e.t)}
           format={usd}
-          height={260}
+          height={240}
         />
+        <h3 className="mb-1 mt-6 text-[14px] font-semibold">
+          {r.base} price and the range
+        </h3>
+        <p className="mb-2 text-[12px] text-[var(--muted)]">
+          In range {Math.round(r.rules.timeInRange * 100)}% of the time with the plan, {Math.round(r.noRules.timeInRange * 100)}% without. The thin dashed lines are its runs.
+        </p>
+        <LineChart t={r.series.t} series={[{ name: `${r.base} price`, color: "#c3bce6", values: r.series.price }]} band={{ lo: r.series.lo, hi: r.series.hi }} markers={r.events.map((e) => e.t)} format={(n) => fmt(n)} height={170} />
       </div>
 
-      <div className="card p-4">
-        <div className="mb-1 flex items-baseline justify-between">
-          <div className="text-[14px] font-semibold">
-            {r.base} price ({r.quote}) and your range
-          </div>
-          <div className="text-[12px] text-[var(--muted)]">
-            {fmt(r.entryPrice)} → {fmt(r.endPrice)} {r.quote} · in range {Math.round(r.rules.timeInRange * 100)}% of the time with the strategy, {Math.round(r.noRules.timeInRange * 100)}% without
-          </div>
-        </div>
-        <LineChart
-          t={r.series.t}
-          series={[{ name: `${r.base} price`, color: "#c3bce6", values: r.series.price }]}
-          band={{ lo: r.series.lo, hi: r.series.hi }}
-          markers={r.events.map((e) => e.t)}
-          format={(n) => fmt(n)}
-          height={170}
-        />
-      </div>
-
-      {r.events.length > 0 && (
-        <div className="card p-4">
-          <div className="mb-2 text-[14px] font-semibold">When it acted</div>
-          <div className="max-h-[260px] overflow-y-auto text-[12px]">
+      <div className="card p-5">
+        <h3 className="mb-2 text-[14px] font-semibold">What it did</h3>
+        <RulesInWords pool={pool} rules={then} range={[r.range.lo, r.range.hi]} />
+        {!own && <p className="mt-2 text-[12px] text-[var(--muted)]">At the prices of {day(r.start)}: your levels keep their distance from the price.</p>}
+        {r.events.length > 0 && (
+          <div className="mt-4 max-h-[280px] overflow-auto text-[13px]">
             <table className="w-full">
-              <thead className="text-left text-[var(--muted)]">
+              <thead className="text-left text-[12px] text-[var(--muted)]">
                 <tr>
-                  <th className="py-1 font-medium">Time</th>
-                  <th className="py-1 font-medium">{r.base} price</th>
-                  <th className="py-1 font-medium">What happened</th>
+                  <th className="py-1 font-normal">When</th>
+                  <th className="py-1 font-normal">{r.base} price</th>
+                  <th className="py-1 font-normal">What happened</th>
                 </tr>
               </thead>
               <tbody>
                 {r.events.map((e, i) => (
                   <tr key={i} className="border-t border-[var(--line2)]">
-                    <td className="py-1.5">{new Date(e.t * 1000).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}</td>
-                    <td className="py-1.5">{fmt(e.price)}</td>
-                    <td className="py-1.5 text-[var(--muted)]">{e.note.length ? e.note.join(", ") : "ran"}</td>
+                    <td className="py-2 pr-4">{new Date(e.t * 1000).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "UTC" })}</td>
+                    <td className="py-2 pr-4 tabular-nums">{fmt(e.price)}</td>
+                    <td className="py-2 text-[var(--ink2)]">{e.note.filter(Boolean).join(", ") || "ran"}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
+        )}
+        <div className="mt-3 flex flex-col gap-1 text-[12.5px] text-[var(--muted)] empty:hidden">
+          {r.rules.away && <p>At the end the money was still moved.</p>}
+          {r.rules.refused > 0 && (
+            <p className="text-[var(--amber)]">
+              It was due but had to wait, {long(r.rules.waitedSec)} in all
+              {r.rules.unpaid === r.rules.refused
+                ? ": the gas was more than 10% of what it would have moved."
+                : ": its swap would have gone past your slippage limit, or it was not worth its gas yet. If that is long, raise the slippage limit or use a smaller position."}
+            </p>
+          )}
+          {r.slowPokes && Math.abs(r.slowPokes.final - r.rules.final) >= 1 && <p>If its best price were noted only once an hour, it would have ended at {usd(r.slowPokes.final)}.</p>}
+          {r.poolShare > 0.01 && (
+            <p className="text-[var(--amber)]">
+              This deposit would be {Math.round(r.poolShare * 100)}% of the pool&apos;s liquidity at the price. That much would move the market itself, so expect less than this.
+            </p>
+          )}
         </div>
-      )}
-
-      <Caveats items={r.caveats} />
+      </div>
+      <Assumptions items={r.caveats} />
     </>
   );
 }
 
-function WindowsResult({ r }: { r: Windows }) {
+function WindowsResult({ r, base }: { r: Windows; base: string }) {
   const rows = r.windows;
+  const pct = (v: number) => share(v / r.deposit - 1);
   return (
     <>
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        <Tile label={`Windows of ${r.windowDays} days`} value={String(r.count)} sub={`one starting every week; they overlap, ~${r.independent ?? Math.max(1, Math.round(r.count / 4))} independent`} />
-        <Tile label="A step ran in" value={`${r.fired ?? r.count} of ${r.count}`} sub="the others: nothing to do, same as no strategy" />
-        <Tile
-          label="When it ran: beat no strategy"
-          value={`${r.firedBeatNoRules ?? r.beatNoRules} of ${r.fired ?? r.count}`}
-          sub={`beat holding ${r.firedBeatHold ?? r.beatHold} of ${r.fired ?? r.count}`}
-        />
-        <Tile
-          label="When it ran: average vs no strategy"
-          value={signed(r.firedMeanVsNoRules ?? r.medianVsNoRules)}
-          sub={`worst ${signed(r.worstVsNoRules)} · best ${signed(r.bestVsNoRules)}`}
-        />
+      <div className="card flex flex-wrap items-start justify-between gap-x-10 gap-y-4 p-5 sm:p-6">
+        <div className="min-w-[260px] flex-1">
+          <p className="text-[13px] text-[var(--muted)]">
+            {r.count} periods of {r.windowDays} days, one starting every week. They overlap: about {r.independent} of them are independent.
+          </p>
+          {r.fired ? (
+            <>
+              <h2 className="mt-2 text-[26px] font-medium leading-[1.15] tracking-tight sm:text-[30px]">
+                It ran in {r.fired} and ended higher than no plan in {r.firedBeatNoRules}
+              </h2>
+              <p className="mt-2 text-[14.5px] text-[var(--ink2)]">
+                When it ran, it made <span className={tone(r.firedMeanVsNoRules)}>{signed(r.firedMeanVsNoRules)}</span> on average next to no plan: {signed(r.worstVsNoRules)} at worst, {signed(r.bestVsNoRules)} at best. It beat holding in {r.firedBeatHold} of {r.fired}.
+              </p>
+            </>
+          ) : (
+            <h2 className="mt-2 text-[26px] font-medium leading-[1.15] tracking-tight text-[var(--amber)] sm:text-[30px]">It never ran, in any of them</h2>
+          )}
+        </div>
+        <Coverage approximated={r.approximated} />
       </div>
-      <div className="card p-4">
-        <div className="mb-1 text-[14px] font-semibold">Final value by start date</div>
+
+      <div className="card overflow-x-auto p-5">
+        <h3 className="text-[14px] font-semibold">It depends on where the price goes</h3>
+        <p className="mb-3 mt-0.5 text-[12.5px] text-[var(--muted)]">The average result of the periods that ended the same way.</p>
+        <table className="w-full min-w-[520px] text-[13.5px]">
+          <thead>
+            <tr className="text-left text-[12px] text-[var(--muted)]">
+              <th className="pb-2 font-normal">When</th>
+              <th className="pb-2 text-right font-normal">Periods</th>
+              <th className="pb-2 text-right font-normal">With the plan</th>
+              <th className="pb-2 text-right font-normal">No plan</th>
+              <th className="pb-2 text-right font-normal">Just holding</th>
+            </tr>
+          </thead>
+          <tbody className="tabular-nums">
+            {r.paths.map((x) => (
+              <tr key={x.path} className="border-t border-[var(--line2)]">
+                <td className="py-2.5">{WENT[x.path](base)}</td>
+                <td className="py-2.5 text-right text-[var(--muted)]">{x.count}</td>
+                <td className="py-2.5 text-right font-semibold">{pct(x.rules)}</td>
+                <td className="py-2.5 text-right text-[var(--ink2)]">{pct(x.noRules)}</td>
+                <td className="py-2.5 text-right text-[var(--ink2)]">{pct(x.hold)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      <div className="card p-5">
+        <h3 className="mb-1 text-[14px] font-semibold">Each period&apos;s end value, by the day it started</h3>
         <Legend />
         <LineChart
           t={rows.map((w) => w.start)}
           series={[
-            { name: "With rules", color: C_RULES, values: rows.map((w) => w.rules) },
-            { name: "No strategy", color: C_PLAIN, values: rows.map((w) => w.noRules) },
-            { name: "Hold", color: C_HOLD, values: rows.map((w) => w.hold), dashed: true },
+            { name: "With the plan", color: C_RULES, values: rows.map((w) => w.rules) },
+            { name: "No plan", color: C_PLAIN, values: rows.map((w) => w.noRules) },
+            { name: "Just holding", color: C_HOLD, values: rows.map((w) => w.hold), dashed: true },
           ]}
           format={usd}
           height={240}
           dots
         />
       </div>
-      <Caveats
-        items={[
-          `Each point is a separate backtest that starts on that date and runs for ${r.windowDays} days. Windows start a week apart, so they overlap: ${r.count} windows are about ${r.independent ?? Math.max(1, Math.round(r.count / 4))} independent periods.`,
-          ...(r.caveats ?? ["Past results do not predict future ones."]),
-        ]}
-      />
+      <Assumptions items={r.caveats} />
     </>
   );
 }
 
 function Legend() {
   return (
-    <div className="mb-2 flex gap-4 text-[12px] text-[var(--muted)]">
-      {[
-        ["With strategy", C_RULES, false],
-        ["No strategy", C_PLAIN, false],
-        ["Just holding", C_HOLD, true],
-      ].map(([n, c, d]) => (
-        <span key={n as string} className="flex items-center gap-1.5">
-          <svg width="18" height="6">
-            <line x1="0" y1="3" x2="18" y2="3" stroke={c as string} strokeWidth="2" strokeDasharray={d ? "4 3" : undefined} />
+    <div className="mb-2 flex flex-wrap gap-4 text-[12px] text-[var(--muted)]">
+      {(
+        [
+          ["With the plan", C_RULES, false],
+          ["No plan", C_PLAIN, false],
+          ["Just holding", C_HOLD, true],
+        ] as const
+      ).map(([n, c, d]) => (
+        <span key={n} className="flex items-center gap-1.5">
+          <svg width="18" height="6" aria-hidden="true">
+            <line x1="0" y1="3" x2="18" y2="3" stroke={c} strokeWidth="2" strokeDasharray={d ? "4 3" : undefined} />
           </svg>
           {n}
         </span>
@@ -501,16 +505,22 @@ function Legend() {
   );
 }
 
-function Caveats({ items }: { items: string[] }) {
+function Assumptions({ items }: { items: string[] }) {
   return (
-    <div className="flex flex-col gap-1 px-1 pb-6 text-[12px] text-[var(--muted)]">
-      {items.map((c) => (
-        <div key={c} className="flex gap-1.5">
-          <Info className="mt-0.5 h-3 w-3 shrink-0" />
-          {c}
-        </div>
-      ))}
-    </div>
+    <details className="px-1 pb-6 text-[12.5px] leading-relaxed text-[var(--muted)]">
+      <summary className="cursor-pointer">
+        <Info className="mr-1.5 inline h-3.5 w-3.5" />
+        What this replay assumes. The past does not tell you what comes next.
+      </summary>
+      <ul className="mt-2 flex list-disc flex-col gap-1.5 pl-5">
+        {items.map((c) => (
+          <li key={c}>{c}</li>
+        ))}
+        <li>
+          The record ends on {day(DATA_END)} 2026. Pools here are on {CHAINS[CHAIN_ID].label}, where nobody trades, so the swaps are mainnet&apos;s.
+        </li>
+      </ul>
+    </details>
   );
 }
 
@@ -518,7 +528,7 @@ function Caveats({ items }: { items: string[] }) {
 
 type S = { name: string; color: string; values: number[]; dashed?: boolean };
 
-function LineChart({
+export function LineChart({
   t,
   series,
   band,

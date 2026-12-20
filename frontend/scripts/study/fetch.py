@@ -40,8 +40,11 @@ def rpc(method, params):
     raise SystemExit(f"{method}: {err}")
 
 
-def logs(address, topics, a, b, span):
-    spans = [(x, min(x + span - 1, b)) for x in range(a, b + 1, span)]
+SPAN = 1500  # blocks per request: the most this public node answers without a key
+
+
+def logs(address, topics, a, b):
+    spans = [(x, min(x + SPAN - 1, b)) for x in range(a, b + 1, SPAN)]
     one = lambda r: rpc("eth_getLogs", [{"address": address, "topics": topics, "fromBlock": hex(r[0]), "toBlock": hex(r[1])}])
     with ThreadPoolExecutor(4) as ex:
         return [x for page in ex.map(one, spans) for x in page]
@@ -57,7 +60,7 @@ def signed(t):
 
 
 def main(out, a=FROM, b=TO):
-    mints = logs(POOL, [MINT, topic(NFT[2:])], a, b, 40_000)
+    mints = logs(POOL, [MINT, topic(NFT[2:])], a, b)
     # a rough floor to save requests (USDC is token0, WETH token1); replay.py applies the real one
     big = [m for m in mints if word(m["data"], 2) / 1e6 + word(m["data"], 3) / 1e18 * 1400 >= 5000]
     time_of = {m["transactionHash"]: int(m["blockTimestamp"], 16) for m in big}
@@ -80,8 +83,8 @@ def main(out, a=FROM, b=TO):
                 }
     print(len(positions), "of them new positions", flush=True)
     ids = list(positions)
-    for k in range(0, len(ids), 200):
-        for e in logs(NFT, [list(EVENTS), [topic(hex(i)[2:]) for i in ids[k : k + 200]]], a, b, 330_000):
+    for k in range(0, len(ids), 500):
+        for e in logs(NFT, [list(EVENTS), [topic(hex(i)[2:]) for i in ids[k : k + 500]]], a, b):
             positions[int(e["topics"][1], 16)].setdefault("ev", []).append({
                 "k": EVENTS[e["topics"][0]], "b": int(e["blockNumber"], 16), "t": int(e["blockTimestamp"], 16),
                 "tx": e["transactionHash"], "d": [str(word(e["data"], i)) for i in range(3)],

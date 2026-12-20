@@ -45,7 +45,6 @@ contract AutopilotHandler is AutopilotFixture {
     uint256 lastRun;
 
     /// @notice Owners that took their balances in the PoolManager out (cashOut): their waiting rules may hold less
-    mapping(address owner => bool) public cashedOut;
 
     /// @notice Each owner's value (wallet, PoolManager balances, payouts held, positions) may fall in a run by no more
     /// than the protocol's fee, the gas paid and the swap's slippage on what the run moved
@@ -137,8 +136,7 @@ contract AutopilotHandler is AutopilotFixture {
         _open(who, eth, 75_600, 76_440, liq, c);
     }
 
-    /// @notice An owner takes their own balances in the PoolManager out: rules waiting in them may now hold less, and
-    /// must still come back with what is left.
+    /// @notice An owner takes their own balances in the PoolManager out, all but what live rules wait with.
     function cashOut(uint256 actorSeed) external {
         calls["cashOut"]++;
         address who = actorSeed % 2 == 0 ? alice : bob;
@@ -147,9 +145,16 @@ contract AutopilotHandler is AutopilotFixture {
         (uint160(Currency.unwrap(c0)), uint160(Currency.unwrap(c1)), uint160(Currency.unwrap(c2)));
         vm.prank(who);
         pilot.cashOut(cs, who);
-        cashedOut[who] = true;
+        // only what the owner's live rules wait with stays
+        uint256[3] memory waits;
+        uint256[] memory ids = pilot.ids(0, pilot.count());
+        for (uint256 i; i < ids.length; ++i) {
+            if (pilot.ruleOf(ids[i]).owner != who) continue;
+            IAutopilot.Plan memory plan = pilot.planOf(ids[i]);
+            (waits[0], waits[1]) = (waits[0] + plan.held0, waits[1] + plan.held1); // all in the c0 / c1 pool
+        }
         for (uint256 i; i < 3; ++i) {
-            if (poolManager.balanceOf(who, cs[i]) != 0) _break("cashOut left a balance");
+            if (poolManager.balanceOf(who, cs[i]) != waits[i]) _break("cashOut paid too much or too little");
         }
     }
 
@@ -298,6 +303,8 @@ contract AutopilotHandler is AutopilotFixture {
 
     function _run(uint256 id, bool upper, address payTo) internal {
         lastRun = id;
+        IAutopilot.Rule memory rule = pilot.ruleOf(id);
+        uint8 actions = book.decode(upper ? rule.upper : rule.lower).actions;
         uint256 before = _paid(payTo);
         uint256[3] memory had = _values();
         vm.recordLogs();
@@ -306,6 +313,9 @@ contract AutopilotHandler is AutopilotFixture {
             runnerPaidUsd += _paid(payTo) - before;
             _checkValues(had);
         } catch (bytes memory why) {
+            // a side that only moves fees can find none yet
+            bool onlyFees = actions & (OrderState.ACT_REMOVE | OrderState.ACT_MOVE) == 0;
+            if (onlyFees && bytes4(why) == Steps.NothingToMove.selector) return;
             _allowed(why, false);
         }
     }
@@ -379,8 +389,7 @@ contract AutopilotHandler is AutopilotFixture {
         bytes4 w = bytes4(why);
         if (
             w == Steps.SlippageLimit.selector || w == IAutopilot.NotWorthIt.selector
-                || w == Steps.NothingToMove.selector || w == IRuleBook.PriceMoved.selector
-                || w == IRuleBook.NoPrice.selector
+                || w == IRuleBook.PriceMoved.selector
                 || (group && (w == IAutopilot.NothingRan.selector || w == IAutopilot.BadGroup.selector))
         ) return;
         if (bytes(broken).length == 0) (oddError, lastId) = (w, lastRun);

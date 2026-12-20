@@ -127,7 +127,7 @@ contract FairnessTest is AutopilotFixture {
         IAutopilot.Config memory c = _config(_moveAt(1000, false, false, false), 0);
         c.legs = 2;
         c.parkId = big;
-        c.awayLower = _moveAt(1000, false, false, false);
+        c.awayUpper = _moveAt(1200, false, false, false); // back on a rise: a way back below the way out is refused for anyone
         _attachFails(helper, small, c);
         assertEq(_liq(big), 10 * L);
 
@@ -139,20 +139,14 @@ contract FairnessTest is AutopilotFixture {
         assertTrue(_hasRule(small));
     }
 
-    /// @dev What the helper is allowed stays allowed: a rule about the small position alone.
-    function test_aHelperOfOnePosition_canSetARuleOnThatOne() public {
+    /// @dev Nor set one on the small position alone: it would go on acting after the approval was taken back.
+    function test_aHelperOfOnePosition_cannotSetARuleOnThatOne() public {
         address helper = makeAddr("helper");
         uint256 small = _plain(alice, home, -240, 240, L);
         vm.startPrank(alice);
         nft.setApprovalForAll(address(pilot), true);
         nft.approve(helper, small);
         vm.stopPrank();
-        bytes memory data = abi.encode(_config(_exitAt(-300, false, false), 0));
-        vm.prank(helper);
-        INotifier(address(positionManager)).subscribe(small, address(pilot), data);
-        _go(home, -400);
-        uint256 before = c0.balanceOf(alice);
-        pilot.run(small, false, helper);
-        assertGt(c0.balanceOf(alice), before, "the money goes to the owner");
+        _attachFails(helper, small, _config(_exitAt(-300, false, false), 0));
     }
 }

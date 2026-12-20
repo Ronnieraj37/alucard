@@ -7,13 +7,11 @@ import {PoolKey} from "@uniswap/v4-core/src/types/PoolKey.sol";
 import {Currency, CurrencyLibrary} from "@uniswap/v4-core/src/types/Currency.sol";
 import {BalanceDelta} from "@uniswap/v4-core/src/types/BalanceDelta.sol";
 import {TransientStateLibrary} from "@uniswap/v4-core/src/libraries/TransientStateLibrary.sol";
-import {FullMath} from "@uniswap/v4-core/src/libraries/FullMath.sol";
 import {IPositionManager} from "@uniswap/v4-periphery/src/interfaces/IPositionManager.sol";
 import {ISubscriber} from "@uniswap/v4-periphery/src/interfaces/ISubscriber.sol";
 import {INotifier} from "@uniswap/v4-periphery/src/interfaces/INotifier.sol";
 import {PositionInfo} from "@uniswap/v4-periphery/src/libraries/PositionInfoLibrary.sol";
 import {IERC721} from "@openzeppelin/contracts/token/ERC721/IERC721.sol";
-import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
 import {IAutopilot} from "./interfaces/IAutopilot.sol";
 import {IRuleBook} from "./interfaces/IRuleBook.sol";
@@ -35,8 +33,8 @@ import {Steps} from "./libraries/Steps.sol";
 /// NFT the owner also holds and approved, or waiting in plain tokens, kept inside the PoolManager in the owner's name.
 ///
 /// What a run costs its owner: the protocol's fee, and the run's gas to whoever runs it, up to the limit the owner signed.
-/// The fee is EXIT_FEE_BPS of what an exit takes out, FEE_BPS of what moves to another range or pool, FEES_FEE_BPS of the
-/// fees when only fees are moved, and never over FEE_CAP. All of it is taken from what the run moves and fixed in the code.
+/// The fee is EXIT_FEE_BPS of what an exit or a move to plain tokens takes out, FEE_BPS of what goes into another range or
+/// pool, FEES_FEE_BPS of the fees when only fees are moved, and never over FEE_CAP. All of it is taken from what the run moves and fixed in the code.
 contract Autopilot is IAutopilot, ReentrancyLock, ISubscriber, IUnlockCallback {
     using CurrencyLibrary for Currency;
     using OrderState for OrderState.Side;
@@ -59,7 +57,6 @@ contract Autopilot is IAutopilot, ReentrancyLock, ISubscriber, IUnlockCallback {
     uint256 public constant MIN_GAP = 60;
     /// @inheritdoc IAutopilot
     uint8 public constant MAX_SLIPPAGE = 100; // ~10%, in steps of 10 ticks
-    uint256 internal constant PAYOUT_GAS = 30_000; // for sending ETH: enough for a smart wallet's receive
 
     /// @inheritdoc IAutopilot
     uint8 public constant LEGS_ONE = 0;
@@ -108,10 +105,13 @@ contract Autopilot is IAutopilot, ReentrancyLock, ISubscriber, IUnlockCallback {
     mapping(uint256 id => uint256) internal _at; // its place in _ids, from 1
     /// @inheritdoc IAutopilot
     mapping(address owner => mapping(Currency currency => uint256)) public owed;
+    /// @dev What an owner's live rules wait with, of their balance in the PoolManager.
+    mapping(address owner => mapping(Currency currency => uint256)) internal _waiting;
 
     uint256 transient _adopting; // the rule a new position takes over (see `_adopt`)
     uint256 transient _newId;
-    int128 transient _fee0; // fees Uniswap reported for the withdrawal in progress
+    uint256 transient _taking; // the position a run is taking out of
+    int128 transient _fee0; // fees Uniswap reported for that withdrawal
     int128 transient _fee1;
 
     constructor(IPositionManager _positionManager, IRuleBook _book, address _treasury, uint256 _minPosition) {
@@ -154,21 +154,21 @@ contract Autopilot is IAutopilot, ReentrancyLock, ISubscriber, IUnlockCallback {
     /// @inheritdoc ISubscriber
     /// @dev The position was burned: its rule ends (a run that follows the price burns the old position itself).
     function notifyBurn(uint256 id, address, PositionInfo, uint256, BalanceDelta fees) external onlyPositionManager {
-        if (_locked) (_fee0, _fee1) = (fees.amount0(), fees.amount1());
+        if (_taking == id) (_fee0, _fee1) = (fees.amount0(), fees.amount1());
         else _end(id);
     }
 
     /// @inheritdoc ISubscriber
     /// @dev Liquidity was added or taken out, which collects the fees. Never reverts: the owner can always do it.
     function notifyModifyLiquidity(uint256 id, int256, BalanceDelta fees) external onlyPositionManager {
-        if (_locked) (_fee0, _fee1) = (fees.amount0(), fees.amount1());
+        if (_taking == id) (_fee0, _fee1) = (fees.amount0(), fees.amount1());
         else if (_rules[id].owner != address(0)) _rules[id].feesSince = uint32(block.timestamp);
     }
 
     /// @inheritdoc IAutopilot
     function setRule(uint256 id, bytes memory data) external lock {
         if (msg.sender != _ownerOf(id)) revert NotOwner();
-        if (!_subscribed(id)) revert NotSubscribed();
+        if (address(INotifier(address(positionManager)).subscriber(id)) != address(this)) revert NotSubscribed();
         if (_plans[id].away) revert WhileAway();
         _end(id);
         _set(id, msg.sender, data);
@@ -176,19 +176,10 @@ contract Autopilot is IAutopilot, ReentrancyLock, ISubscriber, IUnlockCallback {
 
     function _set(uint256 id, address owner, bytes memory data) internal {
         Config memory config = abi.decode(data, (Config));
-        if (
-            config.slippage == 0 || config.slippage > MAX_SLIPPAGE || config.maxCostCents == 0
-                || config.legs > LEGS_PARK || (config.expiry != 0 && config.expiry <= block.timestamp)
-                || (config.condition != address(0) && config.condition.code.length == 0)
-        ) revert BadRule();
         if (_isParking(id, owner)) revert InUse();
 
         (PoolKey memory key, PositionInfo info) = positionManager.getPoolAndPositionInfo(id);
         uint24 pool = book.registerPool(key);
-        // small positions are refused: running them would cost more than it is worth to anyone
-        uint128 liq = positionManager.getPositionLiquidity(id);
-        if (book.worth(key, info.tickLower(), info.tickUpper(), liq) < minPosition) revert TooSmall();
-
         Rule memory rule;
         rule.owner = owner;
         rule.pool = pool;
@@ -206,30 +197,14 @@ contract Autopilot is IAutopilot, ReentrancyLock, ISubscriber, IUnlockCallback {
             (key,) = positionManager.getPoolAndPositionInfo(config.parkId);
             other = book.registerPool(key);
             parkedFor[config.parkId] = id;
-        } else if (config.parkId != 0) {
-            revert BadRule();
         }
         // the rule is valid, and everything its runs will need is in place now: a rule that can never run is worse than
         // none (the owner would think they are covered)
-        Steps.checkNeeds(
-            _tools(),
-            owner,
-            id,
-            pool,
-            other,
-            config.legs,
-            config.parkId,
-            [config.lower, config.upper, config.awayLower, config.awayUpper]
-        );
+        Steps.checkNeeds(_tools(), owner, id, pool, other, minPosition, config);
         if (config.legs != LEGS_ONE) {
             _plans[id] = Plan(config.parkId, config.awayLower, config.awayUpper, 0, 0, other, false);
         }
 
-        // following the price mints new positions, which no approval of a single position can cover
-        if (
-            (_follows(OrderState.decodeSide(config.lower)) || _follows(OrderState.decodeSide(config.upper)))
-                && !_approvedForAll(owner)
-        ) revert NotApproved();
         (rule.lower, rule.upper) = book.start(pool, config.lower, config.upper, info.tickLower(), info.tickUpper());
         _rules[id] = rule;
         _ids.push(id);
@@ -248,7 +223,10 @@ contract Autopilot is IAutopilot, ReentrancyLock, ISubscriber, IUnlockCallback {
         if (owner == address(0)) return;
         uint256 parkId = _plans[id].parkId;
         if (parkId != 0 && parkedFor[parkId] == id) delete parkedFor[parkId];
-        if (_rules[id].legs != LEGS_ONE) delete _plans[id];
+        if (_rules[id].legs != LEGS_ONE) {
+            Steps.free(_waiting[owner], book.poolKeyAt(_rules[id].pool), _plans[id]);
+            delete _plans[id];
+        }
         delete _rules[id];
         uint256 at = _at[id];
         uint256 last = _ids[_ids.length - 1];
@@ -326,21 +304,19 @@ contract Autopilot is IAutopilot, ReentrancyLock, ISubscriber, IUnlockCallback {
                     Steps.putIn(_tools(), job.key, job.live, job.amount0, job.amount1, job.rule.slippage);
             }
         }
+        _finish(job);
+    }
+
+    /// @dev Book the run, at the price it left, and send the owner what is left.
+    function _finish(Job memory job) internal {
         _afterRun(job);
         _send(job.key.currency0, job.rule.owner, job.amount0 + job.fees0);
         _send(job.key.currency1, job.rule.owner, job.amount1 + job.fees1);
     }
 
-    /// @dev One member of a group: what it sells, and what it gets as it is.
-    struct Part {
-        address owner;
-        uint256 sells;
-        uint256 gets0;
-        uint256 gets1;
-    }
-
     function _together(uint256[] memory group, bool upper, address payTo) internal {
-        Part[] memory parts = new Part[](group.length);
+        Job[] memory jobs = new Job[](group.length);
+        uint256[] memory sells = new uint256[](group.length);
         uint256 n;
         uint256 total;
         PoolKey memory key;
@@ -349,6 +325,9 @@ contract Autopilot is IAutopilot, ReentrancyLock, ISubscriber, IUnlockCallback {
         uint160 limit;
         for (uint256 i; i < group.length; ++i) {
             if (whyNot(group[i], upper) != 0) continue;
+            for (uint256 j; j < n; ++j) {
+                if (jobs[j].id == group[i]) revert BadGroup();
+            }
             Job memory job = _load(group[i], upper, payTo);
             uint8 actions = job.side.actions;
             if (actions & OrderState.ACT_REMOVE == 0 || actions & (OrderState.ACT_ADD | OrderState.ACT_MOVE) != 0) {
@@ -358,41 +337,31 @@ contract Autopilot is IAutopilot, ReentrancyLock, ISubscriber, IUnlockCallback {
             else if (job.rule.pool != pool) revert BadGroup();
             _takeOut(job);
             _charge(job, IPrices.Run.Member, group.length);
-            Part memory part = parts[n++];
-            part.owner = job.rule.owner;
-            (part.gets0, part.gets1) = (job.amount0 + job.fees0, job.amount1 + job.fees1);
-            uint256 sells = actions & OrderState.ACT_SWAP == 0 ? 0 : job.side.swapToToken1 ? job.amount0 : job.amount1;
-            if (sells > 0) {
-                bool dir = job.side.swapToToken1;
+            jobs[n] = job;
+            bool dir = job.side.swapToToken1;
+            uint256 amount = actions & OrderState.ACT_SWAP == 0 ? 0 : dir ? job.amount0 : job.amount1;
+            if (amount > 0) {
                 uint160 own = book.swapLimit(key, dir, job.rule.slippage);
                 if (total == 0) (zeroForOne, limit) = (dir, own);
                 else if (dir != zeroForOne) revert BadGroup();
                 else if (dir ? own > limit : own < limit) limit = own; // the strictest member's limit holds for all
-                part.sells = sells;
-                total += sells;
-                if (dir) part.gets0 -= sells;
-                else part.gets1 -= sells;
+                sells[n] = amount;
+                total += amount;
+                if (dir) job.amount0 = 0;
+                else job.amount1 = 0;
             }
-            _afterRun(job);
+            ++n;
         }
         if (n == 0) revert NothingRan();
         if (total > 0) {
-            uint256 got = Steps.sell(_tools(), key, zeroForOne, total, limit, 0);
-            // shares by size, counted along the members so they add up to exactly what the sale got: a member that
-            // sold nothing gets nothing of it, not even a rounding wei
-            uint256 sold;
-            uint256 paid;
+            uint256[] memory gets = Steps.sellTogether(_tools(), key, zeroForOne, sells, total, limit);
             for (uint256 i; i < n; ++i) {
-                sold += parts[i].sells;
-                uint256 upTo = FullMath.mulDiv(got, sold, total);
-                if (zeroForOne) parts[i].gets1 += upTo - paid;
-                else parts[i].gets0 += upTo - paid;
-                paid = upTo;
+                if (zeroForOne) jobs[i].amount1 += gets[i];
+                else jobs[i].amount0 += gets[i];
             }
         }
         for (uint256 i; i < n; ++i) {
-            _send(key.currency0, parts[i].owner, parts[i].gets0);
-            _send(key.currency1, parts[i].owner, parts[i].gets1);
+            _finish(jobs[i]);
         }
     }
 
@@ -418,13 +387,14 @@ contract Autopilot is IAutopilot, ReentrancyLock, ISubscriber, IUnlockCallback {
         uint256 b1 = c1.balanceOfSelf();
         uint8 actions = job.side.actions;
         if (job.live == 0) {
-            Steps.release(poolManager, job.rule.owner, c0, job.plan.held0, address(this));
-            Steps.release(poolManager, job.rule.owner, c1, job.plan.held1, address(this));
+            Steps.release(poolManager, _waiting[job.rule.owner], job.rule.owner, job.key, job.plan);
             (job.plan.held0, job.plan.held1) = (0, 0);
         } else {
             (_fee0, _fee1) = (0, 0);
             uint256 share = actions & OrderState.ACT_REMOVE != 0 ? job.side.removeBps : 0;
+            _taking = job.live;
             Steps.takeOut(positionManager, job.key, job.live, share, _follows(job.side));
+            _taking = 0;
         }
         job.amount0 = c0.balanceOfSelf() - b0;
         job.amount1 = c1.balanceOfSelf() - b1;
@@ -443,14 +413,14 @@ contract Autopilot is IAutopilot, ReentrancyLock, ISubscriber, IUnlockCallback {
         (Currency c0, Currency c1) = (job.key.currency0, job.key.currency1);
         uint256 value = book.valueOf(job.key, job.amount0 + job.fees0, job.amount1 + job.fees1);
         uint8 actions = job.side.actions;
-        (bool ok, uint256 cost) = prices.runCost(kind, _asks(job.side), members);
-        if (!ok) revert NoPrice();
+        // 0 without a price for gas: the owner's exit does not wait for the runner's refund
+        (, uint256 cost) = prices.runCost(kind, _asks(job.side), members);
         uint256 feeBps = EXIT_FEE_BPS;
         if (actions & OrderState.ACT_MOVE == 0 && (actions & OrderState.ACT_REMOVE == 0 || job.side.removeBps == 0)) {
             // only fees are moved: wait until there are enough of them
             if (cost * BPS > value * FEES_COST_BPS) revert NotWorthIt();
             feeBps = FEES_FEE_BPS;
-        } else if (actions & (OrderState.ACT_MOVE | OrderState.ACT_ADD) != 0) {
+        } else if (actions & (OrderState.ACT_MOVE | OrderState.ACT_ADD) != 0 && (job.rule.legs != LEGS_WAIT || job.plan.away)) {
             feeBps = FEE_BPS;
         }
         uint256 fee = _min(value * feeBps / BPS, FEE_CAP);
@@ -466,15 +436,12 @@ contract Autopilot is IAutopilot, ReentrancyLock, ISubscriber, IUnlockCallback {
         internal
         returns (uint256, uint256)
     {
-        uint256 toUs = FullMath.mulDiv(w + x, fee, value);
-        uint256 toRunner = FullMath.mulDiv(w + x, cost, value);
-        uint256 both = toUs + toRunner;
-        if (both == 0) return (w, x);
+        uint256 toUs;
+        uint256 toRunner;
+        (w, x, toUs, toRunner) = Steps.cut(w, x, fee, cost, value);
         earned[c] += toUs;
         _send(c, payTo, toRunner);
-        uint256 fromX = FullMath.mulDiv(both, x, w + x);
-        uint256 fromW = _min(both - fromX, w);
-        return (w - fromW, x - (both - fromW));
+        return (w, x);
     }
 
     /// @dev Sell all of one token within the owner's slippage, or wait.
@@ -526,8 +493,8 @@ contract Autopilot is IAutopilot, ReentrancyLock, ISubscriber, IUnlockCallback {
         uint256 amount0 = job.amount0;
         uint256 amount1 = job.amount1;
         if (target == 0) {
-            plan.held0 = Steps.hold(poolManager, job.rule.owner, to.currency0, amount0);
-            plan.held1 = Steps.hold(poolManager, job.rule.owner, to.currency1, amount1);
+            (plan.held0, plan.held1) =
+                Steps.hold(poolManager, _waiting[job.rule.owner], job.rule.owner, to, amount0, amount1);
             (amount0, amount1) = (0, 0);
         } else {
             if (job.rule.pool != from) {
@@ -546,12 +513,9 @@ contract Autopilot is IAutopilot, ReentrancyLock, ISubscriber, IUnlockCallback {
         (job.rule.lower, job.rule.upper) = book.start(job.rule.pool, lo, up, low, high);
         job.rule.feesSince = uint32(block.timestamp);
         (job.rule.armedLower, job.rule.armedUpper) = (0, 0);
-        if (_bothOff(job.rule.lower, job.rule.upper)) {
-            _end(job.id); // all its runs are used up: the money stays where it is, in the owner's name
-        } else {
-            _rules[job.id] = job.rule;
-            _plans[job.id] = plan;
-        }
+        (_rules[job.id], _plans[job.id]) = (job.rule, plan);
+        // all its runs are used up: the money stays where it is, in the owner's name
+        if (OrderState.bothOff(job.rule.lower, job.rule.upper)) _end(job.id);
         _send(to.currency0, job.rule.owner, amount0);
         _send(to.currency1, job.rule.owner, amount1);
     }
@@ -561,15 +525,16 @@ contract Autopilot is IAutopilot, ReentrancyLock, ISubscriber, IUnlockCallback {
         // `rule` holds the sides as they were, with the new range if the run opened one
         if (job.upper) job.rule.upper = book.afterRun(job.rule.pool, job.rule.upper, true);
         else job.rule.lower = book.afterRun(job.rule.pool, job.rule.lower, false);
-        if (_bothOff(job.rule.lower, job.rule.upper) || positionManager.getPositionLiquidity(job.live) == 0) {
+        if (OrderState.bothOff(job.rule.lower, job.rule.upper) || positionManager.getPositionLiquidity(job.live) == 0) {
             // a position the run just opened stays the owner's, without a rule
             _newId = 0;
             return _end(job.id);
         }
         Rule storage rule = _rules[job.id];
         (rule.lower, rule.upper, rule.feesSince) = (job.rule.lower, job.rule.upper, uint32(block.timestamp));
-        if (job.upper) rule.armedUpper = 0; // a repeating side waits its hold again
-        else rule.armedLower = 0;
+        // a repeating side waits its hold again, and both do on a new range
+        if (job.upper || _newId != 0) rule.armedUpper = 0;
+        if (!job.upper || _newId != 0) rule.armedLower = 0;
     }
 
     /// @dev Move a rule from the position it burned to the one it opened.
@@ -598,10 +563,7 @@ contract Autopilot is IAutopilot, ReentrancyLock, ISubscriber, IUnlockCallback {
     }
 
     function _cashOut(uint256[] memory args, address to) internal {
-        address owner = address(uint160(args[0]));
-        for (uint256 i = 1; i < args.length; ++i) {
-            Steps.release(poolManager, owner, Currency.wrap(address(uint160(args[i]))), type(uint256).max, to);
-        }
+        Steps.cashOut(poolManager, _waiting[address(uint160(args[0]))], args, to);
     }
 
     // ---------------------------------------------------------------
@@ -625,20 +587,11 @@ contract Autopilot is IAutopilot, ReentrancyLock, ISubscriber, IUnlockCallback {
     /// @dev Send without ever blocking a run: what cannot be delivered is kept as `owed`.
     function _send(Currency c, address to, uint256 amount) internal {
         if (amount == 0) return;
-        bool ok;
-        if (c.isAddressZero()) {
-            uint256 g = PAYOUT_GAS;
-            assembly ("memory-safe") {
-                ok := call(g, to, amount, 0, 0, 0, 0)
-            }
-        } else {
-            bytes memory ret;
-            (ok, ret) = Currency.unwrap(c).call(abi.encodeCall(IERC20.transfer, (to, amount)));
-            ok = ok && (ret.length == 0 || (ret.length == 32 && abi.decode(ret, (uint256)) == 1));
+        try Steps.pay(poolManager, c, to, amount) {}
+        catch {
+            owed[to][c] += amount;
+            emit PayoutHeld(to, c, amount);
         }
-        if (ok) return;
-        owed[to][c] += amount;
-        emit PayoutHeld(to, c, amount);
     }
 
     // ---------------------------------------------------------------
@@ -678,27 +631,30 @@ contract Autopilot is IAutopilot, ReentrancyLock, ISubscriber, IUnlockCallback {
         if (rule.expiry != 0 && block.timestamp > rule.expiry) return Expired.selector;
         OrderState.Side memory side = OrderState.decodeSide(upper ? rule.upper : rule.lower);
         if (side.checker == OrderState.CHECK_OFF) return SideOff.selector;
-        // the position must still be the owner's and still be subscribed here: Uniswap tells us when that ends, and
-        // this does not rely on it
-        if (_ownerOf(id) != rule.owner || !_subscribed(id)) return OwnerChanged.selector;
-        if (!_approved(rule.owner, id) || (_follows(side) && !_approvedForAll(rule.owner))) {
-            return NotApproved.selector;
-        }
-        if (rule.legs == LEGS_PARK) {
-            uint256 parkId = _plans[id].parkId;
-            if (_ownerOf(parkId) != rule.owner) return OwnerChanged.selector;
-            if (!_approved(rule.owner, parkId)) return NotApproved.selector;
-        }
-        if (block.timestamp < uint256(side.lastRun) + MIN_GAP) return TooSoon.selector;
+        // the second position matters only to a side that uses it: whoever may touch that one cannot hold up an exit here
+        uint256 parkId = rule.legs == LEGS_PARK && (_plans[id].away || side.actions & OrderState.ACT_MOVE != 0)
+            ? _plans[id].parkId
+            : 0;
+        if (parkId != 0 && parkedFor[parkId] != id) return OwnerChanged.selector; // another owner's rule claimed it since
+        bytes4 why = Steps.notReady(positionManager, rule.owner, id, parkId, _follows(side));
+        if (why != 0) return why;
+        IRuleBook.Look memory look = lookOf(id, upper);
+        if (
+            !(rule.legs == LEGS_WAIT && _plans[id].away) && positionManager.getPositionLiquidity(look.live) == 0
+        ) return Steps.NothingToMove.selector;
+        // a side that follows the price also waits after the other one did: its range is new too
+        if (
+            block.timestamp < uint256(side.lastRun) + MIN_GAP
+                || (_follows(side) && block.timestamp < uint256(rule.feesSince) + MIN_GAP)
+        ) return TooSoon.selector;
         if (side.holdMinutes != 0) {
             uint32 armed = upper ? rule.armedUpper : rule.armedLower;
             if (armed == 0 || block.timestamp < uint256(armed) + uint256(side.holdMinutes) * 60) {
                 return NotHeldLongEnough.selector;
             }
         }
-        (bool near,) = book.tickOf(rule.pool);
-        if (!near) return PriceMoved.selector;
-        return book.met(lookOf(id, upper)) ? bytes4(0) : ConditionNotMet.selector;
+        if (!Steps.priced(book, rule.pool, side.onlyTakesOut())) return PriceMoved.selector;
+        return book.met(look) ? bytes4(0) : ConditionNotMet.selector;
     }
 
     /// @inheritdoc IAutopilot
@@ -747,18 +703,6 @@ contract Autopilot is IAutopilot, ReentrancyLock, ISubscriber, IUnlockCallback {
         }
     }
 
-    function _subscribed(uint256 id) internal view returns (bool) {
-        return address(INotifier(address(positionManager)).subscriber(id)) == address(this);
-    }
-
-    function _approvedForAll(address owner) internal view returns (bool) {
-        return IERC721(address(positionManager)).isApprovedForAll(owner, address(this));
-    }
-
-    function _approved(address owner, uint256 id) internal view returns (bool) {
-        return IERC721(address(positionManager)).getApproved(id) == address(this) || _approvedForAll(owner);
-    }
-
     /// @dev The position the money will be in after this run (0 = waiting, or a new one named by `Followed`).
     function _liveAfter(Job memory job) internal pure returns (uint256) {
         if (job.side.actions & OrderState.ACT_MOVE == 0) return job.live;
@@ -768,10 +712,6 @@ contract Autopilot is IAutopilot, ReentrancyLock, ISubscriber, IUnlockCallback {
     /// @dev A side that follows the price: takes everything out and opens a new range around it.
     function _follows(OrderState.Side memory side) internal pure returns (bool) {
         return side.actions & OrderState.ACT_ADD != 0 && side.addMode == OrderState.ADD_CENTERED;
-    }
-
-    function _bothOff(uint256 lower, uint256 upper) internal pure returns (bool) {
-        return (lower >> 24) & 0x3F == OrderState.CHECK_OFF && (upper >> 24) & 0x3F == OrderState.CHECK_OFF;
     }
 
     function _amountOf(Job memory job, Currency c) internal pure returns (uint256) {

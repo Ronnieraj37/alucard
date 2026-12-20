@@ -35,9 +35,12 @@ export default function Positions() {
     }, "Sent to your wallet");
 
   const withRule = data?.positions.filter((p) => p.rule) ?? [];
-  // closed by a strategy and not open any more: otherwise a position whose stop ran would simply be missing here
+  // closed by a plan and not open any more: otherwise a position whose stop ran would simply be missing here
   const finished = useFinished(owner).data?.filter((f) => data && ![...data.positions, ...data.others].some((p) => p.id === f.id)) ?? [];
-  const without = data?.positions.filter((p) => !p.rule) ?? [];
+  // the second position of a plan that was taken off holds about nothing: it is named at the end, not shown as a position
+  const isEmpty = (p: Position) => !p.rule && p.usd !== null && p.usd < 0.01;
+  const without = data?.positions.filter((p) => !p.rule && !isEmpty(p)) ?? [];
+  const others = [...(data?.others ?? []), ...(data?.positions.filter(isEmpty).map((p) => ({ id: p.id, why: "holds less than a cent, left from a plan. You can ignore it." })) ?? [])];
 
   return (
     <div className="mx-auto flex max-w-[760px] flex-col gap-4 px-4 py-8">
@@ -88,7 +91,7 @@ export default function Positions() {
           </button>
         </Empty>
       )}
-      {data && data.positions.length === 0 && data.others.length === 0 && (
+      {data && !withRule.length && !without.length && !data.others.length && (
         <Empty text="No open Uniswap v4 positions in this wallet.">
           <Link href="/pool/new" className="btn btn-dark !rounded-full">
             <Plus className="h-4 w-4" /> New position
@@ -98,7 +101,7 @@ export default function Positions() {
 
       {!!withRule.length && (
         <section>
-          <div className="mb-2 text-[12.5px] font-medium text-[var(--muted)]">With a strategy</div>
+          <div className="mb-2 text-[12.5px] font-medium text-[var(--muted)]">With a plan</div>
           <div className="list">
             {withRule.map((p) => (
               <Row key={String(p.id)} p={p} as={viewAs} />
@@ -108,7 +111,7 @@ export default function Positions() {
       )}
       {!!without.length && (
         <section>
-          <div className="mb-2 text-[12.5px] font-medium text-[var(--muted)]">Without a strategy: open one to add it</div>
+          <div className="mb-2 text-[12.5px] font-medium text-[var(--muted)]">Without a plan. Select one to add it</div>
           <div className="list">
             {without.map((p) => (
               <Row key={String(p.id)} p={p} as={viewAs} />
@@ -118,7 +121,7 @@ export default function Positions() {
       )}
       {!!finished.length && (
         <section>
-          <div className="mb-2 text-[12.5px] font-medium text-[var(--muted)]">Closed by a strategy</div>
+          <div className="mb-2 text-[12.5px] font-medium text-[var(--muted)]">Closed by a plan</div>
           <div className="list">
             {finished.slice(0, 5).map((f) => (
               <Link key={String(f.id)} href={`/pool/${f.id}`}>
@@ -136,13 +139,13 @@ export default function Positions() {
           </div>
         </section>
       )}
-      {!!data?.others.length && (
+      {!!others.length && (
         <details className="text-[12.5px] text-[var(--muted)]">
           <summary className="cursor-pointer">
-            {data.others.length} more position{data.others.length > 1 ? "s" : ""} that strategies do not support yet
+            {others.length} more position{others.length > 1 ? "s" : ""}, empty or not supported by plans yet
           </summary>
           <ul className="mt-2 flex flex-col gap-1">
-            {data.others.map((o) => (
+            {others.map((o) => (
               <li key={String(o.id)}>
                 #{String(o.id)}: {o.why}
               </li>
@@ -168,7 +171,7 @@ function ById() {
         if (ok) router.push(`/pool/${id.trim()}`);
       }}
     >
-      <label htmlFor="by-id">Missing one? Open it by its number:</label>
+      <label htmlFor="by-id">Missing one? Open it by its ID:</label>
       <input id="by-id" className="input !w-28 !py-1.5" inputMode="numeric" placeholder="e.g. 43143" value={id} onChange={(e) => setId(e.target.value)} />
       <button className="btn btn-light !p-2" disabled={!ok} aria-label="Open this position">
         <Search className="h-3.5 w-3.5" />

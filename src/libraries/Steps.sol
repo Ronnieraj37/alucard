@@ -7,14 +7,18 @@ import {PoolIdLibrary} from "@uniswap/v4-core/src/types/PoolId.sol";
 import {Currency, CurrencyLibrary} from "@uniswap/v4-core/src/types/Currency.sol";
 import {BalanceDelta} from "@uniswap/v4-core/src/types/BalanceDelta.sol";
 import {SwapParams} from "@uniswap/v4-core/src/types/PoolOperation.sol";
+import {FullMath} from "@uniswap/v4-core/src/libraries/FullMath.sol";
 import {TickMath} from "@uniswap/v4-core/src/libraries/TickMath.sol";
 import {StateLibrary} from "@uniswap/v4-core/src/libraries/StateLibrary.sol";
 import {TransientStateLibrary} from "@uniswap/v4-core/src/libraries/TransientStateLibrary.sol";
 import {IPositionManager} from "@uniswap/v4-periphery/src/interfaces/IPositionManager.sol";
+import {INotifier} from "@uniswap/v4-periphery/src/interfaces/INotifier.sol";
 import {PositionInfo} from "@uniswap/v4-periphery/src/libraries/PositionInfoLibrary.sol";
 import {Actions} from "@uniswap/v4-periphery/src/libraries/Actions.sol";
 
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {IERC721} from "@openzeppelin/contracts/token/ERC721/IERC721.sol";
+import {IAutopilot} from "../interfaces/IAutopilot.sol";
 import {IRuleBook} from "../interfaces/IRuleBook.sol";
 import {OrderState} from "./OrderState.sol";
 import {MixPlanner} from "./MixPlanner.sol";
@@ -29,11 +33,16 @@ library Steps {
     using StateLibrary for IPoolManager;
     using TransientStateLibrary for IPoolManager;
 
+    uint8 internal constant MAX_SLIPPAGE = 100; // as Autopilot's
+    uint256 internal constant PAYOUT_GAS = 30_000; // for sending ETH: enough for a smart wallet's receive
+
     error SlippageLimit();
     error NothingToMove();
     error NotApproved();
     error NotClean();
     error BadSide();
+    error FeesNotCollected();
+    error NotPaid();
 
     struct Tools {
         IPoolManager pm;
@@ -82,6 +91,15 @@ library Steps {
         return (key.currency0.balanceOfSelf() - b0, key.currency1.balanceOfSelf() - b1);
     }
 
+    /// @notice How a swap turns (h0, h1) into the mix a range needs, as `putIn` and `open` plan it (RuleBook.mixFor).
+    function mixFor(IPoolManager pm, PoolKey memory key, int24 low, int24 high, uint256 h0, uint256 h1)
+        external
+        view
+        returns (bool zeroForOne, uint256 amountIn, uint160 stopAt)
+    {
+        return MixPlanner.plan(pm, key, low, high, h0, h1);
+    }
+
     /// @notice Open a new position around the price, `below` to `above` tick spacings wide, minted to `owner`. Returns
     /// it, its range, and what did not fit.
     function open(
@@ -106,7 +124,7 @@ library Steps {
 
     /// @notice Sell all of `amount`, or revert. It stops at `limit`, or at the owner's `slippage` when `limit` is 0.
     function sell(Tools memory t, PoolKey memory key, bool zeroForOne, uint256 amount, uint160 limit, uint8 slippage)
-        external
+        public
         returns (uint256 got)
     {
         if (limit == 0) limit = t.book.swapLimit(key, zeroForOne, slippage);
@@ -115,21 +133,111 @@ library Steps {
         if (spent < amount) revert SlippageLimit();
     }
 
-    /// @notice Put tokens into the PoolManager as the owner's own balance (a rule waits in them). Only when this
-    /// contract may bring them back.
-    function hold(IPoolManager pm, address owner, Currency c, uint256 amount) external returns (uint128) {
-        if (amount == 0) return 0;
-        if (!pm.isOperator(owner, address(this)) && pm.allowance(owner, address(this), c.toId()) < amount) {
+    /// @notice Sell what the members of a group sell, in one swap. Each gets its share by size, counted along the members
+    /// so they add up to exactly what the sale got: one that sold nothing gets nothing of it, not even a rounding wei.
+    function sellTogether(
+        Tools memory t,
+        PoolKey memory key,
+        bool zeroForOne,
+        uint256[] memory sells,
+        uint256 total,
+        uint160 limit
+    ) external returns (uint256[] memory gets) {
+        uint256 got = sell(t, key, zeroForOne, total, limit, 0);
+        // the runner chose the members, and code of theirs may have run since the price was checked: together they may
+        // not sell past the band (alone, each still may, within its owner's slippage)
+        t.book.checkPrice(key);
+        gets = new uint256[](sells.length);
+        uint256 sold;
+        uint256 paid;
+        for (uint256 i; i < sells.length; ++i) {
+            sold += sells[i];
+            uint256 upTo = FullMath.mulDiv(got, sold, total);
+            gets[i] = upTo - paid;
+            paid = upTo;
+        }
+    }
+
+    /// @notice Take the fee and the runner's gas, both in USD like `value`, out of `w` (what the actions use) and `x`
+    /// (fees that go to the owner as they are), in proportion.
+    function cut(uint256 w, uint256 x, uint256 fee, uint256 cost, uint256 value)
+        external
+        pure
+        returns (uint256, uint256, uint256 toUs, uint256 toRunner)
+    {
+        toUs = FullMath.mulDiv(w + x, fee, value);
+        toRunner = FullMath.mulDiv(w + x, cost, value);
+        uint256 both = toUs + toRunner;
+        if (both == 0) return (w, x, 0, 0);
+        uint256 fromX = FullMath.mulDiv(both, x, w + x);
+        uint256 fromW = both - fromX < w ? both - fromX : w;
+        return (w - fromW, x - (both - fromW), toUs, toRunner);
+    }
+
+    /// @notice Send `amount` to `to`, or revert. Someone paid in ETH gets to run code while the PoolManager is unlocked:
+    /// anything they leave open there would undo the whole run (and everyone else's in a group), so that is not a payment.
+    function pay(IPoolManager pm, Currency c, address to, uint256 amount) external {
+        uint256 open_ = pm.getNonzeroDeltaCount();
+        bool ok;
+        if (c.isAddressZero()) {
+            uint256 g = PAYOUT_GAS;
+            assembly ("memory-safe") {
+                ok := call(g, to, amount, 0, 0, 0, 0)
+            }
+        } else {
+            bytes memory ret;
+            (ok, ret) = Currency.unwrap(c).call(abi.encodeCall(IERC20.transfer, (to, amount)));
+            ok = ok && (ret.length == 0 || (ret.length == 32 && abi.decode(ret, (uint256)) == 1));
+        }
+        if (!ok || pm.getNonzeroDeltaCount() != open_) revert NotPaid();
+    }
+
+    /// @notice Put tokens into the PoolManager as the owner's own balance, and count them among the ones the owner's rules
+    /// are `waiting` with. Only when this contract may bring them back.
+    function hold(
+        IPoolManager pm,
+        mapping(Currency => uint256) storage waiting,
+        address owner,
+        PoolKey memory key,
+        uint256 amount0,
+        uint256 amount1
+    ) external returns (uint128, uint128) {
+        _hold(pm, waiting, owner, key.currency0, amount0);
+        _hold(pm, waiting, owner, key.currency1, amount1);
+        return (_cap(amount0), _cap(amount1));
+    }
+
+    function _hold(
+        IPoolManager pm,
+        mapping(Currency => uint256) storage waiting,
+        address owner,
+        Currency c,
+        uint256 amount
+    ) private {
+        if (amount == 0) return;
+        if (!pm.isOperator(owner, address(this)) && pm.allowance(owner, address(this), c.toId()) != type(uint256).max) {
             revert NotApproved();
         }
         _settle(pm, c, amount);
         pm.mint(owner, c.toId(), amount);
-        return _cap(amount);
+        waiting[c] += amount;
     }
 
-    /// @notice Take up to `amount` of an owner's balance in the PoolManager out again (they may have used some of it).
-    /// The PoolManager checks that the owner approved this contract for it.
-    function release(IPoolManager pm, address owner, Currency c, uint256 amount, address to) external {
+    /// @notice Take what a rule waits with out again, to this contract (the owner may have used some of it). The
+    /// PoolManager checks that the owner approved this contract for it.
+    function release(
+        IPoolManager pm,
+        mapping(Currency => uint256) storage waiting,
+        address owner,
+        PoolKey memory key,
+        IAutopilot.Plan memory plan
+    ) external {
+        free(waiting, key, plan);
+        _release(pm, owner, key.currency0, plan.held0, address(this));
+        _release(pm, owner, key.currency1, plan.held1, address(this));
+    }
+
+    function _release(IPoolManager pm, address owner, Currency c, uint256 amount, address to) private {
         uint256 has = pm.balanceOf(owner, c.toId());
         if (amount > has) amount = has;
         if (amount == 0) return;
@@ -137,44 +245,105 @@ library Steps {
         pm.take(c, to, amount);
     }
 
+    /// @notice Stop counting what a rule waits with: the owner may cash it out.
+    function free(mapping(Currency => uint256) storage waiting, PoolKey memory key, IAutopilot.Plan memory plan)
+        public
+    {
+        waiting[key.currency0] -= plan.held0;
+        waiting[key.currency1] -= plan.held1;
+    }
+
+    /// @notice Pay an owner their balance in the PoolManager, less what their live rules wait with: a rule would
+    /// otherwise come back with another rule's tokens.
+    /// @param args the owner, then the currencies
+    function cashOut(
+        IPoolManager pm,
+        mapping(Currency => uint256) storage waiting,
+        uint256[] memory args,
+        address to
+    ) external {
+        address owner = address(uint160(args[0]));
+        bool paid;
+        for (uint256 i = 1; i < args.length; ++i) {
+            Currency c = Currency.wrap(address(uint160(args[i])));
+            uint256 has = pm.balanceOf(owner, c.toId());
+            uint256 kept = waiting[c];
+            if (has <= kept) continue;
+            _release(pm, owner, c, has - kept, to);
+            paid = true;
+        }
+        // all of it waits for rules of the owner's (an expired one too, until the owner removes it)
+        if (!paid) revert NothingToMove();
+    }
+
     // ------------------------------------------------------------------ internal
 
     /// @notice Reverts unless a rule is valid (RuleBook.checkRule) and everything its runs need is in place when it is
     /// set (Autopilot, acting as itself):
     ///  - Autopilot is approved for the position, and for the second one if the rule has one (`legs` 2);
-    ///  - with a second position, nobody else is approved for the first one alone: they could attach this rule, which
-    ///    brings the second position's money into the one they control. Uniswap does not tell us who subscribed, but it
-    ///    keeps one approved address per position, so without another there it was the owner, or an operator for all;
+    ///  - nobody else is approved for the position alone, or for the second one: they could attach a rule themselves
+    ///    (Uniswap does not tell us who subscribed), and it would go on acting after the owner took that approval back.
+    ///    (Someone approved for all of an owner's positions can do anything with them, this included: that is the owner's.)
+    ///  - no other contract is subscribed to the second position: it could stop a run;
     ///  - a rule that waits in plain tokens (`legs` 1) may put each token a move can leave there in the PoolManager in
-    ///    the owner's name and bring it back;
+    ///    the owner's name and bring it back, each time: an allowance that runs out would strand the next move;
     ///  - the sides of a second position keep the fees with the money and do not read the fee rate: that position is
-    ///    not subscribed here, so Uniswap does not tell us its fees or when they were collected.
-    /// @param sides the home leg's lower and upper side, then the other leg's
+    ///    not subscribed here, so Uniswap does not tell us its fees or when they were collected;
+    ///  - a side that reads the fee rate starts on a position whose fees were collected: older ones would count as new. And
+    ///    the other side does not collect them more often than the rate can be measured;
+    ///  - a side that asks the owner's own condition contract has one;
+    ///  - a distance past the range's edge is a price that exists;
+    ///  - of a rule with two legs, the way out and the way back are not both true at one price (see _checkWays);
+    ///  - following the price mints new positions, which no approval of a single position can cover;
+    ///  - the position is worth `minPosition`: running a smaller one would cost more than it is worth to anyone.
     function checkNeeds(
         Tools memory t,
         address owner,
         uint256 id,
         uint24 home,
         uint24 away,
-        uint8 legs,
-        uint256 parkId,
-        uint256[4] memory sides
+        uint256 minPosition,
+        IAutopilot.Config memory config
     ) external view {
+        (uint8 legs, uint256 parkId) = (config.legs, config.parkId);
+        if (
+            config.slippage == 0 || config.slippage > MAX_SLIPPAGE || config.maxCostCents == 0 || legs > 2
+                || (legs != 2 && parkId != 0) || (config.expiry != 0 && config.expiry <= block.timestamp)
+        ) revert IAutopilot.BadRule();
+        uint256[4] memory sides = [config.lower, config.upper, config.awayLower, config.awayUpper];
         t.book.checkRule(home, away, legs, sides);
         if (!_approved(t.posm, owner, id) || (legs == 2 && !_approved(t.posm, owner, parkId))) revert NotApproved();
+        if (_othersMay(t.posm, id)) revert NotApproved();
         if (legs == 2) {
-            address other = IERC721(address(t.posm)).getApproved(id);
-            if (other != address(0) && other != address(this)) revert NotApproved();
-            for (uint256 i = 2; i < 4; ++i) {
-                OrderState.Side memory sd = OrderState.decodeSide(sides[i]);
-                bool apr = sd.checker == OrderState.CHECK_APR
-                    || (sd.combine != OrderState.COMBINE_NONE && sd.checker2 == OrderState.CHECK_APR);
+            if (_othersMay(t.posm, parkId)) revert NotApproved();
+            if (address(INotifier(address(t.posm)).subscriber(parkId)) != address(0)) revert BadSide();
+        }
+        (PoolKey memory key, PositionInfo info) = t.posm.getPoolAndPositionInfo(id);
+        uint128 liq = t.posm.getPositionLiquidity(id);
+        if (t.book.worth(key, info.tickLower(), info.tickUpper(), liq) < minPosition) revert IAutopilot.TooSmall();
+        _checkWays(t.posm, info, parkId, home, away, legs, sides);
+        bool asks;
+        for (uint256 i; i < 4; ++i) {
+            OrderState.Side memory sd = OrderState.decodeSide(sides[i]);
+            if (
+                sd.actions & OrderState.ACT_ADD != 0 && sd.addMode == OrderState.ADD_CENTERED
+                    && !IERC721(address(t.posm)).isApprovedForAll(owner, address(this))
+            ) revert NotApproved();
+            asks = asks || _reads(sd, OrderState.CHECK_EXTERNAL);
+            bool apr = _reads(sd, OrderState.CHECK_APR);
+            if (i < 2) {
+                if (!apr) continue;
+                (bool ok, uint256 old) =
+                    t.book.feeBps(address(t.posm), id, home, info.tickLower(), info.tickUpper());
+                if (!ok || old != 0) revert FeesNotCollected();
+                _checkOften(OrderState.decodeSide(sides[1 - i]), t.book.MIN_APR_TIME());
+            } else if (legs == 2) {
                 bool feesApart = sd.actions & OrderState.ACT_REMOVE != 0 && sd.actions & OrderState.ACT_KEEP_FEES == 0;
                 if (apr || feesApart) revert BadSide();
             }
         }
+        if (config.condition == address(0) ? asks : config.condition.code.length == 0) revert IAutopilot.BadRule();
         if (legs != 1 || t.pm.isOperator(owner, address(this))) return;
-        (PoolKey memory key,) = t.posm.getPoolAndPositionInfo(id);
         bool need0;
         bool need1;
         for (uint256 i; i < 2; ++i) {
@@ -185,9 +354,129 @@ library Steps {
             if (!swaps || sd.swapToToken1) need1 = true;
         }
         if (
-            (need0 && t.pm.allowance(owner, address(this), key.currency0.toId()) == 0)
-                || (need1 && t.pm.allowance(owner, address(this), key.currency1.toId()) == 0)
+            (need0 && t.pm.allowance(owner, address(this), key.currency0.toId()) != type(uint256).max)
+                || (need1 && t.pm.allowance(owner, address(this), key.currency1.toId()) != type(uint256).max)
         ) revert NotApproved();
+    }
+
+    /// @dev A side that runs on a timer and collects the fees each time must leave the other one time to measure their rate.
+    function _checkOften(OrderState.Side memory sd, uint256 minTime) private pure {
+        if (!sd.repeat || sd.actions & OrderState.ACT_MOVE != 0) return;
+        bool timerA = sd.checker == OrderState.CHECK_TIME && sd.combine != OrderState.COMBINE_AND;
+        bool timerB = sd.checker2 == OrderState.CHECK_TIME && sd.combine == OrderState.COMBINE_OR;
+        uint256 least = 2 * minTime / 60;
+        if ((timerA && uint24(sd.value) < least) || (timerB && uint24(sd.value2) < least)) revert BadSide();
+    }
+
+    /// @dev A price a side waits for, as a tick of a pool: the side is true on one side of it.
+    struct Level {
+        bool is_;
+        bool above; // true from the tick up (an upper side), else below it
+        uint24 pool;
+        int256 tick;
+    }
+
+    /// @dev Reverts (BadSide) when a distance past an edge is beyond every price, and when a rule's way out and way back
+    /// are both true at one price: anyone could then move the money back and forth, a fee and a swap each time, while the
+    /// price stands still. Ways with two joined conditions ("and") are not judged: both may never hold together.
+    function _checkWays(
+        IPositionManager posm,
+        PositionInfo info,
+        uint256 parkId,
+        uint24 home,
+        uint24 away,
+        uint8 legs,
+        uint256[4] memory sides
+    ) private view {
+        Level[2][4] memory levels;
+        for (uint256 i; i < 4; ++i) {
+            if (i == 2 && legs == 2) (, info) = posm.getPoolAndPositionInfo(parkId);
+            OrderState.Side memory sd = OrderState.decodeSide(sides[i]);
+            if (sd.checker == OrderState.CHECK_OFF) continue;
+            uint24 own = i < 2 ? home : away;
+            levels[i][0] = _level(sd.checker, sd.value, sd.checkPool, own, info, i % 2 == 1);
+            if (sd.combine != OrderState.COMBINE_NONE) {
+                levels[i][1] = _level(sd.checker2, sd.value2, sd.checkPool2, own, info, i % 2 == 1);
+            }
+            bool judged = sd.actions & OrderState.ACT_MOVE != 0 && sd.combine != OrderState.COMBINE_AND;
+            if (!judged) (levels[i][0].is_, levels[i][1].is_) = (false, false);
+        }
+        for (uint256 k; k < 16; ++k) {
+            (Level memory a, Level memory b) = (levels[k & 1][(k >> 1) & 1], levels[2 + ((k >> 2) & 1)][k >> 3]);
+            if (!a.is_ || !b.is_ || a.pool != b.pool) continue;
+            if (a.above == b.above || (a.above ? a.tick < b.tick : b.tick < a.tick)) revert BadSide();
+        }
+    }
+
+    function _level(uint8 checker, int24 value, uint24 pool, uint24 own, PositionInfo info, bool upper)
+        private
+        pure
+        returns (Level memory l)
+    {
+        l.above = upper;
+        l.pool = pool == 0 ? own : pool;
+        l.tick = value;
+        if (checker == OrderState.CHECK_EDGE) {
+            l.tick = upper ? int256(info.tickUpper()) + value : int256(info.tickLower()) - value;
+            if (l.tick <= int256(TickMath.MIN_TICK) + 1000 || l.tick >= int256(TickMath.MAX_TICK) - 1000) revert BadSide();
+        }
+        l.is_ = checker == OrderState.CHECK_EDGE || checker == OrderState.CHECK_TICK || checker == OrderState.CHECK_LINK;
+    }
+
+    /// @dev Whether a side has a condition of this kind.
+    function _reads(OrderState.Side memory sd, uint8 checker) internal pure returns (bool) {
+        return sd.checker == checker || (sd.combine != OrderState.COMBINE_NONE && sd.checker2 == checker);
+    }
+
+    /// @notice Why a run may not touch the position(s) it needs now, as an error's selector (0 = it may). They must still be
+    /// the owner's, approved, and the rule's one still subscribed here: Uniswap tells us when that ends, and this does not
+    /// rely on it.
+    /// @param parkId the second position, if this run uses it (else 0)
+    /// @param mints the run opens a new position, which no approval of a single one can cover
+    function notReady(IPositionManager posm, address owner, uint256 id, uint256 parkId, bool mints)
+        external
+        view
+        returns (bytes4)
+    {
+        if (_ownerOf(posm, id) != owner || _subscriber(posm, id) != address(this)) {
+            return IAutopilot.OwnerChanged.selector;
+        }
+        bool all = IERC721(address(posm)).isApprovedForAll(owner, address(this));
+        if (!all && (mints || IERC721(address(posm)).getApproved(id) != address(this))) return NotApproved.selector;
+        if (parkId == 0) return 0;
+        // a contract subscribed to the second one would run in the middle of ours, on the runner's gas
+        if (_ownerOf(posm, parkId) != owner || _subscriber(posm, parkId) != address(0)) {
+            return IAutopilot.OwnerChanged.selector;
+        }
+        return all || IERC721(address(posm)).getApproved(parkId) == address(this) ? bytes4(0) : NotApproved.selector;
+    }
+
+    /// @notice Whether a run may go by the price now: the pool is near Chainlink, or (`takesOut`, for a side that only takes
+    /// liquidity out) Chainlink has a price at all.
+    function priced(IRuleBook book, uint24 pool, bool takesOut) external view returns (bool ok) {
+        (ok,) = book.tickOf(pool);
+        if (ok || !takesOut) return ok;
+        PoolKey memory key = book.poolKeyAt(pool);
+        (ok,) = book.prices().pairTick(Currency.unwrap(key.currency0), Currency.unwrap(key.currency1));
+    }
+
+    /// @dev Zero for a position that does not exist, like a burned one.
+    function _ownerOf(IPositionManager posm, uint256 id) private view returns (address) {
+        try IERC721(address(posm)).ownerOf(id) returns (address owner) {
+            return owner;
+        } catch {
+            return address(0);
+        }
+    }
+
+    function _subscriber(IPositionManager posm, uint256 id) private view returns (address) {
+        return address(INotifier(address(posm)).subscriber(id));
+    }
+
+    /// @dev Whether someone other than Autopilot is approved for this one position.
+    function _othersMay(IPositionManager posm, uint256 id) internal view returns (bool) {
+        address other = IERC721(address(posm)).getApproved(id);
+        return other != address(0) && other != address(this);
     }
 
     function _approved(IPositionManager posm, address owner, uint256 id) internal view returns (bool) {

@@ -42,6 +42,8 @@ export const CHAIN_ID: ChainId = pick();
 export const CHAIN = CHAINS[CHAIN_ID].chain;
 export const DEPLOYMENT = DEPLOYED[CHAIN_ID];
 export const EXPLORER = CHAIN.blockExplorers?.default.url ?? "https://sepolia.etherscan.io";
+/** Where test ETH for network fees is free: lists of faucets, not one that may run dry. */
+export const GAS_FAUCETS = { 11155111: "https://ethereum.org/developers/docs/networks/#sepolia", 1301: "https://docs.unichain.org/docs/tools/faucets" } as const;
 export const explorerAddress = (a: string) => `${EXPLORER}/address/${a}`;
 export const explorerTx = (h: string) => `${EXPLORER}/tx/${h}`;
 

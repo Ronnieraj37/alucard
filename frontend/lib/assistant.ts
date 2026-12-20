@@ -207,6 +207,8 @@ const RULES_OF_THUMB = `Rules of thumb:
 - repeat with a price level steps the level stepPct further each run; set maxRuns for ladders. Do not repeat a full withdraw.
 - "apr" can only be used on one side. "convert" needs a "withdraw" before it.
 - Stop loss = withdraw 100 + convert to quote. Take profit = withdraw (+ convert to quote if they want stablecoins).
+- "readd" goes without "withdraw" and "collect": it puts the fees back by itself.
+- "withdraw" with repeat takes that % of what is left each time. A price to leave at and a price to come back at need a gap between them.
 - Only use what the user asked for. Never invent extra steps.
 - "note" and "question" are read by the user: plain words only. Say "if ETH falls" / "if ETH rises", "move into USDT/USDC",
   "come back"; never "lane", "down/up side", "park", "plan", "trigger", "readd" or field names.`;

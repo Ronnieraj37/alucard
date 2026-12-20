@@ -8,6 +8,8 @@ import {IPoolManager} from "@uniswap/v4-core/src/interfaces/IPoolManager.sol";
 import {PoolKey} from "@uniswap/v4-core/src/types/PoolKey.sol";
 import {PoolIdLibrary} from "@uniswap/v4-core/src/types/PoolId.sol";
 import {Currency} from "@uniswap/v4-core/src/types/Currency.sol";
+import {TickMath} from "@uniswap/v4-core/src/libraries/TickMath.sol";
+import {SqrtPriceMath} from "@uniswap/v4-core/src/libraries/SqrtPriceMath.sol";
 import {StateLibrary} from "@uniswap/v4-core/src/libraries/StateLibrary.sol";
 import {IPositionManager} from "@uniswap/v4-periphery/src/interfaces/IPositionManager.sol";
 import {AddressConstants} from "hookmate/constants/AddressConstants.sol";
@@ -124,7 +126,8 @@ contract DeployBase is Script {
         book = new RuleBook(pm, prices);
         Autopilot pilot = new Autopilot(posm, book, treasury, MIN_POSITION);
         Scanner scanner = new Scanner();
-        prices.transferOwnership(owner); // it can only add tokens; it accepts later
+        // it can list tokens and allow hooks (RuleBook.allowHook), and undo neither; until it accepts, the deployer still can
+        prices.transferOwnership(owner);
         for (uint256 i; i < list.length; ++i) {
             for (uint256 k = i + 1; k < list.length; ++k) {
                 _registerPools(list[i], list[k]);
@@ -182,9 +185,8 @@ contract DeployBase is Script {
     }
 
     /// @dev Register the pools of a and b in Uniswap's usual fee tiers that exist, have no hook, and hold at least
-    /// MIN_DEPTH_USD (default $100,000) within about 1% of their price: the liquidity at the price, over 100 ticks each
-    /// side (at least a tick spacing). A shallow pool moves a lot for little money: the app should not offer it at
-    /// first. Anyone can register any other pool of listed tokens later (RuleBook.registerPool).
+    /// MIN_DEPTH_USD (default $100,000) within 1% of their price, each way the less: the liquidity there now, as the
+    /// PoolManager would cross it. A shallow pool moves a lot for little money: the app should not offer it at first. Anyone can register any other pool of listed tokens later (RuleBook.registerPool).
     function _registerPools(Token memory a, Token memory b) internal {
         if (a.token == address(0) && b.token == tokens()[1].token) return; // ETH and WETH: the same price
         if (a.token == tokens()[1].token && b.token == address(0)) return;
@@ -196,9 +198,7 @@ contract DeployBase is Script {
             (uint160 p, int24 tick,,) = pm.getSlot0(key.toId());
             uint128 liq = pm.getLiquidity(key.toId());
             if (p == 0 || liq == 0) continue;
-            int24 low = (tick - 100) / spacings[i] * spacings[i] - spacings[i];
-            int24 high = (tick + 100) / spacings[i] * spacings[i] + spacings[i];
-            uint256 depth = book.worth(key, low, high, liq);
+            uint256 depth = _depth(key, tick, liq);
             if (depth < vm.envOr("MIN_DEPTH_USD", uint256(100_000)) * 1e8) {
                 console.log("  too shallow, not registered:", _name(t0, t1, fees[i]), depth / 1e8);
                 continue;
@@ -214,6 +214,32 @@ contract DeployBase is Script {
             vm.serializeAddress(name, "hooks", address(0));
             poolsJson = vm.serializeString("pools", name, vm.serializeUint(name, "poolIndex", index));
         }
+    }
+
+    /// @dev USD it takes to move the price 1% (100 ticks), down or up, whichever is less, walking every initialized tick on
+    /// the way: a narrow position at the price counts only for the ticks it covers.
+    function _depth(PoolKey memory key, int24 tick, uint128 liq) internal view returns (uint256) {
+        uint256 down = _side(key, tick, liq, false);
+        uint256 up = _side(key, tick, liq, true);
+        return down < up ? down : up;
+    }
+
+    function _side(PoolKey memory key, int24 tick, uint128 liq, bool up) internal view returns (uint256) {
+        uint256 a0;
+        uint256 a1;
+        (uint160 from,,,) = pm.getSlot0(key.toId());
+        for (int24 i = 1; i <= 100; ++i) {
+            int24 t = up ? tick + i : tick - i + 1;
+            uint160 to = TickMath.getSqrtPriceAtTick(t);
+            if (up) a1 += SqrtPriceMath.getAmount1Delta(from, to, liq, false);
+            else a0 += SqrtPriceMath.getAmount0Delta(to, from, liq, false);
+            from = to;
+            if (t % key.tickSpacing != 0) continue;
+            (, int128 net) = pm.getTickLiquidity(key.toId(), t);
+            if (!up) net = -net;
+            liq = net < 0 ? liq - uint128(-net) : liq + uint128(net);
+        }
+        return book.valueOf(key, a0, a1);
     }
 
     function _name(address t0, address t1, uint24 fee) internal view returns (string memory) {

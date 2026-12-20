@@ -127,6 +127,18 @@ library OrderState {
         d.shape = uint24((v >> 232) & MAX_SHAPE);
     }
 
+    /// @dev Both sides of a rule are off: nothing is left for it to do.
+    function bothOff(uint256 lower, uint256 upper) internal pure returns (bool) {
+        return (lower >> 24) & 0x3F == CHECK_OFF && (upper >> 24) & 0x3F == CHECK_OFF;
+    }
+
+    /// @dev A side that takes liquidity out and does nothing else with it. It may run while the pool is far from Chainlink,
+    /// going by Chainlink's price: whatever a push turned the position into is worth no less at the real price (whoever
+    /// pushed paid for the difference), and nothing is swapped or put back at the pushed one.
+    function onlyTakesOut(Side memory d) internal pure returns (bool) {
+        return d.actions & ~ACT_KEEP_FEES == ACT_REMOVE;
+    }
+
     function widthBelow(Side memory d) internal pure returns (uint24) {
         return d.shape & MAX_WIDTH;
     }

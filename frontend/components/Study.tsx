@@ -5,7 +5,8 @@ import Link from "next/link";
 import { useState } from "react";
 import { CHAINS, type ChainId } from "@/lib/chain";
 import Endings from "@/components/Endings";
-import { ROWS, pct, stat, study } from "@/lib/study";
+import type { PricePath } from "@/lib/replay";
+import { PATHS, ROWS, pct, stat, study } from "@/lib/study";
 import twins from "@/lib/twins.json";
 import { FEE_TEXT } from "@/lib/facts";
 
@@ -32,15 +33,21 @@ export default function Study() {
   return (
     <div className="study mt-6 flex flex-col gap-10">
       <p>
-        We took {study.picked} real ETH/USDC positions from Uniswap on Ethereum, {day(study.from_)} to {day(study.to)} 2026, and replayed every swap: once as they
-        were, and once with each of five rules. No rule was better for most of them. A trailing stop made the bad endings much smaller, and the good ones too.
+        We took {study.picked} real ETH/USDC 0.05% positions from Uniswap on Ethereum, all sharing that one pool and the same six months ({day(study.from_)} to {day(study.to)} 2026), and replayed every swap once as they were, once as just holding, and once with five rules. No single rule helped in every market: what mattered was where ETH ended relative to the range.
       </p>
+
+      <ByPath />
 
       <section>
         <div className="card mb-3 p-5 sm:p-6">
           <h3>Every one of them</h3>
           <p className="mb-5 mt-1 text-[13px] text-[var(--muted)]">One line per position, from the worst ending to the best. Pick a rule to see what it would have changed.</p>
           <Endings />
+          <div className="mt-4">
+            <Link href="/backtest" className="text-[13px] font-medium text-[var(--ink)] underline underline-offset-4 hover:text-[var(--glow)]">
+              Try this on your position →
+            </Link>
+          </div>
         </div>
         <div className="grid gap-3 sm:grid-cols-2">
           <Headline label="A bad ending (1 in 20 was worse)" from={alone.p[0]} to={trail.p[0]} />
@@ -182,9 +189,79 @@ function Spread() {
           </tbody>
         </table>
         <p className="mt-2 text-[12px] text-[var(--muted)]">
-          Number of positions, of {study.picked}. Without a rule the worst ended at {pct(stat("alone").worst)}.
+          Number of positions, of {study.picked}. Without a rule the worst ended at {pct(stat("alone").worst)}.{" "}
+          <Link href="/backtest" className="font-medium text-[var(--ink2)] underline underline-offset-4 hover:text-white">
+            Try this on your position →
+          </Link>
         </p>
       </div>
+    </section>
+  );
+}
+
+const PATH_LABEL: Record<PricePath, string> = {
+  above: "Ended above it",
+  inside: "Stayed inside it",
+  returned: "Left and came back",
+  below: "Ended below it",
+};
+
+function ByPath() {
+  return (
+    <section>
+      <h3>By where the price went</h3>
+      <p className="mt-1 text-[13px] text-[var(--muted)]">
+        The average result of the {study.picked} positions, in dollars, by what the price did while each was open, seen from its range. One pool, and the same six months for all.
+      </p>
+      <div className="card mt-4 hidden overflow-x-auto p-4 sm:p-5 md:block">
+        <table className="w-full text-[13px] tabular-nums">
+          <thead>
+            <tr className="text-right align-bottom text-[12px] text-[var(--muted)]">
+              <th className="py-2 text-left font-normal">The price</th>
+              {PATHS.map(({ path }) => (
+                <th key={path} className="py-2 font-normal">
+                  {PATH_LABEL[path]}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            <tr className="border-t border-[var(--line2)] text-right text-[var(--muted)]">
+              <td className="py-2.5 text-left">Positions</td>
+              {PATHS.map(({ path, count }) => (
+                <td key={path}>{count}</td>
+              ))}
+            </tr>
+            {ORDER.map((id) => (
+              <tr key={id} className="border-t border-[var(--line2)] text-right text-[var(--ink2)]">
+                <td className="py-2.5 text-left font-medium text-[var(--ink)]">{NAME[id].name}</td>
+                {PATHS.map(({ path, mean }) => (
+                  <td key={path}>{pct(mean[id])}</td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div className="mt-4 flex flex-col gap-3 md:hidden">
+        {PATHS.map(({ path, count, mean }) => (
+          <div key={path} className="card p-4 text-[13px] tabular-nums">
+            <div className="flex items-baseline justify-between font-medium">
+              <span>{PATH_LABEL[path]}</span>
+              <span className="text-[12px] text-[var(--muted)]">{count} positions</span>
+            </div>
+            <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1.5">
+              {ORDER.map((id) => (
+                <div key={id} className="flex justify-between gap-2 border-t border-[var(--line2)] pt-1">
+                  <dt className="text-[var(--muted)]">{NAME[id].name}</dt>
+                  <dd className="text-[var(--ink2)]">{pct(mean[id])}</dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+        ))}
+      </div>
+      <p className="mt-2.5 text-[12px] text-[var(--muted)]">Nobody knows beforehand which of these the price will do. These are past results.</p>
     </section>
   );
 }
@@ -254,6 +331,11 @@ function Find() {
           Show all {found.length}
         </button>
       )}
+      <div className="mt-3">
+        <Link href="/backtest" className="text-[13px] font-medium text-[var(--ink)] underline underline-offset-4 hover:text-[var(--glow)]">
+          Try this on your position →
+        </Link>
+      </div>
     </section>
   );
 }

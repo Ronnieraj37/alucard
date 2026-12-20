@@ -2,8 +2,8 @@
 
 Request JSON: {pool ("eth_usdc_030" | "eth_usdc_005" | "sepolia:<pool index>"), start?, days, depositUsd, range: {loPct, hiPct} | {full: true},
                order: {lower, upper, home, away: {kind, a, b, shared}, awayLower, awayUpper} (the words createOrder would get,
-               as decimal strings), refTick, otherRefTick?, homeIndex, baseIs0,
-               slippagePct, delaySec, mode?: "single" | "windows"}
+               as decimal strings), refTick, otherRefTick?, otherPool? (the recorded history of a watched pool), otherBaseIs0?, homeIndex, baseIs0,
+               slippagePct, delaySec, gasUsdPerM, maxCostUsd, pokeSec, mode?: "single" | "windows"}
 The recorded history never changes, so a GET answer is cached by Vercel's CDN: the same backtest is computed once.
 Our Sepolia pools ("sepolia:<index>") are built from the chain at request time (Chainlink rounds, see _chain.py) and
 cached for an hour.
@@ -31,7 +31,8 @@ MAX_DAYS = 200
 LIMITS = {
     "days": (0.01, 36_500),  # longer is shortened to MAX_DAYS below, as before
     "start": (0, 4e9), "windowDays": (1, MAX_DAYS), "everyDays": (1, MAX_DAYS),
-    "depositUsd": (1e-6, 1e12), "slippagePct": (0, 10), "delaySec": (0, 86_400), "gasUsdPerM": (0, 1e6),
+    "depositUsd": (1e-6, 1e12), "slippagePct": (0, 10), "delaySec": (0, 86_400), "gasUsdPerM": (0, 1e6), "maxCostUsd": (0, 1e6), "pokeSec": (0, 604_800),
+    "expirySec": (0, 3_153_600_000),
     "refTick": (-887_272, 887_272), "otherRefTick": (-887_272, 887_272), "homeIndex": (0, 1e6), "spacing": (1, 32_767),
     "liquidity": (1e-12, 1e40),
 }

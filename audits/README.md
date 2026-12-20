@@ -26,12 +26,13 @@ Solidity 0.8.30, `via_ir`, `optimizer_runs = 1` (for the 24,576-byte limit), Can
 1. Only the owner's signature (or someone the owner approved at Uniswap) attaches a rule, and only the owner changes it.
    Someone approved for one position reaches that one only: never another position of the same owner.
 2. A run sends the owner's money only to: the owner, the owner's own positions, the owner's balance in the PoolManager, the
-   treasury (0.15% of an exit, 0.05% of a move or re-range, 2% of fees when only they move, at most $100), and the runner (gas plus 20%,
+   treasury (0.15% of an exit or of a move to plain tokens, 0.05% of a move into another range or pool, 2% of fees when only they move, at most $100), and the runner (gas plus 20%,
    within the owner's limit, 10% of what moves, and at most 2% of the fees when only fees move).
-3. Transferring the NFT, unsubscribing, taking the approval back or expiry stops a rule. Nothing here can stop the owner from
-   doing that, or from withdrawing.
+3. Transferring the NFT or unsubscribing ends a rule. Taking the approval back or expiry stops it: an approval given again lets
+   it run again, so to end it, unsubscribe. Nothing here can stop the owner from doing that, or from withdrawing.
 4. Between runs Autopilot holds only protocol fees (`earned`) and payouts that could not be delivered (`owed`).
-5. No run happens while the pool is outside its band around Chainlink, or without a fresh Chainlink price. No swap fills past
+5. No run that swaps or puts money in happens while the pool is outside its band around Chainlink. An exit that only takes
+   liquidity out may: it goes by Chainlink's price then, not the pool's. No run happens without a fresh Chainlink price. No swap fills past
    the owner's slippage from the better of the pool's and Chainlink's price: it happens in full or the run reverts.
 6. One rule can never touch another owner's money, alone or in `runTogether`. In a group each member gets what its own
    position gave and its own part of the sale: shares are counted along the members so they add up exactly, and a member
@@ -39,7 +40,9 @@ Solidity 0.8.30, `via_ir`, `optimizer_runs = 1` (for the 24,576-byte limit), Can
 7. A rule whose runs could never happen is refused when it is set (`Steps.checkNeeds`): Autopilot must be approved for the
    position (and the second position), a rule that waits in plain tokens must be allowed to bring each of them back, and
    a second position's sides keep the fees with the money and do not read the fee rate (Uniswap does not tell Autopilot
-   that position's fees). Taking an approval back later still stops the rule at its next run.
+   that position's fees). Taking an approval back later still stops the rule at its next run. Also refused: a rule set while
+   someone else is approved for the position, waiting in plain tokens with an allowance that can run out, a way out and a way back
+   that can be true together, taking out less than 1%, and taking out and putting back into the same range.
 
 ## Who is trusted
 
@@ -50,6 +53,31 @@ Solidity 0.8.30, `via_ir`, `optimizer_runs = 1` (for the 24,576-byte limit), Can
 - **A user's own condition contract** is not trusted. It only answers yes or no, in a static call with 200,000 gas.
 
 Never to be listed: tokens that take a fee on transfer or change balances by themselves.
+
+## Found and fixed on 2026-12-20 (not deployed yet)
+
+Found in a second review with several AI models and checklists (not an audit). The contracts on Sepolia are older and still
+have these problems; they hold test tokens only. Each has a test that failed before the fix, in
+`test/autopilot/Autopilot.review.t.sol` and `Autopilot.review2.t.sol`.
+
+| What was wrong | Test |
+|---|---|
+| Someone approved for one position could attach a rule of their own, which outlived the approval | `test_whileSomeoneElseIsApproved_noRuleIsAttached` |
+| The same for the second position of a rule that moves | `test_aHelperOfTheSecondPosition_cannotReachTheFirst` |
+| Cashing out could take what a live rule was waiting with, and the rule came back with another rule's tokens | `test_cashOut_leavesWhatLiveRulesWaitWith`, `test_cashOut_saysWhenEverythingWaits` |
+| Small pushes inside the band could wear down a rule that runs again and again (re-range, move and return, repeating exits) | `test_aFollowRule_isNotWornDownByPushes`, `test_aMoveRule_isNotWornDownByPushes`, `test_aRepeatingExit_waitsForChainlink` |
+| A pool pushed far away held back an exit that does not even sell | `test_anExitWithoutASale_runsWhileThePoolIsFarFromChainlink` |
+| The state of the second position could hold up an exit from the first | `test_theSecondPosition_cannotHoldUpAnExitFromTheFirst` |
+| A member of a group could move the pool after its price was checked, or undo the group when paid in ETH | `test_aGroup_doesNotSellAtAPriceAMemberPushed`, `test_aMemberCannotUndoTheGroup_whenPaidInEth` |
+| An exit waited when gas could not be priced | `test_anExit_runsWithoutAPriceForGas` |
+| Dust on many ticks stopped every re-range, and very narrow ones never ran | `test_dustOnEveryTick_doesNotStopAFollow`, `test_aNarrowFollow_opensARangeWithBothPrices` |
+| Fee rates counted fees from before the rule, or none when they could not be read | `test_aFeeRateRule_startsOnCollectedFees`, `test_aFeeRateRule_isNotAttachedWhileTheFeesCannotBeRead` |
+| A hold outlived the range it was about, or a condition that was plainly false | `test_aNewRange_startsBothHoldsAgain`, `test_aHoldWithAnd_isForgottenWhenOneConditionIsFalse` |
+| Rules that only look due could use up the backup keeper's gas | `test_aRuleThatCannotRepayARun_isNotTheBackupKeepersToRun` |
+| Moving to plain tokens paid a third of an exit's fee | `test_movingToPlainTokens_costsWhatAnExitCosts` |
+
+What an owner notices: a rule that repeats, re-ranges or moves now waits until Chainlink's price is past the level too; an
+exit that runs once does not. A rule is refused while anyone else is approved for the position.
 
 ## Found and fixed on 2026-12-18 (not deployed yet)
 
@@ -74,7 +102,9 @@ all three contract problems; they hold test tokens only.
 Accepted for now. Better ideas are welcome.
 
 - **Inside the band** (200 ticks, about 2%; 50 for two stablecoins) a pool can be pushed. That can make a pool-price condition
-  true early. Taking out happens at the pool's price of the moment within the band, so a stop-loss is never held back.
+  true early for an exit that runs once, and whoever pushes can profit: $131 for them and $166 lost by the owner of a $14,600
+  position in one test, always within the owner's slippage. Rules that can run again need Chainlink past the level too. An
+  exit that does not sell is never held back by a push; one that sells waits until the whole sale fits the owner's slippage.
   Putting in and opening a range happen only while the pool is within the owner's own slippage of Chainlink
   (`RuleBook.checkDeposit`, after the balancing swap). Tests in `test/autopilot/Autopilot.deposit.t.sol`: a push in the owner's favour
   was already unprofitable (their own swap happens at the pushed price and the push back pays them pool fees); the case
@@ -90,8 +120,8 @@ Accepted for now. Better ideas are welcome.
   cases. It went back to the owner, but the rule then managed less. `MixPlanner` now walks the pool's liquidity as the
   swap will meet it, fee included. Measured worst over 10,000 random cliffs per test: under 0.05% left out, within the
   gas owners pay for (`test/autopilot/Autopilot.utilization.t.sol`). It walks at most 32 steps (initialized ticks or bitmap
-  words), then plans the rest with the liquidity reached. It reads the pool's own fee from slot0: a hook that changes the
-  fee per swap would make it miss slightly (hooks are off unless the price list's owner allows one).
+  words), stopping at the price reached so far (any leftover tokens stay in the owner's wallet). It reads the pool's own
+  fee from slot0: a hook that changes the fee per swap would make it miss slightly (hooks are off unless the price list's owner allows one).
 - **Our own swap pays our own position.** Adding to a position that has liquidity first collects its fees. The swap
   that fits the mix then trades through that same position and pays it a fee. When what is added is under ~0.3% of the
   position and the price sits near an edge, that fee was more of the token than the deposit needed, and the
@@ -108,8 +138,7 @@ Accepted for now. Better ideas are welcome.
 - A hold ("only if it lasts") counts from the first `poke` that saw it true, and is forgotten only by a `poke` that sees it
   false. A price condition counts as true for starting a hold only when the pool and Chainlink both say so, and as false
   for forgetting it only when both say so. A trailing stop remembers the worse of the two prices for the owner. So a push
-  inside the band can neither start nor reset a hold, nor move a trailing stop (`test/autopilot/Autopilot.memory.t.sol`). The run itself
-  still reads the pool's price inside the band: add a Chainlink condition with "and" to rule that out too.
+  inside the band can neither start nor reset a hold, nor move a trailing stop (`test/autopilot/Autopilot.memory.t.sol`). Single-shot exits still read the pool's price inside the band unless paired with Chainlink; repeating exits, re-ranges, and moves wait until Chainlink agrees too. Exits that only withdraw without swapping or entering a new range (`onlyTakesOut`) fall back to Chainlink's price when the pool is outside its band.
 - A position can fall under $10 after its rule was set. The rule stays, and nobody is paid enough to run it. One member with
   no liquidity makes a whole `runTogether` revert; the bot then splits the group.
 - Anyone can add a pool to the table, which holds 16.7 million. Filling it would stop new pools, not existing rules. That is
@@ -118,9 +147,16 @@ Accepted for now. Better ideas are welcome.
 - A group's shared gas (`GAS_GROUP`) is divided by the number of ids the runner sent, not by the members that ran. A
   runner who sends ids that are not due is paid less; owners never pay more. Kept on purpose: counting first would cost
   every group a second check of each member. On a layer 2 the posting fee to Ethereum is divided the same way.
-- The person approved for a first position can still do with that position what Uniswap lets them, and Autopilot does not
-  watch for an approval given after a rule with a second position was set: approving someone then shares that rule's money.
-- `RuleBook.mixFor` is no longer used by a run (`MixPlanner` replaced it); it stays because it is part of the interface.
+- No rule can be set while someone else is approved for the position, but Autopilot does not watch for an approval given
+  later: with a second position, approving someone then shares that rule's money. An operator for all of an owner's positions
+  (`setApprovalForAll`) can do anything with them, rules included: that is Uniswap's permission, not ours.
+- `RuleBook.mixFor` is a view only: it shows the plan a run would make (`MixPlanner`).
+- A fee rate condition ("fees earn less than") needs an hour of fees before it can be read, and fees under 0.01% of the
+  position count as none.
+- A very narrow re-range waits while the gap between the pool and Chainlink is wider than the range itself.
+- One member with a small slippage can hold up a whole `runTogether`; the bot then splits the group.
+- Whether a way out and a way back overlap is checked for price levels that can run alone, not for conditions joined with "and".
+- `Prices.measureStorage` only goes up: if storage got cheaper, runs would pay the old price, within the owner's limits.
 - A runner is paid 200,000 more gas for a side that asks the owner's own condition contract (what that call may use).
 
 ## Tests
@@ -134,7 +170,8 @@ forge test
 |---|---|
 | `test/autopilot/Autopilot.t.sol` | what an owner can expect, one behaviour per test |
 | `test/autopilot/Autopilot.fuzz.t.sol` | random positions and rules: nothing is lost or stuck |
-| `test/autopilot/Autopilot.parity.t.sol` | the contract accepts exactly the rules the app builds; the backtest ends with the same money (not covered: selling into one token, another pool, fee conditions, gas) |
+| `test/autopilot/Autopilot.parity.t.sol` | the contract accepts exactly the rules the app builds; the backtest runs at the same swaps and ends with the same money (not covered: another pool, an owner's own condition contract, the price of gas) |
+| `test/autopilot/Autopilot.review.t.sol`, `Autopilot.review2.t.sol` | one test for each problem found in the December 2026 reviews |
 | `test/autopilot/Autopilot.gas.t.sol` | the fixed gas amounts against measured ones |
 | `test/autopilot/Autopilot.isolation.t.sol` | nobody else in the transaction can make owners pay their debt to the PositionManager: an ETH payee has too little gas to try, and a payee called back by a token with full gas is stopped by `NotClean` |
 | `test/autopilot/Autopilot.utilization.t.sol` | how much of the money a deposit puts in, through cliffs of liquidity, placed on purpose or not, and shallow pools; and its gas |
