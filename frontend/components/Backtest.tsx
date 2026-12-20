@@ -1,7 +1,7 @@
 "use client";
 
 // A plan replayed on real swaps: its settings, and what came out. The editor opens it over the steps; the public
-// /backtest page (components/BacktestPage.tsx) shows the same result beside its own settings.
+// wallet check (components/WalletReport.tsx) replays real positions with api/wallet.py instead.
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, Check, Info, Loader2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";

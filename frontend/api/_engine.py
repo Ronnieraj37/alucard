@@ -78,6 +78,11 @@ class Series:
     quote_usd: np.ndarray | None = None
     # fee in the input token per unit of liquidity the swap crosses (arbitrage-only history; None: share of fee_raw)
     fee_per_l: np.ndarray | None = None
+    # with fee_per_l: a row stands for a stretch of many swaps, which paid fees in both tokens (fee_per_l in token0, this in token1)
+    fee1_per_l: np.ndarray | None = None
+    own_l: np.ndarray | None = None  # the liquidity in lpre that is the position's own (it was really there)
+    gas_usd: np.ndarray | None = None  # dollars for a million units of gas at each row (None: the request's one price)
+    base0: bool | None = None  # whether token0 is the base (None: worked out from the symbols)
     label: str = ""
     address: str = ""  # the recorded pool's address on Ethereum mainnet
     source: str = "recorded"  # "recorded": real mainnet swaps; "chainlink": one of our pools, see chain_series
@@ -89,6 +94,8 @@ class Series:
     @property
     def base_is0(self) -> bool:
         """The base is the token people price ("1 WETH = x USDC"); same ranking as the frontend's lib/pools.ts."""
+        if self.base0 is not None:
+            return self.base0
         rank = lambda t: QUOTE_RANK.index(t) if t in QUOTE_RANK else len(QUOTE_RANK)  # noqa: E731
         return rank(self.token0) > rank(self.token1)
 
@@ -577,6 +584,15 @@ class Sim:
         sl = slice(since + 1, j)
         sa, sb = sqrt_at(st.tl), sqrt_at(st.tu)
         frac = overlap_frac(s.sp0[sl], s.sp1[sl], sa, sb)
+        if s.fee1_per_l is not None:
+            # a row here is many swaps: a price back where it was still traded, and earned for a range that holds it
+            same = s.sp0[sl] == s.sp1[sl]
+            frac = np.where(same, (s.sp1[sl] >= sa) & (s.sp1[sl] < sb), frac)
+            # more money in the range than the position really had there shares the same fees with everyone else in it
+            extra = np.maximum(st.L - (0.0 if s.own_l is None else s.own_l[sl]), 0.0)
+            part = st.L * frac * s.lpre[sl] / np.maximum(s.lpre[sl] + extra, 1.0)
+            c0, c1 = (np.concatenate([[0.0], np.cumsum(part * x[sl])]) for x in (s.fee_per_l, s.fee1_per_l))
+            return (st.f0 + c0)[i - since :], (st.f1 + c1)[i - since :]
         if s.fee_per_l is not None:
             earned = st.L * frac * s.fee_per_l[sl]
         else:
@@ -863,7 +879,7 @@ class Sim:
         value = self.usd(w0, w1, sp, k)
         if value <= 0:
             return None  # NothingToMove
-        gas = gas_units(d) * p.gas_usd_per_m
+        gas = gas_units(d) * (p.gas_usd_per_m if s.gas_usd is None else float(s.gas_usd[k]))
         cost = gas * GAS_MARGIN
         offer = min(cost, value * MAX_COST, p.max_cost_usd or math.inf)
         if offer < gas:

@@ -1,0 +1,181 @@
+// A wallet's real Uniswap positions (Ethereum, Base, Arbitrum), what each really made, and what each would have made with
+// a plan. The positions and their history are read by api/wallet.py; the plans are made here, with the same code the app
+// uses to write a plan for the contract (encodeRules), so the plan shown is the plan replayed.
+import { type Pool, POOLS, priceAtTick, tickAtPrice } from "./pools";
+import { type Rules, TEMPLATES, describeBack, describeLane, emptyLane, encodeRules, isValid, validate } from "./rules";
+import { pack } from "./share";
+
+export const NETWORKS = { ethereum: "Ethereum", base: "Base", arbitrum: "Arbitrum" } as const;
+export type Network = keyof typeof NETWORKS;
+
+/** One position as api/wallet.py lists it. */
+export type WalletPosition = {
+  net: Network;
+  v: 3 | 4;
+  id: string;
+  block: number;
+  /** The block it left this wallet in, if it did: it is followed only until then. */
+  until: number | null;
+  opened: number;
+  open: boolean;
+  symbols: [string, string];
+  decimals: [number, number];
+  baseIs0: boolean;
+  fee: number;
+  spacing: number;
+  ticks: [number, number];
+  /** the pool's tick when it was opened */
+  tick: number;
+  dollars: boolean;
+  /** why it cannot be compared; null when it can */
+  why: string | null;
+};
+
+/** What api/wallet.py found for one position. Money is in dollars of its own day. */
+export type Result = {
+  opened: number;
+  ended: number;
+  open: boolean;
+  days: number;
+  paidIn: number;
+  fees: number;
+  /** what it really made: money out + what is still in + fees - money in */
+  real: number;
+  inRange: number;
+  hold: number;
+  entryPrice: number;
+  endPrice: number;
+  /** each plan's gain over the same position without a plan, in the same replay; null: it could not run */
+  gains?: (number | null)[];
+  best?: number | null;
+  /** the replay without a plan earned this many times the fees it really earned */
+  feeCheck?: number | null;
+  /** the replay's fees are too far from the real ones to trust it */
+  rough?: boolean;
+  /** how far the replay without a plan was from the real fees, in dollars: a smaller gain is not shown as better */
+  noise?: number;
+  why?: string;
+  rows: number;
+  everySec: number;
+  chart?: { t: number[]; price: number[]; plan: number[]; was: number[] };
+  range?: [number, number];
+  events?: { t: number; price: number; side: string; note: string[] }[];
+};
+
+/** The pool of a position, in the shape the rule code needs. Its index is a made-up one: every rule reads its own pool. */
+export const HOME = 0x7e5f;
+export function poolOf(p: WalletPosition): Pool {
+  const tok = (i: 0 | 1) => ({ symbol: p.symbols[i], address: `0x${String(i + 1).repeat(40)}` as `0x${string}`, decimals: p.decimals[i] });
+  const [t0, t1] = [tok(0), tok(1)];
+  const [base, quote] = p.baseIs0 ? [t0, t1] : [t1, t0];
+  return {
+    name: `${base.symbol}/${quote.symbol}`,
+    index: HOME,
+    key: { currency0: t0.address, currency1: t1.address, fee: p.fee, tickSpacing: p.spacing, hooks: "0x0000000000000000000000000000000000000000" },
+    token0: t0,
+    token1: t1,
+    base,
+    quote,
+    baseIs0: p.baseIs0,
+    hooked: false,
+    label: `${base.symbol} / ${quote.symbol} · ${p.fee / 10_000}%`,
+  };
+}
+
+// ---------------------------------------------------------------- the plans tried
+
+type Make = (p: Pool, price: number, range: [number, number]) => Rules | null;
+export type PlanIdea = { id: string; name: string; make: Make };
+
+const template = (id: string) => TEMPLATES.find((t) => t.id === id)!;
+const lane = (id: string, side: "down" | "up"): Make => (p, price, range) => template(id).build(p, price, range)?.[side] ? ({ down: emptyLane(), up: emptyLane(), [side]: template(id).build(p, price, range)![side] } as Rules) : null;
+const both = (down: Make, up: Make): Make => (p, price, range) => {
+  const a = down(p, price, range);
+  const b = up(p, price, range);
+  return a && b ? { ...a, up: b.up } : null;
+};
+const fromTemplate = (id: string): Make => (p, price, range) => template(id).build(p, price, range);
+
+/** Every plan tried on a position: the app's ready-made plans that need no other pool, one of each idea (a sweep of
+ * distances would only find the one that fitted the past best), and a stop on the way down joined with taking profit
+ * on the way up. The best one is shown as picked in hindsight. */
+export const IDEAS: PlanIdea[] = [
+  ...["stopLoss", "confirmedStop", "trailingStop", "exitRange", "takeProfit", "ladder", "bracket", "waitReenter", "follow", "compoundFees", "aprExit"].map((id) => ({ id, name: template(id).name, make: fromTemplate(id) })),
+  { id: "stopLadder", name: "Stop loss and take profit in steps", make: both(lane("stopLoss", "down"), lane("ladder", "up")) },
+];
+
+export type Tried = { idea: PlanIdea; rules: Rules; name: string };
+
+/** The plans for one position, made at its opening price and range, and the words the contract would get for each. */
+export function plansFor(pos: WalletPosition) {
+  const pool = poolOf(pos);
+  const price = priceAtTick(pool, pos.tick);
+  const tried: Tried[] = [];
+  const orders = [];
+  for (const idea of IDEAS) {
+    let rules: Rules | null = null;
+    try {
+      rules = idea.make(pool, price, pos.ticks);
+    } catch {
+      rules = null;
+    }
+    if (!rules || !isValid(validate(pool, rules, pos.ticks))) continue;
+    const enc = encodeRules(pool, rules, pos.ticks);
+    tried.push({ idea, rules, name: idea.name.replace("{base}", pool.base.symbol).replace("{quote}", pool.quote.symbol) });
+    orders.push({
+      lower: enc.lower.toString(),
+      upper: enc.upper.toString(),
+      home: enc.home,
+      away: { ...enc.away, shared: null },
+      awayLower: enc.awayLower.toString(),
+      awayUpper: enc.awayUpper.toString(),
+    });
+  }
+  return { pool, price, tried, orders };
+}
+
+/** A plan in words, one line per thing it does. */
+export function planWords(pool: Pool, rules: Rules): string[] {
+  const out = [describeLane(pool, "down", rules.down, rules.plan), describeLane(pool, "up", rules.up, rules.plan)].filter((x): x is string => !!x);
+  if (rules.plan) out.push(...describeBack(pool, rules.plan));
+  return out;
+}
+
+/** A link that opens the same plan on our testnet, on the testnet pool of the same kind: the same range width around
+ * today's price there, and the plan made the same way. */
+export function tryLink(pos: WalletPosition, idea: PlanIdea, testnetPrice: (p: Pool) => number | undefined): string | null {
+  const own = poolOf(pos);
+  const kind = (s: string) => (["USDC", "USDT", "DAI", "USDbC", "USD₮0"].includes(s) ? "USD" : ["ETH", "WETH"].includes(s) ? "ETH" : ["WBTC", "cbBTC"].includes(s) ? "BTC" : s);
+  const same = (p: Pool) => kind(p.base.symbol) === kind(own.base.symbol) && kind(p.quote.symbol) === kind(own.quote.symbol);
+  const pool = POOLS.find((p) => same(p) && p.key.fee === pos.fee) ?? POOLS.find(same) ?? POOLS.find((p) => p.base.symbol === "WETH" && p.quote.symbol === "USDC");
+  const price = pool && testnetPrice(pool);
+  if (!pool || !price) return null;
+  // the range: as far below and above the price as the real one was when it opened
+  const open = priceAtTick(own, pos.tick);
+  const [a, b] = [priceAtTick(own, pos.ticks[0]), priceAtTick(own, pos.ticks[1])].sort((x, y) => x - y);
+  const full = pos.ticks[1] - pos.ticks[0] > 1_700_000;
+  const loPct = Math.max(-95, (a / open - 1) * 100);
+  const hiPct = Math.min(1_000, (b / open - 1) * 100);
+  const range = full ? ({ full: true } as const) : { loPct: Math.round(loPct * 10) / 10, hiPct: Math.round(hiPct * 10) / 10 };
+  const ticks: [number, number] = full ? [0, 0] : [Math.round(tickAtPrice(pool, price * (1 + range.loPct! / 100))), Math.round(tickAtPrice(pool, price * (1 + range.hiPct! / 100)))];
+  const rules = idea.make(pool, price, ticks.sort((x, y) => x - y) as [number, number]);
+  return rules ? `/pool/new?p=${pack({ pool, price, range, rules })}` : null;
+}
+
+/** An address, or an ENS name made into one. */
+export async function resolveWallet(text: string): Promise<`0x${string}`> {
+  const t = text.trim();
+  const { isAddress, createPublicClient, http } = await import("viem");
+  if (isAddress(t)) return t;
+  if (!/^[^\s/]+\.[a-z]{2,}$/i.test(t)) throw new Error("That is not a wallet address (0x and 40 characters) or an ENS name.");
+  const [{ mainnet }, { normalize }] = await Promise.all([import("viem/chains"), import("viem/ens")]);
+  const client = createPublicClient({ chain: mainnet, transport: http("https://rpc.mevblocker.io") });
+  let a: `0x${string}` | null = null;
+  try {
+    a = await client.getEnsAddress({ name: normalize(t) });
+  } catch {
+    throw new Error(`${t} could not be looked up just now. Try again, or paste the address.`);
+  }
+  if (!a) throw new Error(`${t} does not point to an address.`);
+  return a;
+}

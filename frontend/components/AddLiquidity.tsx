@@ -49,7 +49,7 @@ const QUICK = ["plan", "otherPool", "stopLoss", "takeProfit", "trailingStop"];
 /** No pair is chosen for the user: the form starts empty, with only the pair to pick. A new pair starts a fresh form. */
 export default function AddLiquidity() {
   const [poolIndex, setPoolIndex] = useState<number | null>(null);
-  // a plan brought from /backtest (or from somebody's link): its pair, range and steps
+  // a plan brought from a wallet check (or from somebody's link): its pair, range and steps
   const [shared, setShared] = useState<Shared | null>(null);
   useEffect(() => {
     const q = new URLSearchParams(window.location.search);
@@ -489,7 +489,7 @@ function Form({ pool, shared, onPool }: { pool: Pool; shared: Shared | null; onP
           <span className="min-w-0">
             <span className="block text-[13.5px] font-medium text-[var(--ink)]">{cond ? "Plan" : "Attach a plan"}</span>
             <span className="block text-[12px] leading-snug text-[var(--muted)]">
-              {!cond ? "Say what happens when the price leaves, and test it first" : hasRules ? (quick ? inPool(pool, TEMPLATES.find((x) => x.id === quick)!.name) : fromBacktest ? "From the backtest" : "Your own plan") : "Pick one"}
+              {!cond ? "Say what happens when the price leaves, and test it first" : hasRules ? (quick ? inPool(pool, TEMPLATES.find((x) => x.id === quick)!.name) : fromBacktest ? "From a wallet check" : "Your own plan") : "Pick one"}
             </span>
           </span>
           <Plus className="attach-x ml-auto h-4 w-4 shrink-0 text-[var(--muted)]" aria-label={cond ? "Remove the condition" : undefined} />
@@ -518,7 +518,7 @@ function Form({ pool, shared, onPool }: { pool: Pool; shared: Shared | null; onP
                 <Workflow className="h-4 w-4" />
               </span>
               <span className="min-w-0">
-                <span className="block text-[13.5px] font-medium text-[var(--ink)]">{hasRules && quick === null ? (fromBacktest ? "Your plan from the backtest" : "Your own plan") : "Build your own plan"}</span>
+                <span className="block text-[13.5px] font-medium text-[var(--ink)]">{hasRules && quick === null ? (fromBacktest ? "The plan from your wallet check" : "Your own plan") : "Build your own plan"}</span>
                 <span className="block text-[12px] leading-snug text-[var(--muted)]">
                   {hasRules && quick === null ? "Open the builder to change it" : `Your own conditions for each side, one of ${TEMPLATES.length} templates, or ask Alucard`}
                 </span>

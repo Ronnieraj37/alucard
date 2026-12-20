@@ -120,31 +120,7 @@
 .lo-sentence{ grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 20px 32px; min-height: 92px; margin-top: 20px; padding-top: 24px; border-top: 1px solid rgba(255, 255, 255, 0.1); }
 .lo-sentence p{ max-width: 46rem; font-size: clamp(17px, 1.6vw, 21px); line-height: 1.45; }
 
-/* the plan on real swaps */
-.lo-replayed{ display: grid; grid-template-columns: 1fr 1fr; gap: 36px 48px; margin-top: 40px; padding: clamp(20px, 3vw, 36px); }
-.lo-period{ min-width: 0; }
-.lo-period figcaption b{ display: block; font-size: 18px; font-weight: 600; }
-.lo-period figcaption span{ font-size: 14px; color: var(--muted); }
-.lo-period svg{ display: block; width: 100%; height: 150px; margin: 18px 0 14px; }
-.lo-period dl{ display: flex; flex-wrap: wrap; gap: 8px 28px; }
-.lo-period dt{ display: flex; align-items: center; gap: 7px; font-size: 13px; color: var(--ink2); }
-.lo-period dt i{ width: 9px; height: 9px; border-radius: 99px; }
-.lo-period dd{ font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
-.lo-table-wrap{ grid-column: 1 / -1; overflow-x: auto; -webkit-overflow-scrolling: touch; }
-.lo-replayed table{ width: 100%; min-width: 440px; border-collapse: collapse; font-size: 15px; font-variant-numeric: tabular-nums; }
-.lo-replayed caption{ padding-bottom: 4px; text-align: left; font-size: 18px; font-weight: 600; }
-.lo-replayed th{ font-weight: 400; text-align: right; color: var(--muted); font-size: 13px; padding: 8px 0 8px 16px; }
-.lo-replayed tbody th{ padding-left: 0; text-align: left; font-size: 15px; color: var(--ink); }
-.lo-replayed tbody small{ margin-left: 8px; font-size: 13px; color: var(--muted); }
-.lo-replayed td{ padding: 10px 0 10px 16px; text-align: right; color: var(--ink2); }
-.lo-replayed td:nth-child(2){ font-weight: 600; color: var(--ink); }
-.lo-replayed tbody tr{ border-top: 1px solid rgba(255, 255, 255, 0.08); }
-
-/* the last word is the visitor's */
-.lo-words{ display: flex; width: min(680px, calc(100% - 32px)); align-items: flex-end; gap: 12px; margin-top: 28px; padding: 12px 12px 12px 20px; text-align: left; }
-.lo-words:focus-within{ border-color: rgba(247, 168, 207, 0.6); }
-.lo-words textarea{ flex: 1; min-width: 0; resize: none; background: none; border: 0; outline: 0; color: var(--ink); font-size: 16px; line-height: 1.5; }
-.lo-words textarea::placeholder{ color: var(--muted); }
+/* what checking a wallet does: see .lo-steps at the end */
 
 .lo-costs{ display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin-top: clamp(36px, 6vh, 64px); }
 .lo-costs > div{ padding: 30px 26px 28px; }
@@ -166,11 +142,9 @@
 .lo-foot a:hover{ color: #fff; text-decoration: underline; text-underline-offset: 4px; }
 @media (max-width: 899px){
   .lo-two{ grid-template-columns: minmax(0, 1fr); }
-  .lo-parts, .lo-replayed{ grid-template-columns: minmax(0, 1fr); }
+  .lo-parts{ grid-template-columns: minmax(0, 1fr); }
   .lo-parts fieldset + fieldset{ margin-top: 20px; }
   .lo-sentence{ flex-direction: column; align-items: flex-start; }
-  .lo-replayed tbody small{ display: block; margin: 0; }
-  .lo-words{ flex-direction: column; align-items: stretch; padding: 14px; }
   .lo-costs{ grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .lo-costs > div{ padding: 22px 16px; }
   .lo-costs dd{ font-size: clamp(2.5rem, 11vw, 4rem); }
@@ -179,4 +153,29 @@
 }
 @media (prefers-reduced-motion: reduce){
   .lo-marks > span, .lo-plan button, .lo-btn, .lo-parts fieldset button{ transition: none; }
+}
+
+/* the wallet box: the home page's one action */
+.lo-check{ display: flex; flex-wrap: wrap; gap: 10px; margin-top: 30px; max-width: 40rem; cursor: auto; }
+.lo-check input{ flex: 1 1 18rem; min-height: 52px; padding: 0 20px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.22); background: rgba(5, 7, 26, 0.72); color: var(--ink); font-size: 15.5px; font-family: var(--font-geist-mono), ui-monospace, monospace; backdrop-filter: blur(8px); }
+.lo-check input::placeholder{ color: var(--muted2); font-family: var(--font-geist), system-ui, sans-serif; }
+.lo-check input:focus{ outline: none; border-color: var(--glow); box-shadow: 0 0 0 3px rgba(247, 168, 207, 0.22); }
+.lo-check .lo-btn{ min-height: 52px; }
+.lo-check p{ flex-basis: 100%; padding-left: 20px; font-size: 13px; color: var(--ink2); }
+.lo-check p.bad{ color: var(--amber); }
+.lo-end .lo-check{ margin: 28px auto 0; justify-content: center; }
+.lo-end .lo-check p{ text-align: center; padding-left: 0; }
+/* on a phone a planet can pass behind the note: it gets a dark backing so it stays readable */
+@media (max-width: 899px){
+  .lo-check p{ position: relative; z-index: 2; flex-basis: auto; padding: 6px 14px; border-radius: 999px; background: rgba(5, 7, 26, 0.78); backdrop-filter: blur(6px); }
+}
+.lo-steps{ display: grid; grid-template-columns: repeat(3, 1fr); gap: 0; margin-top: 40px; }
+.lo-steps li{ display: flex; flex-direction: column; gap: 10px; padding: clamp(20px, 2.6vw, 32px); }
+.lo-steps li + li{ border-left: 1px solid rgba(255, 255, 255, 0.08); }
+.lo-steps b{ display: flex; align-items: center; gap: 12px; font-size: 18px; font-weight: 600; }
+.lo-steps i{ display: grid; place-items: center; width: 28px; height: 28px; border-radius: 999px; font-style: normal; font-size: 13px; color: #140a2e; background: linear-gradient(180deg, #fff, #eadfff); }
+.lo-steps span{ font-size: 15px; line-height: 1.6; color: var(--ink2); }
+@media (max-width: 860px){
+  .lo-steps{ grid-template-columns: 1fr; }
+  .lo-steps li + li{ border-left: 0; border-top: 1px solid rgba(255, 255, 255, 0.08); }
 }

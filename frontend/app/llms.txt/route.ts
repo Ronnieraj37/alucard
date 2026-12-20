@@ -23,9 +23,14 @@ Example of one plan: when ETH drops below 2,180 and stays there for 30 minutes, 
 
 Nothing until something runs. Then the gas, and ${FEE.exitPct}% of an exit, ${FEE.movePct}% of what goes into another range or pool, or ${FEE.feesPct}% of fees put back, never more than $${FEE.capUsd} a run. Positions from $${MIN_POSITION_USD}.
 
-## Backtesting
+## Checking a wallet
 
-- ${SITE}/backtest replays a user's own plan on every swap of mainnet Uniswap v3 pools from 5 April to 3 October 2026, next to the same position without a plan and to just holding. No wallet is needed. It can start from the number of a real v3 or v4 position.
+- ${SITE} takes a wallet address or ENS name and lists its Uniswap v3 and v4 positions on Ethereum, Base and Arbitrum, open and closed. For each it shows what the position really made (exact, from the chain), and what each of 12 ready-made plans would have made with the same money, range and dates on the position's own pool history. The best plan is picked after the fact; no wallet is needed. ${SITE}/wallet/<address> opens a wallet directly.
+- A position whose replay without a plan does not earn within 20% of its real fees gets no result.
+
+## Testing a plan
+
+- In the builder, "Test it" replays a plan on every swap of the mainnet Uniswap v3 pool of the same pair from 5 April to 3 October 2026, next to the same position without a plan and to just holding.
 - Approximated: Chainlink's past prices (the pool's own price stands in), trailing highs (noted at every swap), gas (one fixed price), and the second pool of a move (its fees are not counted).
 - Cannot be replayed: plans that ask the owner's own condition contract.
 - Alucard does not recommend plans and does not say that a plan earns more than doing nothing. In its own study many rules did worse than no rule.
@@ -38,10 +43,9 @@ Nothing until something runs. Then the gas, and ${FEE.exitPct}% of an exit, ${FE
 
 ## Pages
 
-- [Backtest](${SITE}/backtest): replay a plan
+- [Check a wallet](${SITE}): what the best plan would have made with a wallet's real positions
 - [New position](${SITE}/pool/new): open a position with a plan (wallet needed)
 - [Docs](${SITE}/docs): how it works, costs, safety, contract addresses
-- [Next to other tools](${SITE}/compare): Revert, Krystal and Aperture, from their own documentation, with what they do better
 - [Keeper](${SITE}/keeper): run plans that are due
 - [Source code](https://github.com/Ronnieraj37/alucard)
 `;

@@ -3,6 +3,9 @@
     "api/backtest.py": {
       "maxDuration": 60,
       "includeFiles": "api/_data/**"
+    },
+    "api/wallet.py": {
+      "maxDuration": 60
     }
   }
 }

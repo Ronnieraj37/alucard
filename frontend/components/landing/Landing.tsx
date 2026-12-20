@@ -10,13 +10,12 @@ import { useMemo, useRef, useState } from "react";
 import { Mark } from "@/components/Mark";
 import { PARTS, P_MAX, P_MIN } from "@/components/cosmos/sim";
 import { useSky } from "@/components/cosmos/useSky";
-import examples from "@/lib/examples.json";
 import { FEE, KEEPER_MARGIN_PCT, MIN_POSITION_USD } from "@/lib/facts";
 import { POOLS } from "@/lib/pools";
 import { type ReplayRange, historiesFor, rangeTicks } from "@/lib/replay";
 import { type Action, type Lane, type Rules, type Trigger, describeBack, describeLane, emptyLane, isValid, newPlan, validate } from "@/lib/rules";
 import { pack } from "@/lib/share";
-import { pct, study } from "@/lib/study";
+import { study } from "@/lib/study";
 
 const EASE = [0.22, 1, 0.36, 1] as const;
 const GITHUB = "https://github.com/Ronnieraj37/alucard";
@@ -31,13 +30,10 @@ function Nav() {
           <span className="text-[15px] font-semibold tracking-tight">Alucard</span>
         </Link>
         <nav className="flex items-center gap-0.5">
-          <Link href="/backtest" className="lo-navlink max-[360px]:hidden">
-            Backtest
+          <Link href="/pool" className="lo-navlink max-[360px]:hidden">
+            Pool
           </Link>
-          <Link href="/compare" className="lo-navlink max-[440px]:hidden">
-            Compare
-          </Link>
-          <Link href="/docs" className="lo-navlink max-[520px]:hidden">
+          <Link href="/docs" className="lo-navlink max-[440px]:hidden">
             Docs
           </Link>
           <a href={GITHUB} target="_blank" rel="noreferrer" className="lo-navlink max-sm:hidden">
@@ -124,8 +120,8 @@ function Parts() {
           <div className="lo-sentence">
             <p aria-live="polite">{words?.join(" ")}</p>
             {rules && (
-              <Link href={`/backtest?p=${pack({ pool, price, range, rules, days: 180 })}`} className="lo-btn lo-btn-ghost lo-btn-sm">
-                Replay it <ArrowRight className="h-4 w-4" />
+              <Link href={`/pool/new?p=${pack({ pool, price, range, rules })}`} className="lo-btn lo-btn-ghost lo-btn-sm">
+                Use this plan <ArrowRight className="h-4 w-4" />
               </Link>
             )}
           </div>
@@ -135,108 +131,42 @@ function Parts() {
   );
 }
 
-// ---------------------------------------------------------------- the plan on real swaps (scripts/examples.ts)
+// ---------------------------------------------------------------- what checking a wallet does
 
-const usd = (n: number) => `$${n.toLocaleString("en-US")}`;
-const day = (t: number) => new Date(t * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
-const LINES = [
-  ["With the plan", "#f7a8cf"],
-  ["No plan", "#9a96bd"],
-  ["Just holding", "#ffb46b"],
-] as const;
-const ENDED: Record<string, string> = { above: "ended above the range", inside: "stayed inside it", returned: "left and came back", below: "ended below the range" };
+const STEPS = [
+  { t: "Every position it held", d: "Uniswap v3 and v4, open and closed, on Ethereum, Base and Arbitrum. Read from the chain: no wallet connection, nothing to sign." },
+  { t: "Its own pool, its own dates", d: "We read the pool at hundreds to thousands of moments of the position's life: the price, and the fees inside its range. Without a plan, our replay must come within 20% of the fees it really earned, or we say so and show nothing. If it was sent to another wallet, we stop there." },
+  { t: "The plan that did best", d: "The same money, the same range, the same days, with each of our ready-made plans: stops, trailing stops, taking profit in steps, moving the range. Gas, swaps and our fees are paid." },
+];
 
-function Period({ title, r }: { title: string; r: typeof examples.best }) {
-  const all = r.lines.flat();
-  const [lo, hi] = [Math.min(...all), Math.max(...all)];
-  const ends = [r.plan, r.none, r.hold];
-  return (
-    <figure className="lo-period">
-      <figcaption>
-        <b>{title}</b>
-        <span>
-          {day(r.start)} to {day(r.end)}, ETH from {usd(r.from)} to {usd(r.to)}
-        </span>
-      </figcaption>
-      <svg viewBox="0 0 400 130" preserveAspectRatio="none" aria-hidden="true">
-        {[2, 1, 0].map((i) => (
-          <polyline
-            key={i}
-            fill="none"
-            stroke={LINES[i][1]}
-            strokeWidth={i ? 1.5 : 2.5}
-            strokeDasharray={i === 2 ? "5 4" : undefined}
-            vectorEffect="non-scaling-stroke"
-            points={r.lines[i].map((v, k) => `${((k / (r.lines[i].length - 1)) * 400).toFixed(1)},${(125 - ((v - lo) / (hi - lo)) * 120).toFixed(1)}`).join(" ")}
-          />
-        ))}
-      </svg>
-      <dl>
-        {LINES.map(([n, c], i) => (
-          <div key={n}>
-            <dt>
-              <i style={{ background: c }} /> {n}
-            </dt>
-            <dd>{usd(ends[i])}</dd>
-          </div>
-        ))}
-      </dl>
-    </figure>
-  );
-}
-
-function Replayed() {
+function Check() {
   return (
     <section className="lo-sec" data-pose="far">
       <div className="lo-wrap">
         <div className="lo-two">
           <h2 className="lo-h2">
-            It helps on some paths, <em>and costs on others.</em>
+            A position&apos;s range is one choice. <em>A plan is the rest.</em>
           </h2>
           <p className="lo-p">
-            A plan like the one above, on {usd(examples.deposit)} of ETH/USDC, replayed on every real swap of {examples.count} periods of 30 days. It acted in {examples.ran} and ended higher than no plan in {examples.better}. Leaving low and coming back higher locks in a loss, and
-            a price that goes back and forth can repeat it.
+            Most LPs pick a range and wait. The price leaves, the fees stop, and the position sits there. A plan says what happens then: sell, take profit, follow the price, come back. The check shows, position by position, which plan
+            would have made the most of yours.
           </p>
         </div>
-        <div className="lo-panel lo-replayed">
-          <Period title="Where it helped most" r={examples.best} />
-          <Period title="Where it cost most" r={examples.worst} />
-          <div className="lo-table-wrap">
-            <table>
-              <caption>On average, when ETH</caption>
-              <thead>
-                <tr>
-                  <th />
-                  {LINES.map(([n]) => (
-                    <th key={n}>{n}</th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {examples.paths.map((p) => (
-                  <tr key={p.path}>
-                    <th scope="row">
-                      {ENDED[p.path]} <small>{p.count} periods</small>
-                    </th>
-                    {[p.plan, p.none, p.hold].map((v, i) => (
-                      <td key={i}>{pct(v)}</td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-        <p className="lo-fine">
-          <span className="mr-2 inline-flex items-center rounded-full bg-[var(--amber-lt)] px-2.5 py-0.5 text-[12px] font-medium text-[var(--amber)]">Approximated</span>
-          April to October 2026, one pool. The periods overlap: about {examples.independent} are independent. Fees earned in the other pool are not counted. The past does not tell you what comes next.
-        </p>
+        <ol className="lo-panel lo-steps">
+          {STEPS.map((x, i) => (
+            <li key={x.t}>
+              <b>
+                <i>{i + 1}</i>
+                {x.t}
+              </b>
+              <span>{x.d}</span>
+            </li>
+          ))}
+        </ol>
+        <p className="lo-fine">The best plan is picked after the fact, on the real prices. It shows what a plan can do, not what one will do next.</p>
         <div className="flex flex-wrap gap-x-8">
-          <Link href="/backtest" className="lo-more">
-            Replay it on your own position <ArrowRight className="h-4 w-4" />
-          </Link>
-          <Link href="/compare" className="lo-more">
-            Next to Revert, Krystal and Aperture <ArrowRight className="h-4 w-4" />
+          <Link href="/pool/new" className="lo-more">
+            Open a position with a plan <ArrowRight className="h-4 w-4" />
           </Link>
           <Link href="/docs#study" className="lo-more">
             {study.picked} real positions, with our rules on them
@@ -244,6 +174,44 @@ function Replayed() {
         </div>
       </div>
     </section>
+  );
+}
+
+function WalletForm() {
+  const router = useRouter();
+  const [text, setText] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const go = (e: React.FormEvent) => {
+    e.preventDefault();
+    const t = text.trim();
+    if (!/^0x[0-9a-fA-F]{40}$/.test(t) && !/^[^\s/]+\.[a-z]{2,}$/i.test(t)) return setError("Paste a wallet address (0x…) or an ENS name.");
+    router.push(`/wallet/${encodeURIComponent(t)}`);
+  };
+  return (
+    <form className="lo-check" onSubmit={go} noValidate>
+      <label htmlFor="wallet" className="sr-only">
+        Wallet address or ENS name
+      </label>
+      <input
+        id="wallet"
+        value={text}
+        onChange={(e) => {
+          setText(e.target.value);
+          setError(null);
+        }}
+        placeholder="0x… wallet address or ENS name"
+        autoComplete="off"
+        spellCheck={false}
+        aria-invalid={!!error}
+        aria-describedby="wallet-note"
+      />
+      <button type="submit" className="lo-btn lo-btn-primary">
+        Check wallet <ArrowRight className="h-4 w-4" />
+      </button>
+      <p id="wallet-note" className={error ? "bad" : undefined}>
+        {error ?? "Read-only. Nothing to connect, nothing to sign."}
+      </p>
+    </form>
   );
 }
 
@@ -318,41 +286,23 @@ function Costs() {
   );
 }
 
-const ASK = "If ETH drops below 2,300 for an hour, move everything into USDC/USDT, and come back when it is in my range again";
-function Words() {
-  const router = useRouter();
-  const [text, setText] = useState("");
-  return (
-    <form
-      className="lo-words lo-panel"
-      onSubmit={(e) => {
-        e.preventDefault();
-        router.push(`/backtest?ask=${encodeURIComponent(text.trim() || ASK)}`);
-      }}
-    >
-      <textarea rows={2} aria-label="Your plan, in words" placeholder={ASK} maxLength={500} value={text} onChange={(e) => setText(e.target.value)} />
-      <button className="lo-btn lo-btn-primary lo-btn-sm">
-        Make it a plan <ArrowRight className="h-4 w-4" />
-      </button>
-    </form>
-  );
-}
-
 function Footer() {
   return (
     <footer className="lo-end" data-pose="horizon">
       <h2 className="lo-h2">
         Set it in <em>orbit.</em>
       </h2>
-      <p className="lo-p">Say what you want in your own words, and see it as steps. It runs on a testnet, with free test tokens, and has not been audited yet.</p>
-      <Words />
+      <p className="lo-p">See what a plan would have done for your positions, then give your next one a plan. Plans run on a testnet for now, with free test tokens, and have not been audited yet.</p>
+      <div className="lo-wrap">
+        <WalletForm />
+      </div>
       <div className="lo-wrap lo-foot">
         <span className="flex items-center gap-2 text-[var(--ink)]">
           <Mark size={20} /> Alucard
         </span>
         <nav className="flex flex-wrap gap-x-5 gap-y-2" aria-label="Footer">
-          <Link href="/backtest">Backtest</Link>
-          <Link href="/compare">Compare</Link>
+          <Link href="/pool">Pool</Link>
+          <Link href="/swap">Swap</Link>
           <Link href="/docs">Docs</Link>
           <Link href="/keeper">Run rules for others</Link>
           <a href={GITHUB} target="_blank" rel="noreferrer">
@@ -397,23 +347,18 @@ export default function Landing() {
         </div>
         <div className="lo-wrap lo-hero-copy">
           <motion.p className="lo-eyebrow" {...rise(0)}>
-            Testnet · not audited yet
+            For Uniswap LPs · Ethereum, Base, Arbitrum
           </motion.p>
           <motion.h1 className="lo-h1" {...rise(0.1)}>
-            Give your
+            What did your
             <br />
-            liquidity <em>a plan.</em>
+            liquidity <em>leave behind?</em>
           </motion.h1>
           <motion.p className="lo-lead" {...rise(0.3)}>
-            Decide where your money goes when the price leaves, and what brings it back. Set your own prices, join conditions, move between pools and return.
+            Paste a wallet. We replay each of its Uniswap positions, open or closed, on its own pool&apos;s real history, and show what the best plan would have made.
           </motion.p>
-          <motion.div className="mt-8 flex flex-wrap gap-3" {...rise(0.45)}>
-            <Link href="/pool/new" className="lo-btn lo-btn-primary">
-              Build a plan <ArrowRight className="h-4 w-4" />
-            </Link>
-            <Link href="/backtest" className="lo-btn lo-btn-ghost">
-              See one replayed
-            </Link>
+          <motion.div {...rise(0.45)}>
+            <WalletForm />
           </motion.div>
         </div>
 
@@ -465,7 +410,7 @@ export default function Landing() {
         </motion.div>
       </section>
       <Parts />
-      <Replayed />
+      <Check />
       <Run />
       <Costs />
       <Footer />

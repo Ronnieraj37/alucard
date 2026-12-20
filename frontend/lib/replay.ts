@@ -1,5 +1,5 @@
 // Backtests: the request the engine (api/_engine.py) gets, and what it answers. The editor's backtest, the public
-// /backtest page and the home page's examples (scripts/examples.ts) all go through here.
+// builder's Test it goes through here.
 import type { PublicClient } from "viem";
 import { CHAIN_ID } from "./chain";
 import { ruleBookAbi } from "./generated/abis";

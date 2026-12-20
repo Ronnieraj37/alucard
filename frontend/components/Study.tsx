@@ -44,8 +44,8 @@ export default function Study() {
           <p className="mb-5 mt-1 text-[13px] text-[var(--muted)]">One line per position, from the worst ending to the best. Pick a rule to see what it would have changed.</p>
           <Endings />
           <div className="mt-4">
-            <Link href="/backtest" className="text-[13px] font-medium text-[var(--ink)] underline underline-offset-4 hover:text-[var(--glow)]">
-              Try this on your position →
+            <Link href="/" className="text-[13px] font-medium text-[var(--ink)] underline underline-offset-4 hover:text-[var(--glow)]">
+              Check your own positions →
             </Link>
           </div>
         </div>
@@ -190,8 +190,8 @@ function Spread() {
         </table>
         <p className="mt-2 text-[12px] text-[var(--muted)]">
           Number of positions, of {study.picked}. Without a rule the worst ended at {pct(stat("alone").worst)}.{" "}
-          <Link href="/backtest" className="font-medium text-[var(--ink2)] underline underline-offset-4 hover:text-white">
-            Try this on your position →
+          <Link href="/" className="font-medium text-[var(--ink2)] underline underline-offset-4 hover:text-white">
+            Check your own positions →
           </Link>
         </p>
       </div>
@@ -332,8 +332,8 @@ function Find() {
         </button>
       )}
       <div className="mt-3">
-        <Link href="/backtest" className="text-[13px] font-medium text-[var(--ink)] underline underline-offset-4 hover:text-[var(--glow)]">
-          Try this on your position →
+        <Link href="/" className="text-[13px] font-medium text-[var(--ink)] underline underline-offset-4 hover:text-[var(--glow)]">
+          Check your own positions →
         </Link>
       </div>
     </section>

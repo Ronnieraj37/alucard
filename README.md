@@ -5,22 +5,21 @@
 # Alucard
 
 **Give your liquidity a plan.**<br/>
-Decide where your money goes when the price leaves your Uniswap v4 range, and what brings it back. Replay the whole plan on real swaps before you sign.
+Paste a wallet and see what the best plan would have made with each of its real Uniswap positions. Then decide where your money goes when the price leaves your Uniswap v4 range, and what brings it back.
 
-[Backtest a plan](https://www.alucard.finance/backtest) · [Compare tools](https://www.alucard.finance/compare) · [App](https://www.alucard.finance) · [Security notes](audits/README.md) · [Deployments](deployments/README.md)
+[Check a wallet](https://www.alucard.finance) · [App](https://www.alucard.finance/pool/new) · [Security notes](audits/README.md) · [Deployments](deployments/README.md)
 
 </div>
 
 > **Status.** Testnet only, not audited. Contracts live on Ethereum Sepolia ([addresses](deployments/README.md)). Version 1 (hackathon) is in git history (`2e2928f`).
 
-![Alucard replay on real swaps](frontend/public/shots/backtest.jpg)
-
 ## What it does
 
-Exits, new ranges and compounding are not new: [other tools](https://www.alucard.finance/compare) do them today, with real money. Alucard joins them into one **plan**: what to do if the price falls, what to do if it rises, and what brings the money back.
+Exits, new ranges and compounding are not new: other tools do them today, with real money. Alucard joins them into one **plan**: what to do if the price falls, what to do if it rises, and what brings the money back.
 
 - **One example plan:** *When ETH drops below 2,000 and stays there for 30 minutes, move everything into USDC/USDT and earn there. Come back to my same range once ETH is 1% back inside it. Meanwhile, if ETH rises past 2,600, take out 25% of what is left every 5% higher, up to four times.*
-- **Replay before signing:** [Backtest](https://www.alucard.finance/backtest) your own plan swap-by-swap next to the same position without a plan and next to just holding. Leaving low and coming back higher locks in a loss, and the replay shows it.
+- **Check a wallet:** paste any address. Each of its Uniswap v3 and v4 positions on Ethereum, Base and Arbitrum, open or closed, is replayed on its own pool's real history with 12 plans, next to what it really made. The real result is exact; the best plan is picked in hindsight, and the page says so.
+- **Replay before signing:** test your own plan swap by swap next to the same position without a plan and next to just holding. Leaving low and coming back higher locks in a loss, and the replay shows it.
 - **On existing or new positions:** Attach a plan to a Uniswap v4 position in a listed pool, wherever it was opened. Change it or take it off at any time. An assistant can draft the steps; only you sign.
 - **Honest limits today:** Five listed Sepolia pools, two sides per plan, two conditions per side; a plan that asks your own condition contract cannot be replayed, and re-ranging needs your approval for all your v4 positions.
 

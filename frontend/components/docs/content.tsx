@@ -75,7 +75,7 @@ export const SECTIONS: DocSection[] = [
             { icon: Wallet, title: "You keep the position", text: "It is an ordinary Uniswap NFT in your own wallet, before, during and after.", href: "#custody" },
             { icon: KeyRound, title: "Works with what you have", text: "Add a plan to any Uniswap v4 position in a supported pool, whenever you like.", href: "#existing" },
             { icon: Waypoints, title: "Move to another pool and back", text: "Earn in a stablecoin pool while ETH is out of range, and come back by your own rule.", href: "#strategies" },
-            { icon: FlaskConical, title: "Backtests", text: "Replay your plan on real swaps before you sign, next to no plan and to just holding.", href: "#backtest" },
+            { icon: FlaskConical, title: "Check a wallet", text: "See what the best plan would have made with each of your real Uniswap positions.", href: "#backtest" },
             { icon: Bot, title: "Anyone can run a step", text: "No company in the middle: whoever runs a step that is due gets its gas paid, and a margin.", href: "#keepers" },
             { icon: Target, title: "Limit orders", text: "Sell at a price you choose, and earn pool fees while it fills.", href: "#limit-orders" },
           ]}
@@ -531,22 +531,49 @@ export const SECTIONS: DocSection[] = [
   },
   {
     id: "backtest",
-    title: "Backtesting",
+    title: "Checking a wallet, testing a plan",
     group: "guide",
-    keywords: "backtest history replay results windows",
+    keywords: "backtest history replay results wallet check positions best plan",
     render: () => (
-      <Section id="backtest" title="Backtesting" lead="See what your plan would have done on real history before you use it.">
+      <Section id="backtest" title="Checking a wallet, testing a plan" lead="See what a plan would have done with your own positions, and test a plan before you use it.">
+        <h3>Checking a wallet</h3>
         <p>
-          On the <Link href="/backtest">Backtest</Link> page, pick a pair and a range, or type the number of a real v3 or v4 position, and choose a plan. No wallet is
-          needed, and the link keeps everything, so you can share it. In the builder, <Kbd>Test it</Kbd> does the same with the plan you are making. The engine takes the
-          exact words the contract would store and replays them swap by swap: conditions, waits, the keeper&apos;s delay, withdrawals, swaps with your slippage
-          limit, re-ranges, moves and the way back, repeats, gas and our fee.
+          On the <Link href="/">home page</Link>, paste a wallet address or an ENS name. Every Uniswap v3 and v4 position the wallet received on Ethereum, Base and
+          Arbitrum is listed, open and closed. For each one the server reads the position&apos;s own pool, at the block it was opened and at hundreds to thousands
+          of moments after it, about every 15 minutes (up to 4,000 moments): the price, the pool&apos;s liquidity, its fee counters, the fee counters inside the
+          position&apos;s range, and the position&apos;s size, with the exact blocks where money went in or out. Read with free public nodes; no wallet is needed.
         </p>
-        <Shot
-          src="/shots/backtest.jpg"
-          alt="The backtest: the plan, the same position without it, and just holding"
-          caption="“Leave, earn, come back” on $10,000 of ETH/USDC over 180 days. Here it ended below the same position without a plan. One period can flatter or hide a plan: use “Every 30 days”."
-        />
+        <ul>
+          <li>
+            <strong>What it really made</strong> is exact: money taken out, what is still in it, and the fees it earned (its size times the growth of the fee counter
+            inside its range), less the money put in, each in dollars of its own day. Checked against the fees really collected on chain for closed positions: the
+            same to the last unit.
+          </li>
+          <li>
+            <strong>Each plan</strong> (12: one of each ready-made plan that needs no second pool, and a stop joined with taking profit in steps) is replayed with the
+            same money in the same range, through the same engine as below. Money goes in at the same times as yours; when you took some out, the replay takes the same
+            part of everything it has then, so a plan still pays every later step&apos;s gas in full. It pays gas at that day&apos;s base fee, the swaps&apos; costs and
+            our fees.
+          </li>
+          <li>
+            <strong>The fee check</strong>: the same replay without a plan must come within 20% of the fees the position really earned, or no result is shown for that
+            position. A plan that did better by less than that gap is not shown as better.
+          </li>
+          <li>
+            <strong>The best plan is picked after the fact.</strong> With 12 plans to choose from, one often beats doing nothing on past prices. It shows what a plan
+            could have done, not what one will do next.
+          </li>
+          <li>
+            <strong>Not compared</strong>: pairs with neither a dollar coin, ETH nor BTC (no reliable dollar price), pools whose hook changes what swaps move or
+            whose fee changes from swap to swap, positions opened outside their range (orders to swap at a price), with less than $100 in them, open for less than an
+            hour, or that reached the wallet already closed. A position the wallet sent on is followed only until it left. Prices between two moments, and a stop&apos;s exact fill, are estimates.
+          </li>
+        </ul>
+        <h3>Testing a plan</h3>
+        <p>
+          In the builder, <Kbd>Test it</Kbd> replays the plan you are making. The engine takes the exact words the contract would store and replays them swap by swap:
+          conditions, waits, the keeper&apos;s delay, withdrawals, swaps with your slippage limit, re-ranges, moves and the way back, repeats, gas and our fee.
+        </p>
         <ul>
           <li>
             <strong>Real mainnet swaps of your pair</strong> (the default): a testnet pool has no traders, so the replay uses every swap of the Ethereum

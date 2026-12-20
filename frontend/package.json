@@ -9,7 +9,7 @@
     "start": "next start",
     "bot": "tsx scripts/bot/bot.ts",
     "typecheck": "tsc --noEmit",
-    "dev:api": ".venv/bin/python api/backtest.py",
+    "dev:api": ".venv/bin/python api/backtest.py & .venv/bin/python api/wallet.py",
     "setup:api": "python3 -m venv .venv && .venv/bin/pip install -r requirements.txt",
     "check": "tsc --noEmit && tsx scripts/check-facts.ts && ([ ! -x .venv/bin/python ] || .venv/bin/python -I api/test_chain_history.py)"
   },

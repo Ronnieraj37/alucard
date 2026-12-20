@@ -13,8 +13,7 @@ import { CHAIN_ID, CHAINS, type ChainId, SUPPORTED, setChain } from "@/lib/chain
 import { useTx } from "@/lib/tx";
 
 const NAV = [
-  { href: "/backtest", label: "Backtest" },
-  { href: "/compare", label: "Compare" },
+  { href: "/wallet", label: "Check", home: true },
   { href: "/swap", label: "Swap" },
   { href: "/pool", label: "Pool" },
   { href: "/keeper", label: "Keeper" },
@@ -52,7 +51,7 @@ export default function Header() {
           {NAV.map((n) => (
             <Link
               key={n.href}
-              href={n.href}
+              href={"home" in n ? "/" : n.href}
               aria-current={path.startsWith(n.href) ? "page" : undefined}
               className={`rounded-full px-1.5 py-1.5 text-[13px] transition-colors md:px-3.5 md:py-2 md:text-sm ${PHONE_MORE.includes(n.href) ? "max-md:hidden " : ""}${path.startsWith(n.href) ? "bg-white/10 text-white" : "text-[var(--muted)] hover:bg-white/5 hover:text-white"}`}
             >
@@ -129,8 +128,8 @@ function WalletMenu({ address, busy, onFaucet, onDisconnect }: { address: string
 }
 
 /** The network the app is on, and the others it is deployed on. */
-/** On a phone the bar holds Backtest and Pool; these sit under More. */
-const PHONE_MORE = ["/compare", "/swap", "/keeper", "/docs"];
+/** On a phone the bar holds Check and Pool; these sit under More. */
+const PHONE_MORE = ["/swap", "/keeper", "/docs"];
 
 function MoreMenu({ path }: { path: string }) {
   const { open, setOpen, ref } = useMenu();
