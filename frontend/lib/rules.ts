@@ -1116,10 +1116,11 @@ export const TEMPLATES: Template[] = [
     id: "aprExit",
     name: "Leave when fees dry up",
     group: "Fees",
-    hint: "Withdraw everything if the position earns less than 5% a year",
+    hint: "Withdraw everything if the position earns less than 5% a year for a whole day",
     short: "Withdraw under 5% a year",
     build: (p) => {
-      const lane: Lane = { trigger: { kind: "apr", aprPct: 5 }, actions: exitTo(null), repeat: false };
+      // 24 hours in a row under 5%: an hour or two of quiet trading says little about a year
+      const lane: Lane = { trigger: { kind: "apr", aprPct: 5 }, actions: exitTo(null), repeat: false, holdMinutes: 1440 };
       return contractSide(p, "down") === "lower" ? { down: lane, up: emptyLane() } : { down: emptyLane(), up: lane };
     },
   },

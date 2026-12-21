@@ -311,6 +311,9 @@ def base_is0(p: dict) -> bool:
     return rank[_money(p["t0"])] > rank[_money(p["t1"])]
 
 
+MAX_FEE = 30_000  # 3% a swap: legitimate pools stay far below; above it are mostly pools made to catch swaps
+
+
 def _unsupported(p: dict) -> str | None:
     if p["d0"] is None or p["d1"] is None:
         return "One of its tokens does not say how many decimals it has."
@@ -318,6 +321,8 @@ def _unsupported(p: dict) -> str | None:
         return "Neither token is a dollar, ETH or BTC, so it has no reliable dollar price."
     if p["fee"] & 0x800000:
         return "Its pool's fee changes from swap to swap, which the replay cannot follow yet."
+    if p["fee"] > MAX_FEE:
+        return f"Its pool charges {p['fee'] / 10_000:g}% a swap, far above normal pools (at most 1% on Uniswap v3), so it is not compared."
     if p["hooks"] & 0b1111:  # the four permissions that let a hook change what a swap or a deposit moves
         return "Its pool's hook changes what swaps and deposits move."
     return None

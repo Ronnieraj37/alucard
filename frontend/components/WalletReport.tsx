@@ -108,6 +108,8 @@ export default function WalletReport({ address }: { address: string }) {
   const finished = results.filter((x) => x.c.state === "done" && x.c.result && !x.c.result.why && !x.c.result.rough);
   const better = finished.filter((x) => x.c.result!.best != null && matters(x.c.result!.gains![x.c.result!.best!]!, x.c.result!.paidIn));
   const extra = better.reduce((s, x) => s + x.c.result!.gains![x.c.result!.best!]!, 0);
+  const stops = finished.map((x) => stopGain(x.p, x.c.result!)).filter((g): g is number => g != null);
+  const stopTotal = stops.reduce((s, g) => s + g, 0);
   const pending = results.filter((x) => x.c.state === "waiting" || x.c.state === "loading").length;
   // the ones a plan beat by most first, then the others in time order
   const order = (x: (typeof results)[number]) => {
@@ -139,6 +141,11 @@ export default function WalletReport({ address }: { address: string }) {
               ? `${better.length} of ${finished.length} ${finished.length === 1 ? "position" : "positions"} would have made more with one of the ${plans} plans we tried. Each plan is replayed on the real prices and picked after the fact: it shows what a plan can do, not what it will do.`
               : "Each position is replayed on its own pool's real history, with each of our ready-made plans."}
           </p>
+          {stops.length > 0 && (
+            <p className="mt-2 max-w-[52ch] text-[13px] leading-relaxed text-[var(--muted)]">
+              One plan you could have chosen on day one, a plain stop loss on every position: <span className="text-[var(--ink)]">{about(stopTotal, finished.reduce((s, x) => s + x.c.result!.paidIn, 0))}</span>.
+            </p>
+          )}
         </div>
         <Stat label="Positions found" value={listing ? "…" : String(positions.length)} note={skipped.length ? `${skipped.length} not compared` : undefined} />
         <Stat label="Compared" value={`${finished.length}${pending ? ` · ${pending} to go` : ""}`} note={pending ? "Each takes 5 to 30 seconds" : undefined} />
@@ -190,6 +197,14 @@ export default function WalletReport({ address }: { address: string }) {
   );
 }
 
+/** What a plain stop loss would have changed: the one plan here a user could pick before knowing how the price moves. */
+function stopGain(p: WalletPosition, r: Result) {
+  const i = plansFor(p).tried.findIndex((t) => t.idea.id === "stopLoss");
+  const g = i < 0 ? null : r.gains?.[i];
+  return g == null ? null : g;
+}
+const about = (g: number, paidIn: number, noise = 0) => (matters(Math.abs(g), paidIn) && Math.abs(g) > noise ? `${money(Math.abs(g))} ${g > 0 ? "more" : "less"}` : "about the same");
+
 function Stat({ label, value, note }: { label: string; value: string; note?: string }) {
   return (
     <div>
@@ -209,6 +224,7 @@ function PositionCard({ p, c, retry }: { p: WalletPosition; c: Compared; retry: 
   const shown = r && !r.why && !r.rough;
   const wins = shown && best && matters(gain, r.paidIn);
   const link = wins ? tryLink(p, best.idea, (q) => historiesFor(q)[0]?.last) : null;
+  const stop = shown && best?.idea.id !== "stopLoss" ? stopGain(p, r) : null;
 
   return (
     <article className="card overflow-hidden">
@@ -287,6 +303,11 @@ function PositionCard({ p, c, retry }: { p: WalletPosition; c: Compared; retry: 
                 None of the {made.tried.length} plans we tried would have made more with the same money over the same time, by more than our replay can be off by.
               </p>
             </>
+          )}
+          {stop != null && (
+            <p className="mt-4 border-t border-white/[0.06] pt-3 text-[13px] text-[var(--muted)]">
+              A plain stop loss, a plan you could have picked on day one: <span className="text-[var(--ink)]">{about(stop, r!.paidIn, Math.abs((r!.replayFees ?? r!.fees) - r!.fees))}</span>
+            </p>
           )}
         </div>
       </div>
