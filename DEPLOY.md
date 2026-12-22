@@ -6,7 +6,6 @@
 | Backtest API (`frontend/api/backtest.py`) | the same Vercel project (Python function) | free |
 | Bot: keeper, and arbitrage on a testnet (`frontend/scripts/bot/`) | any host that runs a container all day | the host, and the bot's gas |
 | Backup keeper | GitHub Actions, every 5 minutes (`.github/workflows/keeper.yml`) | free on a public repo |
-| Backup keeper on-chain | Reactive Network (`src/reactive/`, section 2) | a fee for every tick, on both chains |
 | Contracts (`src/`) | section 4 | gas |
 
 Keys live only in git-ignored files (`.env`, `frontend/.env.local`) or in the hosts' secret settings.
@@ -69,28 +68,7 @@ secrets.
 Backup on GitHub Actions: secrets `KEEPER_PRIVATE_KEY` and `SEPOLIA_RPC_URL`, variable `KEEPER_ENABLED` = `true`. It runs
 one round every five minutes, so stops wait longer: a second line, not the main one.
 
-### The on-chain backup: Reactive Network
-
-Two small contracts that need no server of ours. `ReactiveClock` lives on Reactive Network and asks for one call on every
-tick of its clock. `ReactiveKeeper` lives where the rules are, gets that call, and runs and pokes whatever is due, through
-the same public functions as everybody. It has no special rights, and nothing depends on it: rules run the same without it.
-
-```bash
-set -a; source .env; set +a
-cast send 0x9b9BB25f1A81078C544C829c5EB7822d747Cf434 "request(address)" <your address> --value 0.3ether \
-  --rpc-url "$SEPOLIA_RPC" --private-key "$PRIVATE_KEY"      # testnet only: Reactive's faucet, 1 ETH = 100 lREACT
-RPC="$SEPOLIA_RPC" NAME=sepolia PROXY=0xAa14d9Cd0f788Ca23d11805986C1d8bd035D23b4 script/deploy-reactive.sh
-```
-
-- **What it costs.** Every tick is billed on Reactive, and every call on our chain, also when nothing is due. So it should
-  be slow: every ~17 minutes is the default, and `set(keeper, cron)` changes it (`cron` = 0 stops it). What its runs earn
-  goes to its owner.
-- **Keep both funded.** Deliveries stop while either contract owes anything; send it coins and call `coverDebt()`.
-  `withdraw()` returns the rest to the owner.
-- **State on Sepolia (2026-12-14).** The clock ticks and asks for its calls, and the keeper accepts calls from Reactive's
-  proxy only. Reactive's testnet relay has delivered nothing to Sepolia since 2026-12-10, to anybody, so no call has
-  arrived yet. The clock is set to every ~3 hours meanwhile. Before relying on it on a mainnet, check that deliveries
-  arrive there.
+The Reactive Network backup keeper lives on the `reactive` branch: it is not part of the app or the audit.
 
 ## Local development
 

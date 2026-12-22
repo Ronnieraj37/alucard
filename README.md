@@ -85,7 +85,6 @@ src/interfaces/     one interface per contract, with its errors, events and docs
 src/base/           ReentrancyLock
 src/libraries/      Steps (run by delegatecall), MixPlanner, OrderState, PriceMath
 src/lens/           Scanner (read-only, for keepers)
-src/reactive/       a backup keeper that Reactive Network wakes up (nothing depends on it)
 src/testnet/        test tokens, faucet, mock feed (not for a mainnet)
 test/               unit and fuzz tests per contract and library
 test/autopilot/     Autopilot tests, one file per topic (Autopilot.<topic>.t.sol)
