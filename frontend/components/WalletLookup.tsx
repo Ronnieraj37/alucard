@@ -6,7 +6,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { isAddress } from "viem";
 import WalletReport from "@/components/WalletReport";
-import { resolveWallet } from "@/lib/wallet";
+import { positionOf, resolveWallet } from "@/lib/wallet";
 
 export default function WalletLookup({ name }: { name: string }) {
   const [address, setAddress] = useState<string | null>(isAddress(name) ? name.toLowerCase() : null);
@@ -19,7 +19,7 @@ export default function WalletLookup({ name }: { name: string }) {
       .then((a) => setAddress(a.toLowerCase()))
       .catch((e: Error) => setError(e.message));
   }, [name]);
-  if (address) return <WalletReport address={address} />;
+  if (address) return <WalletReport address={address} pin={positionOf(name)} />;
   return (
     <div className="mx-auto max-w-[1240px] px-4 py-16 text-center md:px-6">
       {error ? (

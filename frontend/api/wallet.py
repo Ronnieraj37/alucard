@@ -47,7 +47,8 @@ def positions(q: dict) -> dict:
     address = q.get("address", "")
     if not ADDRESS.match(address):
         raise ValueError("address must be 0x and 40 hex digits")
-    return _lp.positions_of(_net(q.get("net")), address)
+    pin = re.fullmatch(r"([34]):(\d{1,78})", q.get("pin", ""))
+    return _lp.positions_of(_net(q.get("net")), address, (int(pin[1]), int(pin[2])) if pin else None)
 
 
 def compare(req: object) -> dict:

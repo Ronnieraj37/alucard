@@ -209,13 +209,16 @@ def keccak(data: bytes) -> bytes:
 
 # ---------------------------------------------------------------- which positions
 
-def _received(net: Net, wallet: str) -> tuple[list[dict], bool]:
-    """Every position NFT this wallet was ever sent, newest first: {v, id, block, time}; and whether there were more."""
+def _received(net: Net, wallet: str, pin: tuple[int, int] | None = None) -> tuple[list[dict], bool]:
+    """Every position NFT this wallet was ever sent, newest first: {v, id, block, time}; and whether there were more.
+    `pin` (v, id), a position the visitor came for: looked for further back and put first, so it is never cut off."""
     url = _alchemy(net)
     if not url:
         raise RuntimeError("This server has no node that can list a wallet's positions")
-    def ask(side: str) -> dict:
-        q = {"fromBlock": "0x0", "toBlock": "latest", side: wallet, "contractAddresses": [net.nft3, net.nft4], "category": ["erc721"], "order": "desc", "maxCount": hex(1000 if side == "fromAddress" else 200)}
+    def ask(side: str, page: str | None = None) -> dict:
+        q = {"fromBlock": "0x0", "toBlock": "latest", side: wallet, "contractAddresses": [net.nft3, net.nft4], "category": ["erc721"], "order": "desc", "maxCount": hex(1000 if side == "fromAddress" or page else 200)}
+        if page:
+            q["pageKey"] = page
         for k in range(5):
             try:
                 res = _post(url, {"jsonrpc": "2.0", "id": 1, "method": "alchemy_getAssetTransfers", "params": [q]}, 20)
@@ -241,8 +244,22 @@ def _received(net: Net, wallet: str) -> tuple[list[dict], bool]:
         # it is this wallet's until it sends it on: what happens after that is someone else's
         until = min((x for x in gone.get((v, nid), []) if x > b), default=None)
         out.append({"v": v, "id": nid, "block": b, "until": until, "minted": int(t["from"], 16) == 0})
-    res = {"result": got}
-    return out[:MAX_POSITIONS], len(out) > MAX_POSITIONS or bool(res["result"].get("pageKey"))
+    more = len(out) > MAX_POSITIONS or bool(got.get("pageKey"))
+    if pin and pin not in seen:
+        # further back, a few pages at most: wallets with thousands of positions are apps, not the LPs this is for
+        page = got.get("pageKey")
+        for _ in range(5):
+            if not page:
+                break
+            older = ask("toAddress", page)
+            hit = next((t for t in older["transfers"] if key(t) == pin), None)
+            if hit:
+                # the wallet holds it now, so its newest arrival is the one that counts and it was not sent on since
+                out.append({"v": pin[0], "id": pin[1], "block": int(hit["blockNum"], 16), "until": None, "minted": int(hit["from"], 16) == 0})
+                break
+            page = older.get("pageKey")
+    out.sort(key=lambda p: (p["v"], p["id"]) != pin)  # stable: the pinned one first, the rest newest first
+    return out[:MAX_POSITIONS], more
 
 
 def _text(h: str | None) -> str:
@@ -343,9 +360,9 @@ def _tick_call(net: Net, p: dict) -> tuple[str, str]:
     return (p["pool"], "3850c7bd") if p["v"] == 3 else (net.view4, "c815641c" + p["pool"][2:])
 
 
-def positions_of(net: Net, wallet: str) -> dict:
+def positions_of(net: Net, wallet: str, pin: tuple[int, int] | None = None) -> dict:
     """The positions of a wallet, newest first, each with what a browser needs to make plans for it."""
-    found, more = _received(net, wallet.lower())
+    found, more = _received(net, wallet.lower(), pin)
     ps = _describe(net, found)
     head = _head(net) - 5
     now = rpc_all(net, [eth_call(*_size_call(net, p), min(head, (p.get("until") or head + 1) - 1)) for p in ps])

@@ -10,7 +10,7 @@ import WalletCheck from "@/components/WalletCheck";
 import { CONTACT_X } from "@/lib/facts";
 import { fmt } from "@/lib/pools";
 import { historiesFor } from "@/lib/replay";
-import { NETWORKS, type Network, type Result, type WalletPosition, planWords, plansFor, tryLink } from "@/lib/wallet";
+import { NETWORKS, type Network, type PositionRef, type Result, type WalletPosition, planWords, plansFor, tryLink } from "@/lib/wallet";
 
 const C_PLAN = "#f7a8cf";
 const C_WAS = "#7d7a9c";
@@ -41,7 +41,7 @@ async function getJson<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 /** The positions on every network, as they arrive, and each one compared, three at a time. */
-function useWallet(address: string) {
+function useWallet(address: string, pin: PositionRef | null) {
   const nets = Object.keys(NETWORKS) as Network[];
   const [lists, setLists] = useState<Listed[]>(nets.map((net) => ({ net, state: "loading", positions: [] })));
   const [done, setDone] = useState<Record<string, Compared>>({});
@@ -51,7 +51,7 @@ function useWallet(address: string) {
     setLists(nets.map((net) => ({ net, state: "loading", positions: [] })));
     setDone({});
     nets.forEach((net, i) =>
-      getJson<{ positions: Omit<WalletPosition, "net">[]; more: boolean }>(`/api/wallet?net=${net}&address=${address}`)
+      getJson<{ positions: Omit<WalletPosition, "net">[]; more: boolean }>(`/api/wallet?net=${net}&address=${address}${pin?.net === net ? `&pin=${pin.v}:${pin.id}` : ""}`)
         .then((r) => live && setLists((l) => l.map((x, k) => (k === i ? { net, state: "done", positions: r.positions.map((p) => ({ ...p, net })), more: r.more } : x))))
         .catch((e: Error) => live && setLists((l) => l.map((x, k) => (k === i ? { net, state: "error", error: e.message, positions: [] } : x)))),
     );
@@ -59,9 +59,11 @@ function useWallet(address: string) {
       live = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [address]);
+  }, [address, pin?.net, pin?.v, pin?.id]);
 
-  const positions = useMemo(() => lists.flatMap((l) => l.positions).sort((a, b) => b.opened - a.opened), [lists]);
+  // newest first; a position the visitor came for by its link comes before all
+  const pinned = (p: WalletPosition) => !!pin && p.net === pin.net && p.v === pin.v && p.id === pin.id;
+  const positions = useMemo(() => lists.flatMap((l) => l.positions).sort((a, b) => Number(pinned(b)) - Number(pinned(a)) || b.opened - a.opened), [lists]); // eslint-disable-line react-hooks/exhaustive-deps
   const key = (p: WalletPosition) => `${p.net}:${p.v}:${p.id}`;
 
   // compare the ones that can be compared, newest first, a few at a time, and fewer at once on networks whose free
@@ -100,8 +102,8 @@ function useWallet(address: string) {
   return { lists, positions, compared: (p: WalletPosition) => done[key(p)] ?? ({ state: "waiting" } as Compared), key, retry };
 }
 
-export default function WalletReport({ address }: { address: string }) {
-  const { lists, positions, compared, key, retry } = useWallet(address);
+export default function WalletReport({ address, pin = null }: { address: string; pin?: PositionRef | null }) {
+  const { lists, positions, compared, key, retry } = useWallet(address, pin);
   const listing = lists.some((l) => l.state === "loading");
   const usable = positions.filter((p) => !p.why);
   const skipped = positions.filter((p) => p.why);
