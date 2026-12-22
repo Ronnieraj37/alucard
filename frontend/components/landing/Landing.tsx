@@ -230,7 +230,7 @@ function WalletForm() {
 
 const RUN = [
   { t: "The price gets there", d: "A pool's price counts only while it is near Chainlink's. A small push inside that band can still trip a price rule early, so a plan can ask for time, or for Chainlink's own price." },
-  { t: "The plan is due", d: "Our bot looks at every plan every few seconds. It has no special rights." },
+  { t: "The plan is due", d: "Our bot checks the plans for you. It has no special rights." },
   { t: "Anyone runs it", d: `Whoever does is paid the gas and ${KEEPER_MARGIN_PCT}% on top. Trailing stops and waits also need someone to note the price in between. Nobody is paid for that: today our bot does it.` },
   { t: "The contract does what you signed", d: "It checks everything again first. Tokens go to your wallet or into your next position, never to us." },
 ];

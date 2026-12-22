@@ -615,7 +615,7 @@ export const SECTIONS: DocSection[] = [
     render: () => (
       <Section id="keepers" title="Who runs the steps" lead="A blockchain does nothing by itself: someone has to send the transaction.">
         <p>
-          We run a keeper that checks every plan every few seconds. But it has no special rights: <strong>anyone</strong> can run a step whose condition is
+          We run a keeper that checks every plan every few seconds while it is on. On testnet it runs on one computer, so it can be off for a while. It has no special rights: <strong>anyone</strong> can run a step whose condition is
           true, from the <Link href="/keeper">Keeper</Link> page or with their own bot, and gets the gas and the {KEEPER_MARGIN_PCT}% margin. If our keeper stops, others can
           carry on, and you can always run your own step.
         </p>

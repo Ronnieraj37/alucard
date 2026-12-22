@@ -68,7 +68,7 @@ export default function Keeper() {
       <div className="flex items-start gap-3">
         <div>
           <h1 className="page-h">The <em>keeper.</em></h1>
-          <div className="page-sub mt-3">Anyone can run a step that is ready. Its owner pays you the gas and {KEEPER_MARGIN_PCT}% on top. Our bot does it all day; you can too, or <Link href="/docs#keepers" className="underline">run your own with one command</Link>.</div>
+          <div className="page-sub mt-3">Anyone can run a step that is ready. Its owner pays you the gas and {KEEPER_MARGIN_PCT}% on top. Our bot does it too, but on testnet it runs on one computer and can be off for a while. You can run them yourself, or <Link href="/docs#keepers" className="underline">run your own with one command</Link>.</div>
         </div>
         <button className="btn btn-light ml-auto !p-2" onClick={() => q.refetch()} title="Refresh">
           <RefreshCw className={`h-4 w-4 ${q.isFetching ? "animate-spin" : ""}`} />
