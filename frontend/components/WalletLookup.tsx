@@ -25,7 +25,7 @@ export default function WalletLookup({ name }: { name: string }) {
       {error ? (
         <>
           <p className="text-[15px]">{error}</p>
-          <Link href="/" className="btn btn-dark !rounded-full mt-5 inline-flex">
+          <Link href="/wallet" className="btn btn-dark !rounded-full mt-5 inline-flex">
             Try another
           </Link>
         </>

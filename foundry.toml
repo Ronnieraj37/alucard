@@ -28,4 +28,4 @@ runs = 10000
 [profile.deep.invariant]
 runs = 500
 depth = 100
-fail_on_revert = false
+fail_on_revert = true

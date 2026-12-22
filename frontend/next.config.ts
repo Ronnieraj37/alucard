@@ -17,6 +17,8 @@ const nextConfig: NextConfig = {
       // checking a wallet replaced the two replay pages
       { source: "/backtest", destination: "/", permanent: true },
       { source: "/compare", destination: "/", permanent: true },
+      // Alucard is plans for LP positions: the swap and limit-order page is gone
+      { source: "/swap", destination: "/pool", permanent: true },
     ];
   },
   // a wallet app must not be shown inside another site's page, where clicks could be stolen (clickjacking)

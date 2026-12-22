@@ -20,7 +20,7 @@ interface IScanner {
     function scan(IAutopilot pilot, uint256 from, uint256 size) external view returns (Due[] memory due);
 
     /// @notice Whether a run of this rule could repay its runner's gas now: the owner's limit and the money it has in it
-    /// cover at least the cheapest run. Reverts without a price. A keeper that cannot simulate first asks this before
+    /// cover at least the cheapest run. False without a price for gas. A keeper that cannot simulate first asks this before
     /// `scan`, so rules that look due but pay nothing do not use up its gas.
     function pays(IAutopilot pilot, uint256 id) external view returns (bool);
 }

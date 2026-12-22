@@ -144,17 +144,20 @@ contract AutopilotHandler is AutopilotFixture {
         (cs[0], cs[1], cs[2]) =
         (uint160(Currency.unwrap(c0)), uint160(Currency.unwrap(c1)), uint160(Currency.unwrap(c2)));
         vm.prank(who);
-        pilot.cashOut(cs, who);
-        // only what the owner's live rules wait with stays
-        uint256[3] memory waits;
-        uint256[] memory ids = pilot.ids(0, pilot.count());
-        for (uint256 i; i < ids.length; ++i) {
-            if (pilot.ruleOf(ids[i]).owner != who) continue;
-            IAutopilot.Plan memory plan = pilot.planOf(ids[i]);
-            (waits[0], waits[1]) = (waits[0] + plan.held0, waits[1] + plan.held1); // all in the c0 / c1 pool
-        }
-        for (uint256 i; i < 3; ++i) {
-            if (poolManager.balanceOf(who, cs[i]) != waits[i]) _break("cashOut paid too much or too little");
+        try pilot.cashOut(cs, who) {
+            // only what the owner's live rules wait with stays
+            uint256[3] memory waits;
+            uint256[] memory ids = pilot.ids(0, pilot.count());
+            for (uint256 i; i < ids.length; ++i) {
+                if (pilot.ruleOf(ids[i]).owner != who) continue;
+                IAutopilot.Plan memory plan = pilot.planOf(ids[i]);
+                (waits[0], waits[1]) = (waits[0] + plan.held0, waits[1] + plan.held1); // all in the c0 / c1 pool
+            }
+            for (uint256 i; i < 3; ++i) {
+                if (poolManager.balanceOf(who, cs[i]) != waits[i]) _break("cashOut paid too much or too little");
+            }
+        } catch (bytes memory why) {
+            if (bytes4(why) != Steps.NothingToMove.selector) _break("cashOut failed for another reason");
         }
     }
 

@@ -6,6 +6,7 @@ import { ArrowRight, ChevronDown, Loader2, TriangleAlert } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { LineChart } from "@/components/Backtest";
+import WalletCheck from "@/components/WalletCheck";
 import { CONTACT_X } from "@/lib/facts";
 import { fmt } from "@/lib/pools";
 import { historiesFor } from "@/lib/replay";
@@ -122,12 +123,10 @@ export default function WalletReport({ address }: { address: string }) {
 
   return (
     <div className="mx-auto w-full max-w-[1240px] px-4 pb-20 pt-6 md:px-6">
-      <p className="text-[13px] text-[var(--muted)]">
-        <Link href="/" className="hover:text-[var(--ink)]">
-          Check another wallet
-        </Link>
-      </p>
-      <h1 className="page-h sm mt-2 break-all">{address.slice(0, 6) + "…" + address.slice(-4)}</h1>
+      <div className="max-w-[760px]">
+        <WalletCheck current={address} />
+      </div>
+      <h1 className="page-h sm mt-6 break-all">{address.slice(0, 6) + "…" + address.slice(-4)}</h1>
       <p className="mt-1 text-[13px] text-[var(--muted)]">Uniswap v3 and v4 positions on Ethereum, Base and Arbitrum</p>
 
       <section className="card mt-6 grid gap-6 p-5 md:grid-cols-[1.4fr_1fr_1fr] md:p-6" aria-live="polite">
@@ -193,6 +192,7 @@ export default function WalletReport({ address }: { address: string }) {
           Contact us on X
         </a>
       </p>
+      <p className="mt-3 text-[12px] text-[var(--muted2)]">Uniswap is a trademark of Uniswap Labs. Alucard is independent and not affiliated with or endorsed by Uniswap Labs.</p>
     </div>
   );
 }

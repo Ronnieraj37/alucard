@@ -1,7 +1,7 @@
 "use client";
 
 import { GAS_FAUCETS } from "@/lib/chain";
-import { ArrowLeftRight, Bot, FlaskConical, KeyRound, Layers, ShieldCheck, Target, Wallet, Waypoints } from "lucide-react";
+import { ArrowLeftRight, Bot, FlaskConical, KeyRound, Layers, ShieldCheck, Wallet, Waypoints } from "lucide-react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { DEPLOYMENTS } from "@/lib/deployments";
@@ -77,7 +77,6 @@ export const SECTIONS: DocSection[] = [
             { icon: Waypoints, title: "Move to another pool and back", text: "Earn in a stablecoin pool while ETH is out of range, and come back by your own rule.", href: "#strategies" },
             { icon: FlaskConical, title: "Check a wallet", text: "See what the best plan would have made with each of your real Uniswap positions.", href: "#backtest" },
             { icon: Bot, title: "Anyone can run a step", text: "No company in the middle: whoever runs a step that is due gets its gas paid, and a margin.", href: "#keepers" },
-            { icon: Target, title: "Limit orders", text: "Sell at a price you choose, and earn pool fees while it fills.", href: "#limit-orders" },
           ]}
         />
         <Callout kind="note">
@@ -423,33 +422,6 @@ export const SECTIONS: DocSection[] = [
           <li>Fees are collected or reinvested only once the run&apos;s gas is {GAS_LIMIT.ofFeesPct}% of them or less; our {FEE.feesPct}% fee comes on top.</li>
         </ul>
         <p>Both are taken from what the run moves. You never have to keep a balance with us.</p>
-      </Section>
-    ),
-  },
-  {
-    id: "limit-orders",
-    title: "Limit orders",
-    group: "guide",
-    keywords: "limit order sell price fill cancel swap",
-    render: () => (
-      <Section id="limit-orders" title="Swaps and limit orders" lead="Sell now at the best price we find, or later at a price you choose.">
-        <p>
-          <Link href="/swap">Swap</Link> compares the pools of a pair and routes through two pools, and takes the best. A swap that would give 0.5% less than
-          quoted does not happen.
-        </p>
-        <Steps
-          items={[
-            <>
-              For a limit order, switch to <Kbd>Limit</Kbd> and choose what to sell and the price.
-            </>,
-            <>The app opens a very narrow Uniswap position at that price, in your wallet. As the price moves through it, your tokens are sold, and you earn the pool&apos;s fees on them.</>,
-            <>Once the price is through, a keeper takes it out and the tokens arrive in your wallet. Cancel any time before.</>,
-          ]}
-        />
-        <Callout kind="note">
-          If the price turns back before a keeper has run, part of the sale reverses. Keepers look every few seconds, so this needs a very quick spike. It costs the same as
-          any withdrawal, and needs ${MIN_POSITION_USD} or more.
-        </Callout>
       </Section>
     ),
   },

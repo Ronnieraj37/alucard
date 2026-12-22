@@ -389,6 +389,15 @@ contract Review2Test is AutopilotFixture {
         assertFalse(scanner.pays(pilot, good), "the owner's limit does not cover it");
     }
 
+    /// @dev Without a price for gas a run repays nobody, so the backup keeper must not take it for one that pays.
+    function test_withoutAGasPrice_noRuleLooksLikeItPays() public {
+        vm.txGasPrice(0.006 gwei);
+        uint256 good = _open(alice, home, -600, 600, L, _config(_exitAt(-100, false, false), 0));
+        assertTrue(scanner.pays(pilot, good));
+        vm.mockCall(address(pilot.prices()), abi.encodeWithSelector(IPrices.runCost.selector), abi.encode(false, uint256(0)));
+        assertFalse(scanner.pays(pilot, good));
+    }
+
     /// @dev When a parked leg watched only its upper side (awayLower = 0), CHECK_EDGE read the home range instead of parkId's.
     function test_theWayBackFromParkingUsesTheParkingRange_evenWithOnlyUpperSide() public {
         _all(alice);

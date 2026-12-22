@@ -48,7 +48,8 @@ contract Scanner is IScanner {
                 key, info.tickLower(), info.tickUpper(), pilot.positionManager().getPositionLiquidity(live)
             );
         }
-        (, uint256 cost) = pilot.prices().runCost(IPrices.Run.Exit, false, 1);
+        (bool ok, uint256 cost) = pilot.prices().runCost(IPrices.Run.Exit, false, 1);
+        if (!ok) return false; // without a price for gas a run repays nobody
         uint256 most = worth * pilot.MAX_COST_BPS() / 10_000;
         return most != 0 && most >= cost && uint256(rule.maxCostCents) * 1e6 >= cost;
     }

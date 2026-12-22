@@ -8,6 +8,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useRef, useState } from "react";
 import { Mark } from "@/components/Mark";
+import { looksLikeWallet, useConnected } from "@/components/WalletCheck";
 import { PARTS, P_MAX, P_MIN } from "@/components/cosmos/sim";
 import { useSky } from "@/components/cosmos/useSky";
 import { CONTACT_X, FEE, KEEPER_MARGIN_PCT, MIN_POSITION_USD } from "@/lib/facts";
@@ -179,21 +180,23 @@ function Check() {
 
 function WalletForm() {
   const router = useRouter();
+  const mine = useConnected();
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
   const go = (e: React.FormEvent) => {
     e.preventDefault();
     const t = text.trim();
-    if (!/^0x[0-9a-fA-F]{40}$/.test(t) && !/^[^\s/]+\.[a-z]{2,}$/i.test(t)) return setError("Paste a wallet address (0x…) or an ENS name.");
+    if (!looksLikeWallet(t)) return setError("Paste a wallet address (0x…) or an ENS name.");
     router.push(`/wallet/${encodeURIComponent(t)}`);
   };
   return (
-    <form className="lo-check" onSubmit={go} noValidate>
+    <form action="/wallet" className="lo-check" onSubmit={go} noValidate>
       <label htmlFor="wallet" className="sr-only">
         Wallet address or ENS name
       </label>
       <input
         id="wallet"
+        name="w"
         value={text}
         onChange={(e) => {
           setText(e.target.value);
@@ -210,6 +213,14 @@ function WalletForm() {
       </button>
       <p id="wallet-note" className={error ? "bad" : undefined}>
         {error ?? "Read-only. Nothing to connect, nothing to sign."}
+        {mine && !error && (
+          <>
+            {" "}
+            <button type="button" className="underline underline-offset-4" onClick={() => router.push(`/wallet/${mine}`)}>
+              Check my connected wallet
+            </button>
+          </>
+        )}
       </p>
     </form>
   );
@@ -302,7 +313,6 @@ function Footer() {
         </span>
         <nav className="flex flex-wrap gap-x-5 gap-y-2" aria-label="Footer">
           <Link href="/pool">Pool</Link>
-          <Link href="/swap">Swap</Link>
           <Link href="/docs">Docs</Link>
           <Link href="/keeper">Run rules for others</Link>
           <a href={GITHUB} target="_blank" rel="noreferrer">
@@ -313,6 +323,7 @@ function Footer() {
           </a>
         </nav>
       </div>
+      <p className="lo-wrap mt-6 text-[12px] text-[var(--muted2)]">Uniswap is a trademark of Uniswap Labs. Alucard is independent and not affiliated with or endorsed by Uniswap Labs.</p>
     </footer>
   );
 }

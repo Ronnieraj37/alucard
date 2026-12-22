@@ -17,7 +17,7 @@ import {AutopilotHandler} from "./handlers/AutopilotHandler.sol";
 /// @notice What must hold after any sequence of anything anyone can do (see AutopilotHandler for the actions).
 /// forge-config: default.invariant.runs = 64
 /// forge-config: default.invariant.depth = 50
-/// forge-config: default.invariant.fail-on-revert = false
+/// forge-config: default.invariant.fail-on-revert = true
 /// forge-config: deep.invariant.runs = 500
 /// forge-config: deep.invariant.depth = 100
 contract AutopilotInvariantTest is Test {
