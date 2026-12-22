@@ -21,7 +21,7 @@ def main(count):
     tick = F.signed("0x" + slot0[2 + 64 : 2 + 128])
     price = 1e12 / (F.word(slot0, 0) / Q96) ** 2
     out = []
-    for m in reversed(F.logs(F.POOL, [F.MINT, F.topic(F.NFT[2:])], head - 50_400, head, 10_000)):
+    for m in reversed(F.logs(F.POOL, [F.MINT, F.topic(F.NFT[2:])], head - 50_400, head)):
         usdc, weth = F.word(m["data"], 2) / 1e6, F.word(m["data"], 3) / 1e18
         lo, hi = F.signed(m["topics"][2]), F.signed(m["topics"][3])
         if not (10_000 <= usdc + weth * price <= 200_000 and lo <= tick < hi):
@@ -30,7 +30,7 @@ def main(count):
         minted = [x["topics"][3] for x in logs if x["address"] == F.NFT and x["topics"][0] == F.TRANSFER and x["topics"][1] == F.topic("")]
         if len(minted) != 1:
             continue
-        changes = F.logs(F.NFT, [list(F.EVENTS), minted[0]], int(m["blockNumber"], 16), head, 10_000)
+        changes = F.logs(F.NFT, [list(F.EVENTS), minted[0]], int(m["blockNumber"], 16), head)
         if [F.EVENTS[e["topics"][0]] for e in changes] != ["inc"]:
             continue
         out.append({"id": int(minted[0], 16), "opened": int(m["blockTimestamp"], 16), "usd": round(usdc + weth * price), "tl": lo, "tu": hi, "L": str(F.word(changes[0]["data"], 0))})

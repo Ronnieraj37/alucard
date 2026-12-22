@@ -5,8 +5,14 @@ import { ArrowRight, Wallet } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { useAccount } from "wagmi";
+import { positionKey, positionOf } from "@/lib/wallet";
 
-export const looksLikeWallet = (t: string) => /^0x[0-9a-fA-F]{40}$/.test(t) || /^[^\s/]+\.[a-z]{2,}$/i.test(t);
+export const looksLikeWallet = (t: string) => /^0x[0-9a-fA-F]{40}$/.test(t) || /^[^\s/]+\.[a-z]{2,}$/i.test(t) || !!positionOf(t);
+/** The report's page for what was pasted: a position link becomes its short form (base-v3-123). */
+export const walletPath = (t: string) => {
+  const p = positionOf(t);
+  return `/wallet/${encodeURIComponent(p ? positionKey(p) : t)}`;
+};
 
 /** Turns the connected wallet's address into a link only in the browser, where the wallet is known. */
 export function useConnected() {
@@ -21,11 +27,11 @@ export default function WalletCheck({ current }: { current?: string }) {
   const mine = useConnected();
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const open = (t: string) => router.push(`/wallet/${encodeURIComponent(t)}`);
+  const open = (t: string) => router.push(walletPath(t));
   const go = (e: React.FormEvent) => {
     e.preventDefault();
     const t = text.trim();
-    if (!looksLikeWallet(t)) return setError("Paste a wallet address (0x…) or an ENS name.");
+    if (!looksLikeWallet(t)) return setError("Paste a wallet address (0x…), an ENS name or a Uniswap position link.");
     setText("");
     open(t);
   };
@@ -34,7 +40,7 @@ export default function WalletCheck({ current }: { current?: string }) {
     <form action="/wallet" onSubmit={go} noValidate className="flex flex-col gap-2">
       <div className="flex flex-wrap gap-2">
         <label htmlFor="check-wallet" className="sr-only">
-          Wallet address or ENS name
+          Wallet, ENS name or Uniswap position link
         </label>
         <input
           id="check-wallet"
@@ -44,7 +50,7 @@ export default function WalletCheck({ current }: { current?: string }) {
             setText(e.target.value);
             setError(null);
           }}
-          placeholder="0x… wallet address or ENS name"
+          placeholder="Wallet, ENS name or Uniswap position link"
           autoComplete="off"
           spellCheck={false}
           aria-invalid={!!error}

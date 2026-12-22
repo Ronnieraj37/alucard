@@ -8,7 +8,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useRef, useState } from "react";
 import { Mark } from "@/components/Mark";
-import { looksLikeWallet, useConnected } from "@/components/WalletCheck";
+import { looksLikeWallet, useConnected, walletPath } from "@/components/WalletCheck";
 import { PARTS, P_MAX, P_MIN } from "@/components/cosmos/sim";
 import { useSky } from "@/components/cosmos/useSky";
 import { CONTACT_X, FEE, KEEPER_MARGIN_PCT, MIN_POSITION_USD } from "@/lib/facts";
@@ -17,6 +17,8 @@ import { type ReplayRange, historiesFor, rangeTicks } from "@/lib/replay";
 import { type Action, type Lane, type Rules, type Trigger, describeBack, describeLane, emptyLane, isValid, newPlan, validate } from "@/lib/rules";
 import { pack } from "@/lib/share";
 import { study } from "@/lib/study";
+
+const month = (sec: number) => new Date(sec * 1000).toLocaleDateString("en-US", { month: "short", year: "numeric", timeZone: "UTC" });
 
 const EASE = [0.22, 1, 0.36, 1] as const;
 const GITHUB = "https://github.com/Ronnieraj37/alucard";
@@ -170,7 +172,7 @@ function Check() {
             Open a position with a plan <ArrowRight className="h-4 w-4" />
           </Link>
           <Link href="/docs#study" className="lo-more">
-            {study.picked} real positions, with our rules on them
+            {study.picked} real positions ({month(study.from_)} to {month(study.to)}), with our rules on them
           </Link>
         </div>
       </div>
@@ -186,13 +188,13 @@ function WalletForm() {
   const go = (e: React.FormEvent) => {
     e.preventDefault();
     const t = text.trim();
-    if (!looksLikeWallet(t)) return setError("Paste a wallet address (0x…) or an ENS name.");
-    router.push(`/wallet/${encodeURIComponent(t)}`);
+    if (!looksLikeWallet(t)) return setError("Paste a wallet address (0x…), an ENS name or a Uniswap position link.");
+    router.push(walletPath(t));
   };
   return (
     <form action="/wallet" className="lo-check" onSubmit={go} noValidate>
       <label htmlFor="wallet" className="sr-only">
-        Wallet address or ENS name
+        Wallet, ENS name or Uniswap position link
       </label>
       <input
         id="wallet"
@@ -202,7 +204,7 @@ function WalletForm() {
           setText(e.target.value);
           setError(null);
         }}
-        placeholder="0x… wallet address or ENS name"
+        placeholder="Wallet, ENS name or Uniswap position link"
         autoComplete="off"
         spellCheck={false}
         aria-invalid={!!error}
