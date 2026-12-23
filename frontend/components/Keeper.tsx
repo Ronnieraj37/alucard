@@ -12,7 +12,7 @@ import { CORE } from "@/lib/pools";
 import { liveLanes, liveSide, loadPosition } from "@/lib/positions";
 import { LANES, describeLane, describeWhen } from "@/lib/rules";
 import { useTx } from "@/lib/tx";
-import { KEEPER_MARGIN_PCT } from "@/lib/facts";
+import { KEEPER_LOOKS, KEEPER_MARGIN_PCT } from "@/lib/facts";
 
 type Item = { id: bigint; upper: boolean; text: string; label: string };
 const call = (functionName: string, args: readonly unknown[]) => ({ to: CORE.autopilot, data: encodeFunctionData({ abi: autopilotAbi as Abi, functionName, args }), value: 0n });
@@ -68,7 +68,7 @@ export default function Keeper() {
       <div className="flex items-start gap-3">
         <div>
           <h1 className="page-h">The <em>keeper.</em></h1>
-          <div className="page-sub mt-3">Run a step that is ready and get its gas back, plus {KEEPER_MARGIN_PCT}%. Our testnet bot can be off for a while: <Link href="/docs#keepers" className="underline">run your own</Link>.</div>
+          <div className="page-sub mt-3">Run a step that is ready and get its gas back, plus {KEEPER_MARGIN_PCT}%. Our own testnet bot only looks {KEEPER_LOOKS}: <Link href="/docs#keepers" className="underline">run yours</Link>.</div>
         </div>
         <button className="btn btn-light ml-auto !p-2" onClick={() => q.refetch()} title="Refresh">
           <RefreshCw className={`h-4 w-4 ${q.isFetching ? "animate-spin" : ""}`} />

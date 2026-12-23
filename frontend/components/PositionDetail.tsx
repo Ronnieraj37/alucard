@@ -17,7 +17,7 @@ import { type Position, type RuleInfo, type SideMemo, liveLanes, liveSide, usePo
 import { CORE, MIN_POSITION_USD, type Pool, dollars, fmt, isFull, priceAtTick, priceRange } from "@/lib/pools";
 import { type Advanced, DEFAULT_ADVANCED, LANES, type Lane, type LaneId, type Rules, atPrices, describeBack, describeLane, describePlan, whenClause, describeWhen, emptyRules, laneTitle, legPools, planFingerprint } from "@/lib/rules";
 import { useTx } from "@/lib/tx";
-import { FEE_TEXT } from "@/lib/facts";
+import { FEE_TEXT, KEEPER_LOOKS } from "@/lib/facts";
 
 const pilotCall = (functionName: string, args: readonly unknown[]) => ({ to: CORE.autopilot, data: encodeFunctionData({ abi: autopilotAbi as Abi, functionName, args }), value: 0n });
 
@@ -246,12 +246,12 @@ function Sides({ p, r, busy, can, onRun, onPoke }: { p: Position; r: RuleInfo; b
               {r.blocked[lane] && <div className="mt-1 text-[12px] text-[var(--amber)]">Its condition is true, but it cannot run yet: {r.blocked[lane]}</div>}
             </div>
             {r.memo[lane]?.pokeable && !r.ready[lane] && (
-              <button className="btn btn-light shrink-0" disabled={!can || busy} onClick={() => onPoke(lane)} title="Keepers do it on their own; anyone can. It moves no tokens.">
+              <button className="btn btn-light shrink-0" disabled={!can || busy} onClick={() => onPoke(lane)} title="Anyone can. It moves no tokens.">
                 <RefreshCw className="h-3.5 w-3.5" /> {lane === "down" ? "Update high" : "Update low"}
               </button>
             )}
             {r.ready[lane] && (
-              <button className="btn btn-dark shrink-0" disabled={!can || busy} onClick={() => onRun(lane)} title="Keepers run it on their own; anyone can, once its condition is true">
+              <button className="btn btn-dark shrink-0" disabled={!can || busy} onClick={() => onRun(lane)} title="Anyone can, once its condition is true">
                 <Play className="h-3.5 w-3.5" /> Run now
               </button>
             )}
@@ -329,7 +329,7 @@ function statusLine(p: Position, inRange: boolean): string {
   const lanes: { down: Lane; up: Lane } = liveLanes(r);
   const watch = LANES.filter((l) => lanes[l].trigger).map((l) => atPrices(p.pool, whenClause(p.pool, l, lanes[l]), priceRange(p.pool, p.tickLower, p.tickUpper)));
   const watching = watch.length ? ` Watching: ${watch.join(", or ")}.` : "";
-  if (r.ready.down || r.ready.up) return "A step is ready: keepers run it within moments, and anyone can.";
+  if (r.ready.down || r.ready.up) return `A step is ready. Our testnet keeper looks ${KEEPER_LOOKS}; anyone can run it now.`;
   if (r.status === "waiting") return `Waiting in plain tokens until it comes back.${watching}`;
   if (r.status === "parked") return `Moved to ${r.livePool.base.symbol}/${r.livePool.quote.symbol}, earning fees there.${watching}`;
   return `${here}${watching}`;

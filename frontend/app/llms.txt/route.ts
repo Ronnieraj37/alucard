@@ -1,4 +1,4 @@
-import { FEE, KEEPER_MARGIN_PCT, MIN_POSITION_USD } from "@/lib/facts";
+import { FEE, KEEPER_LOOKS, KEEPER_MARGIN_PCT, MIN_POSITION_USD } from "@/lib/facts";
 
 // What Alucard is, for readers that are programs (llmstxt.org). Say the limits as plainly as the features.
 export const dynamic = "force-static";
@@ -16,16 +16,16 @@ Example of one plan: when ETH drops below 2,180 and stays there for 30 minutes, 
 - Conditions: a price, leaving the range, a trailing stop, a price in another pool, Chainlink's price, a timer, fees earned, a falling fee rate, or the owner's own contract. Optionally only if it lasts 1 to 1,440 minutes.
 - Steps: withdraw 1% to 100%, sell it into one token, open a new range around the price, put fees back, send fees to the wallet, repeat.
 - Or move everything: into another pool that shares a token, or into plain tokens, and back into the same range by the owner's own condition.
-- It can be added to a Uniswap v4 position that already exists. The position NFT stays in the owner's wallet.
+- It can be added to a Uniswap v4 position that already exists on Ethereum Sepolia. The position NFT stays in the owner's wallet.
 - Anyone can run a plan that is due. They are paid its gas and ${KEEPER_MARGIN_PCT}% on top, from what the run moves.
 
 ## What it costs
 
-Nothing until something runs. Then the gas, and ${FEE.exitPct}% of an exit, ${FEE.movePct}% of what goes into another range or pool, or ${FEE.feesPct}% of fees put back, never more than $${FEE.capUsd} a run. Positions from $${MIN_POSITION_USD}.
+Alucard charges nothing until something runs. Then the gas, and ${FEE.exitPct}% of an exit, ${FEE.movePct}% of what goes into another range or pool, or ${FEE.feesPct}% of fees put back, never more than $${FEE.capUsd} a run. Positions from $${MIN_POSITION_USD}.
 
 ## Checking a wallet
 
-- ${SITE} takes a wallet address or ENS name and lists its Uniswap v3 and v4 positions on Ethereum, Base and Arbitrum, open and closed. For each it shows what the position really made (exact, from the chain), and what each of 12 ready-made plans would have made with the same money, range and dates on the position's own pool history. The best plan is picked after the fact; no wallet is needed. ${SITE}/wallet/<address> opens a wallet directly.
+- ${SITE} takes a wallet address or ENS name and lists its newest Uniswap v3 and v4 positions on Ethereum, Base and Arbitrum (up to 40 on each), open and closed. For each it shows what the position really made (read from the chain), and what each of 12 ready-made plans would have made with the same money, range and dates on the position's own pool history. The best plan is picked after the fact; no wallet is needed. ${SITE}/wallet/<address> opens a wallet directly.
 - A position whose replay without a plan does not earn within 20% of its real fees gets no result.
 
 ## Testing a plan
@@ -37,7 +37,8 @@ Nothing until something runs. Then the gas, and ${FEE.exitPct}% of an exit, ${FE
 
 ## Limits today
 
-- Ethereum Sepolia with test tokens. Not audited. Not for real money.
+- Plans run only on Ethereum Sepolia, with test tokens. Not audited. Not for real money.
+- Our own keeper there looks ${KEEPER_LOOKS}, so a step that is due can wait that long unless someone else runs it.
 - Uniswap v4 only, in pools of listed tokens with a Chainlink price. Two sides for each plan, two conditions for each side.
 - A stop is not a guaranteed price. A sale that does not fit the owner's slippage waits. A small push inside the allowed band around Chainlink can trigger an exit early.
 

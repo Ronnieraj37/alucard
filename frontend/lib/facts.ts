@@ -8,6 +8,8 @@ export const FEE = { exitPct: 0.15, movePct: 0.05, feesPct: 2, capUsd: 100 } as 
 export const GAS_LIMIT = { ofMovedPct: 10, ofFeesPct: 2 } as const;
 /** Prices: whoever runs a step is paid its gas and this % on top (GAS_MARGIN_BPS). */
 export const KEEPER_MARGIN_PCT = 20;
+/** How often our own testnet keeper looks: GitHub's scheduler decides (.github/workflows/keeper.yml). Say it here when a bot runs all day. */
+export const KEEPER_LOOKS = "every few hours";
 /** Prices: a pool's price counts within this % of Chainlink's: BAND and STABLE_BAND, exactly these ticks. */
 export const BAND = { pct: 2, stablePct: 0.5, ticks: 200, stableTicks: 50 } as const;
 /** Autopilot.minPosition, set at deploy: the smallest position a strategy can be attached to. */

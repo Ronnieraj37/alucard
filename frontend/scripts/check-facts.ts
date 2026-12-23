@@ -3,6 +3,7 @@
 //     next to the app, e.g. a deploy that only has frontend/).
 //  2. The app's code may not type those numbers itself: it uses lib/facts.ts, so one change reaches every page.
 //  3. The markdown (README, DEPLOY, audits) cannot import them: there, every such number must equal lib/facts.ts.
+//  4. deployments/README.md names the contracts the app uses (deployments/*-v2.json).
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { BAND, FEE, GAS_LIMIT, KEEPER_MARGIN_PCT, MIN_POSITION_USD } from "../lib/facts";
@@ -91,6 +92,15 @@ for (const file of [...code, ...docs]) {
       if (!md) problems.push(`${where}: "${m[0]}" is typed in; use ${name} from lib/facts.ts`);
       else if (said !== value) problems.push(`${where}: "${m[0]}" but ${name} is ${value}`);
     }
+}
+
+// ---- 4. the addresses
+const listed = join(repo, "deployments");
+for (const f of existsSync(listed) ? readdirSync(listed).filter((x) => x.endsWith("-v2.json")) : []) {
+  const live = JSON.parse(readFileSync(join(listed, f), "utf8")) as Record<string, unknown>;
+  const readme = readFileSync(join(listed, "README.md"), "utf8");
+  for (const [key, name] of [["autopilot", "Autopilot"], ["ruleBook", "RuleBook"], ["prices", "Prices"], ["scanner", "Scanner"]])
+    if (!readme.includes(`| ${name} | [\`${live[key]}\`]`)) problems.push(`deployments/README.md: ${name} is not the ${live[key]} of ${f}`);
 }
 
 if (problems.length) {

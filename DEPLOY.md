@@ -2,34 +2,38 @@
 
 | Piece | Where | Cost |
 |---|---|---|
-| App (`frontend/`) | Vercel, Hobby plan | free |
-| Backtest API (`frontend/api/backtest.py`) | the same Vercel project (Python function) | free |
+| App (`frontend/`), with the assistant and the interest list | Vercel, Hobby plan | free |
+| Backtest and wallet check (`frontend/api/backtest.py`, `wallet.py`) | the same Vercel project (Python functions) | free |
 | Bot: keeper, and arbitrage on a testnet (`frontend/scripts/bot/`) | any host that runs a container all day | the host, and the bot's gas |
-| Backup keeper | GitHub Actions, every 5 minutes (`.github/workflows/keeper.yml`) | free on a public repo |
+| Keeper, one round at a time | GitHub Actions, every few hours in practice (`.github/workflows/keeper.yml`) | free on a public repo |
 | Contracts (`src/`) | section 4 | gas |
 
 Keys live only in git-ignored files (`.env`, `frontend/.env.local`) or in the hosts' secret settings.
 
 ## 0. The code
 
-The repository is github.com/Ronnieraj37/alucard. `frontend/api/_data/` (~23 MB of swap history) is committed: the
+The repository is github.com/Ronnieraj37/alucard. `frontend/api/_data/` (~35 MB of swap history) is committed: the
 backtest needs it.
 
-## 1. Vercel (frontend + backtest)
+## 1. Vercel (the app and its functions)
 
 1. vercel.com, New Project, import the GitHub repo.
 2. **Root Directory: `frontend`**. Framework preset: Next.js (detected).
-3. Environment variable (Production and Preview): `NEXT_PUBLIC_RPC_URL` = your Alchemy Sepolia URL
-   (`https://eth-sepolia.g.alchemy.com/v2/<key>`). Event logs are read from a public
-   Sepolia node in 50,000-block chunks, because free Alchemy keys answer only 10 blocks per log query; set
-   `NEXT_PUBLIC_LOGS_RPC_URL` to use another node.
+3. Environment variables (Production and Preview):
+   - `NEXT_PUBLIC_RPC_URL`: your Alchemy Sepolia URL (`https://eth-sepolia.g.alchemy.com/v2/<key>`). The wallet check uses the
+     same key to list a wallet's positions on Ethereum, Base and Arbitrum. Event logs are read from a public Sepolia node in
+     50,000-block chunks, because free Alchemy keys answer only 10 blocks per log query; `NEXT_PUBLIC_LOGS_RPC_URL` sets another.
+   - `GEMINI_API_KEYS`: for the assistant, separated by commas. Without it the assistant says it is not set up.
+   - `RESEND_API_KEY`: for the interest list. `WAITLIST_FROM` and `RESEND_SEGMENT_ID` are optional.
+
    WalletConnect needs no variable: its project ID is public and stands in `frontend/lib/wagmi.ts`. On dashboard.reown.com,
    allow only your own domain to use it.
-4. Deploy. Vercel builds the Next.js app and, from the same folder, the Python function `api/backtest.py`
+4. Deploy. Vercel builds the Next.js app and, from the same folder, the Python functions `api/backtest.py` and `api/wallet.py`
    (`requirements.txt` installs numpy; `vercel.json` bundles `api/_data` and allows 60 s per request).
 5. Check after the first deploy:
    - `https://<your-app>.vercel.app/api/backtest` answers `{"ok":true,"pools":[...]}`
-   - Pool, New position, turn on "Add a strategy", pick a template, **Backtest**: results appear in about a second.
+   - Pool, New position, pick a pair, **Attach a plan**, choose one, **Test it**: results appear in a second or two.
+   - Paste a wallet on the home page: its positions are listed.
 6. In the Alchemy dashboard, restrict the key to your Vercel domain (it is visible in the browser).
 
 Every push to the main branch redeploys. After a new contract deployment: `cd frontend && npm run sync`, commit, push.
@@ -38,7 +42,7 @@ Every push to the main branch redeploys. After a new contract deployment: `cd fr
 
 One process per chain, in a loop: on a testnet it first trades the pools onto Chainlink's price unless started with `--no-arb`,
 then it runs every rule that is due and moves trailing stops along. When a pool is more than 2% from Chainlink (0.5% for two stablecoins),
-strategies there wait, and the app shows a notice on the deposit and position pages. It keeps no state: stop it, move it or run two of
+plans there wait, and the app shows a notice on the deposit and position pages. It keeps no state: stop it, move it or run two of
 them, and nothing is lost. It sends a transaction only when a simulation says it works and the gas it gets back covers it.
 
 ```bash
@@ -65,10 +69,10 @@ secrets.
   uptime monitor at it.
 - **Anyone can run one.** Whoever runs a rule gets its gas back plus 20%.
 
-Backup on GitHub Actions: secrets `KEEPER_PRIVATE_KEY` and `SEPOLIA_RPC_URL`, variable `KEEPER_ENABLED` = `true`. It runs
-one round every five minutes, so stops wait longer: a second line, not the main one.
-
-The Reactive Network backup keeper lives on the `reactive` branch: it is not part of the app or the audit.
+**What runs today:** GitHub Actions, with the secrets `KEEPER_PRIVATE_KEY` and `SEPOLIA_RPC_URL` and the variable `KEEPER_ENABLED` =
+`true`. It asks for a round every five minutes, but GitHub starts one only every 4 to 7 hours, and one after each push to main. So a stop
+can wait for hours: enough for a testnet, not for real money. When a bot runs all day, change `KEEPER_LOOKS` in `frontend/lib/facts.ts`,
+which the app and the docs quote.
 
 ## Local development
 
@@ -76,26 +80,26 @@ The Reactive Network backup keeper lives on the `reactive` branch: it is not par
 cd frontend
 npm install
 npm run setup:api     # once: Python venv with numpy for the backtest API
-npm run dev:api       # terminal 1: backtest API on 127.0.0.1:8787
-npm run dev           # terminal 2: app on localhost:3000 (forwards /api/backtest to terminal 1)
+npm run dev:api       # terminal 1: backtest API on 127.0.0.1:8787, wallet API on 127.0.0.1:8788
+npm run dev           # terminal 2: app on localhost:3000 (forwards /api/backtest and /api/wallet to terminal 1)
 ```
 
 ## 3. The backtest
 
-- **Our pools** (the default, "This pool"): built at request time from the chain: every round of the two tokens'
+- **Our pools** ("Chainlink path"): built at request time from the chain: every round of the two tokens'
   Chainlink feeds (via `Prices`, read with Multicall3 `eth_call`s), the pool's fee tier, and the arbitrage trades
   that keep the pool on that price. `frontend/api/_chain.py`; the pool list is `api/_data/deployment.json`, written by
   `npm run sync`. Optional Vercel variable `RPC_URL` (server-side); otherwise `NEXT_PUBLIC_RPC_URL`, then a public node.
   Checks: `cd frontend && .venv/bin/python -I api/test_chain_history.py`.
-- **Mainnet data**: every swap of mainnet ETH/USDC 0.30% (96k) and 0.05% (1M), 2026-04-05 to 2026-10-03, exported from
-  the separate `lp_study` research code by `export_backtest.py` into `frontend/api/_data/*.npz`.
+- **Mainnet data** (the default): every swap of seven mainnet Uniswap v3 pools, 2026-04-05 to 2026-10-03: ETH/USDC 0.05% (1M) and
+  0.30%, WBTC/USDC 0.30%, WBTC/WETH 0.05%, USDC/USDT 0.01%, DAI/USDC 0.01%, LINK/WETH 0.30%. Exported from the separate
+  `lp_study` research code (not in this repository) into `frontend/api/_data/*.npz`.
 - **Engine**: `frontend/api/_engine.py` (numpy only) decodes the exact words the app signs and runs them the way
   `Autopilot.sol` does: conditions on the pool's price, holds, keeper delay, take out, the run's cost, swap with
   slippage limit, put back or follow, moves and the way back, repeat.
   Fees use lp_study's validated swap replay.
 - **Checks**: `forge test --match-path test/autopilot/Autopilot.parity.t.sol` (2,000 replays: the engine runs each rule at the same moments as the
-  contract and ends with the same money, required within 0.1% for every case with a largest measured gap of about 0.002%; without sales into one token, other pools, fee conditions and gas) and `frontend/api/test_chain_history.py`.
-- **Newer dates**: rerun `lp_study/fetch.py` for a new window, then `export_backtest.py`, commit, push.
+  contract and ends with the same money, required within 0.1% for every case with a largest measured gap of about 0.002%; without other pools, an owner's own condition and the price of gas) and `frontend/api/test_chain_history.py`.
 - **Caching**: requests are GETs. Mainnet history never changes: a one-year CDN cache. Our pools: one hour.
 
 ## 4. Deploying the contracts

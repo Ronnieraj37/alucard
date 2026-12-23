@@ -266,8 +266,6 @@ export type StrategyEditorProps = {
   ticks?: [number, number];
   /** The pool's tick now. */
   tick?: number;
-  /** Editing an open position: where a move goes is fixed, and only the sides of where the money is now change. */
-  existing?: { liveIsHome: boolean };
   /** Opens with the assistant, this already typed. */
   ask?: string;
   initialTested?: { hash: string; approx: boolean } | null;
@@ -301,12 +299,8 @@ export default function StrategyEditor(p: StrategyEditorProps) {
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   }, []);
-  const v = useMemo(() => validate(pool, rules, p.ticks, { planLocked: !!p.existing }), [pool, rules, p.ticks, p.existing]);
+  const v = useMemo(() => validate(pool, rules, p.ticks), [pool, rules, p.ticks]);
   const empty = !rules.down.trigger && !rules.up.trigger;
-  // An open position: where a move goes was set when it was created. While the money is moved, only the ways back change.
-  const moved = !!p.existing && !p.existing.liveIsHome;
-  const planLocked = !!p.existing;
-  const backLocked = !!p.existing && p.existing.liveIsHome;
   const errors = allErrors(v);
   const ready = !empty && isValid(v);
   const fp = useMemo(() => (ready ? planFingerprint(pool, rules, advanced, p.ticks) : ""), [ready, pool, rules, advanced, p.ticks]);
@@ -327,11 +321,7 @@ export default function StrategyEditor(p: StrategyEditorProps) {
   const setLane = useCallback((lane: LaneId, fn: (l: Lane) => Lane) => setRules((r) => ({ ...r, [lane]: fn(r[lane]) })), []);
   const setPlan = useCallback((fn: (pl: PlanB) => PlanB) => setRules((r) => (r.plan ? { ...r, plan: fn(r.plan) } : r)), []);
 
-  const templateFor = (id: string) => {
-    const t = TEMPLATES.find((x) => x.id === id)!.build(pool, price, p.ticks ?? [0, 0]);
-    if (!t || (planLocked && (t.plan || rules.plan))) return null; // an open position keeps where its move goes
-    return t;
-  };
+  const templateFor = (id: string) => TEMPLATES.find((x) => x.id === id)!.build(pool, price, p.ticks ?? [0, 0]);
   const applyTemplate = (id: string) => {
     const t = id ? templateFor(id) : null;
     if (!t) return;
@@ -369,9 +359,6 @@ export default function StrategyEditor(p: StrategyEditorProps) {
       setPlan(fn);
       setTemplate("");
     },
-    moved,
-    planLocked,
-    backLocked,
   });
   const usable = TEMPLATES.filter((t) => templateFor(t.id));
 
@@ -418,13 +405,11 @@ export default function StrategyEditor(p: StrategyEditorProps) {
             )}
           </Pop>
         )}
-        {!planLocked && (
-          <button className={`ed-ghost ed-ask ${chat ? "on" : ""}`} onClick={() => setChat((c) => !c)} aria-label="Ask Alucard" title="Ask Alucard (⌘K)" aria-pressed={chat}>
-            <Sparkles className="h-4 w-4 text-[var(--glow)]" />
-            <span className="max-md:hidden">Ask Alucard</span>
-          </button>
-        )}
-        {!moved && usable.length > 0 && <TemplatesMenu pool={pool} items={usable} current={template} onPick={applyTemplate} />}
+        <button className={`ed-ghost ed-ask ${chat ? "on" : ""}`} onClick={() => setChat((c) => !c)} aria-label="Ask Alucard" title="Ask Alucard (⌘K)" aria-pressed={chat}>
+          <Sparkles className="h-4 w-4 text-[var(--glow)]" />
+          <span className="max-md:hidden">Ask Alucard</span>
+        </button>
+        {usable.length > 0 && <TemplatesMenu pool={pool} items={usable} current={template} onPick={applyTemplate} />}
         <Pop label="Settings" icon={Settings2} title="Slippage, gas limit and expiry" ghost>
           <AdvancedFields value={advanced} onChange={setAdvanced} />
         </Pop>
@@ -461,7 +446,6 @@ export default function StrategyEditor(p: StrategyEditorProps) {
       {/* the canvas: the position, then what happens if the price falls or rises */}
       <main className={`fl-canvas min-h-0 flex-1 overflow-auto ${chat ? "side-chat" : open ? "side-step" : ""}`}>
         <div className="fl-flow">
-          {moved && <Notice className="mb-6">The money is moved right now. You can change when it comes back.</Notice>}
           <div className="fl-root">
             <PoolIcons pool={pool} />
             <div className="min-w-0">
@@ -477,14 +461,12 @@ export default function StrategyEditor(p: StrategyEditorProps) {
               <Column key={lane} {...lanesProps(lane)} />
             ))}
           </div>
-          {empty && !moved && (
+          {empty && (
             <p className="fl-hint mt-10">
               Add a condition to a side, pick a template, or{" "}
-              {!planLocked && (
-                <button className="underline decoration-[var(--line)] underline-offset-4 hover:text-[var(--ink)]" onClick={() => setChat(true)}>
-                  ask Alucard
-                </button>
-              )}
+              <button className="underline decoration-[var(--line)] underline-offset-4 hover:text-[var(--ink)]" onClick={() => setChat(true)}>
+                ask Alucard
+              </button>
               .
             </p>
           )}
@@ -492,7 +474,7 @@ export default function StrategyEditor(p: StrategyEditorProps) {
       </main>
 
       {/* the assistant opens in a floating panel from the top bar, so nothing sits on the steps */}
-      {!planLocked && chat && (
+      {chat && (
           <aside className="fl-chat">
             <Assistant
               pool={pool}
@@ -607,10 +589,6 @@ function TemplatesMenu({ pool, items, current, onPick }: { pool: Pool; items: Te
   );
 }
 
-function Notice({ children, className = "" }: { children: React.ReactNode; className?: string }) {
-  return <div className={`rounded-[var(--r-lg)] border border-[var(--amber)]/30 bg-[var(--amber-lt)] px-4 py-2.5 text-[13px] text-[var(--amber)] ${className}`}>{children}</div>;
-}
-
 // ---------------------------------------------------------------- one column ("If WETH falls")
 
 type ColumnProps = {
@@ -630,9 +608,6 @@ type ColumnProps = {
   setRules: (fn: (r: Rules) => Rules) => void;
   setLane: (lane: LaneId, fn: (l: Lane) => Lane) => void;
   setPlan: (fn: (pl: PlanB) => PlanB) => void;
-  moved: boolean;
-  planLocked: boolean;
-  backLocked: boolean;
 };
 
 /** "Back in my range" is a fixed price, set from the range when the plan is saved: show it. */
@@ -650,10 +625,9 @@ function Column(c: ColumnProps) {
   const plan = rules.plan;
   const toggle = (id: CardId) => c.setOpen(c.open === cardKey(id) ? null : cardKey(id));
   const isOpen = (id: CardId) => c.open === cardKey(id);
-  const locked = c.moved; // the position's own sides wait while the money is moved
   const Icon = up ? ArrowUpRight : ArrowDownRight;
 
-  const cards: { id: CardId; kicker: string; title: string; headline?: string; sub?: string; note?: string; icon: LucideIcon; tone?: "when" | "move"; warn?: string; body: React.ReactNode; remove?: () => void; editable?: boolean }[] = [];
+  const cards: { id: CardId; kicker: string; title: string; headline?: string; sub?: string; note?: string; icon: LucideIcon; tone?: "when" | "move"; warn?: string; body: React.ReactNode; remove?: () => void }[] = [];
   const update = (fn: (l: Lane) => Lane) => c.setLane(lane, fn);
   const num = (s: string) => (s === "" ? NaN : Number(s));
 
@@ -666,7 +640,7 @@ function Column(c: ColumnProps) {
       sub: describeTrigger(pool, lane, L.trigger),
       icon: L.trigger.kind === "trail" && up ? TrendingUp : ICONS[L.trigger.kind],
       tone: "when",
-      warn: c.v[lane].find((e) => !NEXT_STEP.has(e)) ?? (!locked && trueNow(pool, lane, L, c.price, c.ticks) ? `This is already true at ${fmt(c.price)} ${pool.quote.symbol}: it would run ${L.holdMinutes ? `${L.holdMinutes} min after you sign` : "as soon as you sign"}.` : undefined),
+      warn: c.v[lane].find((e) => !NEXT_STEP.has(e)) ?? (trueNow(pool, lane, L, c.price, c.ticks) ? `This is already true at ${fmt(c.price)} ${pool.quote.symbol}: it would run ${L.holdMinutes ? `${L.holdMinutes} min after you sign` : "as soon as you sign"}.` : undefined),
       remove: () => c.setRules((r) => removeMove({ ...r, [lane]: emptyLane() }, lane)),
       body: <TriggerFields pool={pool} price={c.price} lane={lane} t={L.trigger} onChange={(nt) => update((l) => ({ ...l, trigger: nt }))} />,
     });
@@ -737,9 +711,8 @@ function Column(c: ColumnProps) {
       sub: describeAction(pool, move, plan),
       icon: Waypoints,
       tone: "move",
-      remove: c.planLocked ? undefined : () => c.setRules((r) => removeMove(r, lane)),
-      editable: !c.planLocked,
-      body: <MoveFields pool={pool} lane={lane} plan={plan} move={move} locked={c.planLocked} setPlan={c.setPlan} update={update} num={num} />,
+      remove: () => c.setRules((r) => removeMove(r, lane)),
+      body: <MoveFields pool={pool} lane={lane} plan={plan} move={move} setPlan={c.setPlan} update={update} num={num} />,
     });
     cards.push({
       id: { lane, part: "back" },
@@ -749,8 +722,7 @@ function Column(c: ColumnProps) {
       icon: RotateCcw,
       tone: "move",
       warn: B.trigger ? c.v[backId === "down" ? "backDown" : "backUp"][0] : "Set when the money comes back",
-      editable: !c.backLocked,
-      body: <BackFields pool={pool} price={c.price} lane={backId} plan={plan} locked={c.backLocked} setPlan={c.setPlan} ticks={c.ticks} />,
+      body: <BackFields pool={pool} price={c.price} lane={backId} plan={plan} setPlan={c.setPlan} ticks={c.ticks} />,
     });
     cards.push({
       id: { lane, part: "into" },
@@ -759,8 +731,7 @@ function Column(c: ColumnProps) {
       sub: c.rangeLabel,
       icon: Undo2,
       tone: "move",
-      editable: false,
-      body: null,
+      body: <p className="text-[13px] text-[var(--muted)]">It always comes back into the range it left.</p>,
     });
   }
   if (L.trigger && L.repeat && !move) {
@@ -795,7 +766,7 @@ function Column(c: ColumnProps) {
   }
 
   // after a move nothing else can follow, but its condition can still be refined
-  const canAdd = !locked && !(move && L.trigger && (c.planLocked || !moreOptions(rules, lane).length));
+  const canAdd = !(move && L.trigger && !moreOptions(rules, lane).length);
   const openCard = cards.find((card) => isOpen(card.id));
   return (
     <section className="fl-lane">
@@ -803,7 +774,6 @@ function Column(c: ColumnProps) {
         <Icon className="h-3.5 w-3.5" />
         {laneTitle(pool, lane, L)}
       </div>
-      {locked && <p className="mt-2 text-[12px] text-[var(--muted)]">Waits while the money is moved</p>}
 
       {cards.map((card) => {
         const k = cardKey(card.id);
@@ -849,9 +819,8 @@ function Column(c: ColumnProps) {
           icon={openCard.icon}
           tone={openCard.tone}
           warn={openCard.warn}
-          locked={!(openCard.editable ?? !locked)}
           onClose={() => c.setOpen(null)}
-          onRemove={(openCard.editable ?? !locked) ? openCard.remove : undefined}
+          onRemove={openCard.remove}
         >
           {openCard.body}
         </Inspector>
@@ -868,7 +837,6 @@ function Inspector({
   icon: Icon,
   tone,
   warn,
-  locked,
   onClose,
   onRemove,
   children,
@@ -878,7 +846,6 @@ function Inspector({
   icon: LucideIcon;
   tone?: "when" | "move";
   warn?: string;
-  locked: boolean;
   onClose: () => void;
   onRemove?: () => void;
   children: React.ReactNode;
@@ -904,10 +871,7 @@ function Inspector({
       </div>
       <div className="flex flex-col gap-3 overflow-y-auto px-4 pb-4">
         {warn && <div className="rounded-[8px] bg-[var(--amber-lt)] px-3 py-2 text-[12.5px] text-[var(--amber)]">{warn}</div>}
-        <fieldset disabled={locked} className="flex flex-col gap-3 disabled:opacity-60">
-          {children}
-        </fieldset>
-        {locked && <p className="text-[12px] text-[var(--muted)]">This part is fixed for an open position.</p>}
+        {children}
         {onRemove && (
           <button className="mt-1 flex items-center gap-1.5 self-start text-[12.5px] text-[var(--muted)] transition-colors hover:text-[var(--rose)]" onClick={onRemove}>
             <Trash2 className="h-3.5 w-3.5" /> Remove this step
@@ -931,16 +895,15 @@ function AddMenu(c: ColumnProps & { second: boolean; onClose: () => void }) {
     window.addEventListener("mousedown", away);
     return () => window.removeEventListener("mousedown", away);
   }, [c]);
-  const opts = { planLocked: c.planLocked };
-  const before = useMemo(() => new Set(laneProblems(validate(pool, rules, ticks, opts), lane)), [pool, rules, ticks, lane, c.planLocked]); // eslint-disable-line react-hooks/exhaustive-deps
+  const before = useMemo(() => new Set(laneProblems(validate(pool, rules, ticks), lane)), [pool, rules, ticks, lane]);
   // an option is offered when it leaves this side no worse; one that does not fit is shown greyed with the reason
-  const problem = (o: Option) => laneProblems(validate(pool, o.apply(rules), ticks, opts), lane).find((e) => !before.has(e) && !GENERIC.has(e));
+  const problem = (o: Option) => laneProblems(validate(pool, o.apply(rules), ticks), lane).find((e) => !before.has(e) && !GENERIC.has(e));
   const why = (list: Option[]) => list.map((o) => ({ ...o, why: o.second ? undefined : problem(o) })).sort((a, b) => Number(!!a.why) - Number(!!b.why));
 
   const groups: [string, Option[]][] = [];
   if (c.second || !L.trigger) groups.push([c.second ? `${L.combine === "or" ? "Or" : "And"} when…` : "When…", triggerOptions(pool, lane, c.price, ticks, c.second)]);
   else {
-    const steps = has(L, "move") ? [] : why(stepOptions(pool, rules, lane).filter((o) => o.id !== "move" || !c.planLocked || !!rules.plan));
+    const steps = has(L, "move") ? [] : why(stepOptions(pool, rules, lane));
     if (steps.length) groups.push([L.actions.length ? "Then also…" : "Then…", steps]);
     const more = why(moreOptions(rules, lane));
     if (more.length) groups.push(["Refine the condition", more]);
@@ -994,13 +957,11 @@ function Choices({
   items,
   value,
   onChange,
-  disabled,
   grid,
 }: {
   items: { id: string; title: string; hint?: string }[];
   value: string;
   onChange: (id: string) => void;
-  disabled?: boolean;
   /** two columns, for longer lists */
   grid?: boolean;
 }) {
@@ -1011,7 +972,6 @@ function Choices({
           key={x.id}
           role="radio"
           aria-checked={value === x.id}
-          disabled={disabled}
           onClick={() => onChange(x.id)}
           className={`flex items-start gap-2.5 rounded-[var(--r)] px-2 py-1.5 text-left transition-colors ${value === x.id ? "bg-[var(--line2)]" : "hover:bg-[var(--line2)]/60"}`}
         >
@@ -1075,7 +1035,6 @@ function MoveFields({
   lane,
   plan,
   move,
-  locked,
   setPlan,
   update,
   num,
@@ -1084,7 +1043,6 @@ function MoveFields({
   lane: LaneId;
   plan: PlanB;
   move: Action;
-  locked: boolean;
   setPlan: (fn: (pl: PlanB) => PlanB) => void;
   update: (fn: (l: Lane) => Lane) => void;
   num: (s: string) => number;
@@ -1109,7 +1067,7 @@ function MoveFields({
   return (
     <>
       <Field label="Move it into">
-        <select className="input" value={value} onChange={(e) => choose(e.target.value)} disabled={locked}>
+        <select className="input" value={value} onChange={(e) => choose(e.target.value)}>
           {pools.length > 0 && (
             <optgroup label="Another pool">
               {pools.map((q) => {
@@ -1150,7 +1108,6 @@ function BackFields({
   price,
   lane,
   plan,
-  locked,
   setPlan,
   ticks,
 }: {
@@ -1158,7 +1115,6 @@ function BackFields({
   price: number;
   lane: LaneId;
   plan: PlanB;
-  locked: boolean;
   setPlan: (fn: (pl: PlanB) => PlanB) => void;
   ticks?: [number, number];
   /** The pool's tick now. */
@@ -1181,7 +1137,7 @@ function BackFields({
   const current = B.trigger?.backIn ? (also?.kind ?? "backIn") : (B.trigger?.kind ?? "");
   return (
     <>
-      <Choices items={kinds} value={current} onChange={(id) => kinds.find((k) => k.id === id)!.pick()} disabled={locked} />
+      <Choices items={kinds} value={current} onChange={(id) => kinds.find((k) => k.id === id)!.pick()} />
       {B.trigger?.backIn && (
         <Field label="Margin inside the range">
           <Chips values={[0, 0.5, 1, 2]} current={B.trigger.bufferPct ?? 0} label={(x) => (x ? `${x}%` : "At the edge")} onPick={(x) => set({ kind: "price", backIn: true, bufferPct: x || undefined }, also)} />
@@ -1189,7 +1145,6 @@ function BackFields({
       )}
       {also && <TriggerFields pool={pool} price={price} lane={lane} t={also} onChange={(nt) => set(inside, nt)} />}
       {B.trigger && !B.trigger.backIn && <TriggerFields pool={pool} price={price} lane={lane} t={B.trigger} onChange={(nt) => set(nt, B.trigger2 ?? null)} />}
-      {locked && <p className="text-[12px] text-[var(--muted)]">This can be changed while the money is moved.</p>}
     </>
   );
 }

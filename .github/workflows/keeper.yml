@@ -1,4 +1,4 @@
-# Free keeper: GitHub Actions runs one round of the bot (scripts/bot/bot.ts) on a schedule: a backup for the one that runs all day.
+# Free keeper: GitHub Actions runs one round of the bot (scripts/bot/bot.ts) on a schedule. Today it is the only keeper we run.
 # OFF until you set the repository variable KEEPER_ENABLED=true (Settings > Secrets and variables > Actions > Variables).
 # Secrets needed: KEEPER_PRIVATE_KEY (an account with a little ETH for gas, nothing else) and SEPOLIA_RPC_URL.
 # Public repos: unlimited free minutes. Private repos: 2,000 free minutes a month, so use */15 or slower there.

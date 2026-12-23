@@ -25,8 +25,8 @@ import {Steps} from "./libraries/Steps.sol";
 /// to it with Uniswap's own `subscribe` (new positions: mint, approve and subscribe in one transaction). When the rule
 /// is due, anyone can run it here. Between runs this contract holds nothing of the owner's.
 ///
-/// What stops a rule: `unsubscribe`, transferring or burning the NFT, taking the approval away, or its expiry. All of
-/// those are the owner's, work at Uniswap's contract, and need nothing from this one.
+/// What ends a rule: `unsubscribe`, transferring or burning the NFT. Those are the owner's, work at Uniswap's contract,
+/// and need nothing from this one. It cannot run after its expiry, nor while the approval is taken away.
 ///
 /// A rule has two sides (price falling, price rising), each with one or two conditions and actions: take out, swap, put
 /// back, follow the price, or move. A move takes everything to the rule's other leg and back again: a second position

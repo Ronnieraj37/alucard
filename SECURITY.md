@@ -4,8 +4,9 @@ Alucard runs on testnets only and has had no professional audit. Do not use thes
 
 ## Reporting a problem
 
-Please report it privately: on GitHub, open this repository's **Security** tab and choose **Report a vulnerability**.
-Do not open a public issue for something that could put users' positions at risk.
+Please report it privately. Message [@alucard_finance](https://x.com/alucard_finance) on X, say only that you found a
+problem, and we agree on where to send the details. Do not open a public issue for something that could put users' positions
+at risk.
 
 Useful to include: the contract and function, what an attacker does step by step, what is lost, and a Foundry test if you
 have one (`test/shared/AutopilotFixture.sol` sets up Uniswap v4, pools and the Autopilot).

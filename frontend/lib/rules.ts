@@ -673,7 +673,7 @@ function laneErrors(c: Ctx, id: LaneId, lane: Lane): string[] {
 export type Validation = { down: string[]; up: string[]; general: string[]; backDown: string[]; backUp: string[]; plan: string[]; advice: string[] };
 
 /** Every reason the contract would refuse this strategy, in plain words. `range` is the position's range (ticks). */
-export function validate(p: Pool, r: Rules, range?: [number, number], opts: { planLocked?: boolean } = {}): Validation {
+export function validate(p: Pool, r: Rules, range?: [number, number]): Validation {
   r = materialize(p, r, range);
   const out: Validation = { down: [], up: [], general: [], backDown: [], backUp: [], plan: [], advice: conditionAdvice(r) };
   const hc = homeCtx(p, r.plan);
@@ -694,7 +694,7 @@ export function validate(p: Pool, r: Rules, range?: [number, number], opts: { pl
     );
   if (r.plan) {
     const plan = r.plan;
-    if (!opts.planLocked && !has(r.down, "move") && !has(r.up, "move")) out.plan.push("Nothing moves the money: add a “Move” step to a side.");
+    if (!has(r.down, "move") && !has(r.up, "move")) out.plan.push("Nothing moves the money: add a “Move” step to a side.");
     if (plan.where === "park") {
       const q = plan.parkPool ? poolByIndex(plan.parkPool) : undefined;
       if (!q) out.plan.push("Choose the pool to move into.");

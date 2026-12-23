@@ -8,11 +8,11 @@ web
 
 ## Users
 
-**Liquidity providers on Uniswap v4.** They hold concentrated positions and cannot watch the price all day. Every LP has their own strategy. Their job: write it down once (exit, move to another pool and back, follow the price, compound), replay it on history, and trust that it runs exactly as written, without handing over their position.
+**Liquidity providers on Uniswap v4.** They hold concentrated positions and cannot watch the price all day. Their job: write a plan down once (exit, move to another pool and back, follow the price, compound), replay it on history, and have it run within the limits they signed, without handing over their position. Anyone with Uniswap v3 or v4 positions can check first what plans would have done with them.
 
 ## Product Purpose
 
-Alucard runs the LP's own strategy on a Uniswap v4 position they hold, new or existing. The position stays an NFT in their wallet; they approve one contract for it and attach a rule. Conditions: pool price, another pool's price, Chainlink's price, time, fees earned, fee rate, trailing, the LP's own condition contract, true for N minutes. Steps: take out, swap to one token, follow the price, compound, send fees out, or move to another pool or plain tokens and come back into the same range. Anyone can run a rule that is due. Alucard does not pick, rate or promise returns for strategies. Success: an LP builds their strategy in a minute, replays it on history, and it runs exactly as the replay said.
+Alucard runs the LP's own strategy on a Uniswap v4 position they hold, new or existing. The position stays an NFT in their wallet; they approve one contract for it and attach a rule. Conditions: pool price, another pool's price, Chainlink's price, time, fees earned, fee rate, trailing, the LP's own condition contract, true for N minutes. Steps: take out, swap to one token, follow the price, compound, send fees out, or move to another pool or plain tokens and come back into the same range. Anyone can run a rule that is due. Alucard does not pick, rate or promise returns for strategies. Success: an LP builds a plan in a minute, replays it on history, and it runs by the same rules as the replay. The result will differ: prices, gas and the keeper's delay do.
 
 ## Positioning
 
@@ -23,22 +23,25 @@ Alucard runs the LP's own strategy on a Uniswap v4 position they hold, new or ex
 
 ## Operating Context
 
-- Testnet for now; test tokens from the in-app faucet; any injected wallet, one confirmation where the wallet can batch.
-- Screens: Swap and limit orders, Pool (positions, new position), strategy builder, Backtest, Keeper, Docs.
+- Ethereum Sepolia only for now; test tokens from the in-app faucet; wallets connect through WalletConnect (Reown AppKit); one confirmation where the wallet can batch.
+- Our own keeper runs on GitHub's scheduler, every few hours. Nothing runs all day yet.
+- Screens: Home, Check a wallet, Pool (positions, new position), plan builder with its test, Keeper, Docs (with the study), interest list. There is no swap page.
 
 ## Capabilities and Constraints
 
 - Contracts: Autopilot, RuleBook, Steps, Prices, Scanner (`src/`); each under 24 KB. Not audited yet.
-- Backtest: every real mainnet swap of the same pair (ETH/USDC, WBTC/USDC, WBTC/WETH, USDC/USDT, DAI/USDC, LINK/WETH), or the pool's own Chainlink price path.
+- Wallet check: the newest 40 v3 and v4 positions of a wallet on each of Ethereum, Base and Arbitrum, with 12 plans, picked in hindsight.
+- Testing a plan: every real mainnet swap of the same pair (ETH/USDC, WBTC/USDC, WBTC/WETH, USDC/USDT, DAI/USDC, LINK/WETH), or the pool's own Chainlink price path.
 - Assistant: Gemini, server-side; produces only the editor's types, validated like a hand-built strategy; never signs.
-- Stack: Next.js, wagmi/viem, Tailwind; Python (numpy) backtest function and a Gemini route on Vercel.
+- Stack: Next.js, wagmi/viem, Tailwind; Python (numpy) functions for the backtest and the wallet check, a Gemini route and a Resend interest list on Vercel.
 - Decided: our fee is 0.15% of an exit, 0.05% of a move or re-range, 2% of fees put back, never more than $100; positions
   from $10; external audit, then mainnet.
 
 ## Brand Commitments
 
 - The name **Alucard** is fixed.
-- Look: "cosmos", shared by the app, the landing and the pitch deck: a deep void (#05071a), glass panels on a white hairline, a magenta-to-violet nebula for light, pink (#f7a8cf) for focus, Instrument Serif titles with one italic nebula word, mono pink eyebrows, a white pill as the primary button. Tokens live in `frontend/app/globals.css`.
+- The logo is a crescent moon whose ring is the price range. The mark stands alone.
+- Look: a deep void (#05071a), white hairlines, pink (#f7a8cf) for focus, Instrument Serif titles with one italic word, a white pill as the primary button. Planets and glow on the home page only; app pages are plain. Little text everywhere. Tokens live in `frontend/app/globals.css`.
 
 ## Evidence on Hand
 

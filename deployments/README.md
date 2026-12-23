@@ -1,8 +1,7 @@
 # Testnet deployments
 
-**Version 2 is live on Ethereum Sepolia** (deployed 2026-12-14, not audited; older than the fixes of 2026-12-18 in
-[`audits/README.md`](../audits/README.md)). `script/Deploy.s.sol` writes
-`<chain>-v2.json` here, and `npm run sync` (in `frontend/`) reads it into the app. How to deploy: [`DEPLOY.md`](../DEPLOY.md).
+**Version 2 is live on Ethereum Sepolia only** (deployed 2026-12-22 from the code in `src/`, not audited). `script/Deploy.s.sol`
+writes `<chain>-v2.json` here, and `npm run sync` (in `frontend/`) reads it into the app. How to deploy: [`DEPLOY.md`](../DEPLOY.md).
 
 Version 2 reuses the test tokens (open mint, no value) and the faucet (`drip()` gives every token in one call).
 
@@ -10,13 +9,11 @@ Version 2 reuses the test tokens (open mint, no value) and the faucet (`drip()` 
 
 | | Address |
 |---|---|
-| Autopilot | [`0x4cFCd8f64358e6fC7F1955B1A7534478eDCd479F`](https://sepolia.etherscan.io/address/0x4cFCd8f64358e6fC7F1955B1A7534478eDCd479F) |
-| RuleBook | [`0x2E94dc8B398763900cA9625065CBc66CC7CD77AC`](https://sepolia.etherscan.io/address/0x2E94dc8B398763900cA9625065CBc66CC7CD77AC) |
-| Prices | [`0x50E71D5f00118bc960339c7c8E8679AC1Ed38721`](https://sepolia.etherscan.io/address/0x50E71D5f00118bc960339c7c8E8679AC1Ed38721) |
-| Scanner | [`0xc9832f10d6EB2E222ea1D6107bec84d482763427`](https://sepolia.etherscan.io/address/0xc9832f10d6EB2E222ea1D6107bec84d482763427) |
+| Autopilot | [`0x41cD507aBe4712f3F86dC62604656D7Bd3e53031`](https://sepolia.etherscan.io/address/0x41cD507aBe4712f3F86dC62604656D7Bd3e53031) |
+| RuleBook | [`0xdc3739c3c3A4aEf5868Ad4Ff4533fBF24bE59FF9`](https://sepolia.etherscan.io/address/0xdc3739c3c3A4aEf5868Ad4Ff4533fBF24bE59FF9) |
+| Prices | [`0x3ffCA26236796d0c0c78a22c61Df44dB365ABBAB`](https://sepolia.etherscan.io/address/0x3ffCA26236796d0c0c78a22c61Df44dB365ABBAB) |
+| Scanner | [`0x5fF876249cdb5A7E2c4a549400dd89464DcC04c3`](https://sepolia.etherscan.io/address/0x5fF876249cdb5A7E2c4a549400dd89464DcC04c3) |
 | Faucet | [`0xE991cFD1A6EF2f42CdD2A1633a5605D5ea5d18fF`](https://sepolia.etherscan.io/address/0xE991cFD1A6EF2f42CdD2A1633a5605D5ea5d18fF) |
-| ReactiveKeeper (backup) | [`0x9AffDCA4016517E0FdF0BB2BE614FBEf3580394E`](https://sepolia.etherscan.io/address/0x9AffDCA4016517E0FdF0BB2BE614FBEf3580394E) |
-| ReactiveClock (on Reactive's Lasna testnet) | [`0x196d4119944CD005AD917466B8e2e2Ec018FA547`](https://lasna.reactscan.net/address/0x196d4119944CD005AD917466B8e2e2Ec018FA547) |
 | tWETH | [`0x4119A4dab16764aD6056DD6C7f744F6cd8d9B4Ca`](https://sepolia.etherscan.io/address/0x4119A4dab16764aD6056DD6C7f744F6cd8d9B4Ca) |
 | tWBTC | [`0x3630EEB9719BCabC532f049Ef663991f4E110E74`](https://sepolia.etherscan.io/address/0x3630EEB9719BCabC532f049Ef663991f4E110E74) |
 | tUSDC | [`0x5B7E3901456fEd7158D583FBaA9736fff611Fc5b`](https://sepolia.etherscan.io/address/0x5B7E3901456fEd7158D583FBaA9736fff611Fc5b) |
@@ -24,10 +21,17 @@ Version 2 reuses the test tokens (open mint, no value) and the faucet (`drip()` 
 | tDAI | [`0x58e283AFE1Db9704EB73cFBB0032b8DEBeC9b719`](https://sepolia.etherscan.io/address/0x58e283AFE1Db9704EB73cFBB0032b8DEBeC9b719) |
 | tLINK | [`0xCe340f6faE8c61787f4Af123a97e344b53122510`](https://sepolia.etherscan.io/address/0xCe340f6faE8c61787f4Af123a97e344b53122510) |
 
-An earlier version 2 (0.05% fee, also 2026-12-14) is at [`0xB43f…1021`](https://sepolia.etherscan.io/address/0xB43fEf06B29bA4A99EC3FCe7c07dB7fF103F1021). Nothing uses it any more; positions with a rule there are
-ordinary Uniswap positions, and their owner can put a rule on them again in the app.
+DAI and LINK are test tokens only: they are not on the price list, so no plan can use them.
+
+Two earlier version 2 deployments of 2026-12-14 are not used any more:
+[`0x4cFC…479F`](https://sepolia.etherscan.io/address/0x4cFCd8f64358e6fC7F1955B1A7534478eDCd479F) and
+[`0xB43f…1021`](https://sepolia.etherscan.io/address/0xB43fEf06B29bA4A99EC3FCe7c07dB7fF103F1021). They have the problems listed in
+[`audits/README.md`](../audits/README.md). A position with a rule there is an ordinary Uniswap position; its owner can put a rule on it
+again in the app.
 
 ## Unichain Sepolia (1301)
+
+Test tokens and a faucet, from version 1. Version 2 is not deployed here, and the app does not offer this network.
 
 | | Address |
 |---|---|

@@ -26,7 +26,7 @@ export function RangeSides() {
         <rect x="230" y="40" width="180" height="80" rx="8" fill="url(#rng)" stroke="var(--accent)" strokeOpacity="0.5" />
         <text x="320" y="70" fontSize="13" fontWeight="600" fill="var(--ink)" textAnchor="middle">Your range</text>
         <text x="320" y="88" fontSize="11" fill="var(--muted)" textAnchor="middle">earns fees while the price is here</text>
-        <line x1="300" y1="30" x2="300" y2="126" stroke="var(--ink)" strokeWidth="1.5" />
+        <path d="M300 30V54M300 98V126" stroke="var(--ink)" strokeWidth="1.5" />
         <text x="300" y="24" fontSize="11" fill="var(--ink)" textAnchor="middle">price now</text>
         {/* sides */}
         <g>
@@ -41,7 +41,7 @@ export function RangeSides() {
         </g>
       </svg>
       <figcaption className="mt-2 text-center text-[12px] text-[var(--muted)]">
-        Each side holds one rule: a trigger, the steps to run, and whether to repeat. Either side can be left empty.
+        Either side can be left empty.
       </figcaption>
     </figure>
   );

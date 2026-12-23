@@ -13,7 +13,6 @@ so those findings do not apply (they are in git history, commit `2e2928f`).
 | `src/libraries/MixPlanner.sol` | where a deposit's swap must stop: walks the pool's liquidity tick by tick |
 | `src/Prices.sol` | Chainlink feeds, gas price |
 | `src/lens/Scanner.sol` | a view for keepers |
-| `src/reactive/*.sol` | a backup keeper woken by Reactive Network: no rights over rules or positions, holds only its own running money |
 | `src/base/ReentrancyLock.sol`, `src/libraries/OrderState.sol`, `src/libraries/PriceMath.sol` | the lock, packing, math |
 | `src/interfaces/*` | every external function, error and event, documented (`IAutopilot`, `IRuleBook`, `IPrices`, `IScanner`, `IAlucardCondition`) |
 
@@ -54,10 +53,10 @@ Solidity 0.8.30, `via_ir`, `optimizer_runs = 1` (for the 24,576-byte limit), Can
 
 Never to be listed: tokens that take a fee on transfer or change balances by themselves.
 
-## Found and fixed on 2026-12-20 (not deployed yet)
+## Found and fixed on 2026-12-20
 
-Found in a second review with several AI models and checklists (not an audit). The contracts on Sepolia are older and still
-have these problems; they hold test tokens only. Each has a test that failed before the fix, in
+Found in a second review with several AI models and checklists (not an audit). Fixed in the contracts on Sepolia since
+2026-12-22; the two older deployments still have these problems. Each has a test that failed before the fix, in
 `test/autopilot/Autopilot.review.t.sol` and `Autopilot.review2.t.sol`.
 
 | What was wrong | Test |
@@ -73,16 +72,16 @@ have these problems; they hold test tokens only. Each has a test that failed bef
 | Dust on many ticks stopped every re-range, and very narrow ones never ran | `test_dustOnEveryTick_doesNotStopAFollow`, `test_aNarrowFollow_opensARangeWithBothPrices` |
 | Fee rates counted fees from before the rule, or none when they could not be read | `test_aFeeRateRule_startsOnCollectedFees`, `test_aFeeRateRule_isNotAttachedWhileTheFeesCannotBeRead` |
 | A hold outlived the range it was about, or a condition that was plainly false | `test_aNewRange_startsBothHoldsAgain`, `test_aHoldWithAnd_isForgottenWhenOneConditionIsFalse` |
-| Rules that only look due could use up the backup keeper's gas | `test_aRuleThatCannotRepayARun_isNotTheBackupKeepersToRun` |
+| Rules that only look due could use up a keeper's gas (`Scanner.pays` now tells) | `test_aRuleThatCannotRepayARun_isNotTheBackupKeepersToRun` |
 | Moving to plain tokens paid a third of an exit's fee | `test_movingToPlainTokens_costsWhatAnExitCosts` |
 
 What an owner notices: a rule that repeats, re-ranges or moves now waits until Chainlink's price is past the level too; an
 exit that runs once does not. A rule is refused while anyone else is approved for the position.
 
-## Found and fixed on 2026-12-18 (not deployed yet)
+## Found and fixed on 2026-12-18
 
-Found in a review with the Krait checklist and AI models (not an audit). The contracts on Sepolia are older and still have
-all three contract problems; they hold test tokens only.
+Found in a review with the Krait checklist and AI models (not an audit). Fixed in the contracts on Sepolia since 2026-12-22;
+the two older deployments still have the three contract problems.
 
 - **Someone approved for one position could take another.** Uniswap lets whoever is approved for a position subscribe it. They could
   attach a rule naming a second, larger position of the same owner, if Autopilot was approved for that one too (rules that

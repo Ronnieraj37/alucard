@@ -1,5 +1,8 @@
 # Entry Point Map
 
+> **Older than the code.** An AI review of commit `a334c45` (18 December 2026), kept as it was written. Since then the problems in
+> [`audits/README.md`](../audits/README.md) were fixed and the Reactive Network keeper left this branch. Read `audits/README.md` for what holds now.
+
 > Alucard v2 | 29 concrete entry points (23 primary + 6 inherited ReactivePayer) | 10 permissionless | 11 role-gated | 5 admin-only (+3 distinct ReactivePayer roles)
 
 ---

@@ -1,5 +1,8 @@
 # X-Ray Report
 
+> **Older than the code.** An AI review of commit `a334c45` (18 December 2026), kept as it was written. Since then the problems in
+> [`audits/README.md`](../audits/README.md) were fixed and the Reactive Network keeper left this branch. Read `audits/README.md` for what holds now.
+
 > Alucard v2 | 2,004 in-scope nSLOC (2,358 `src/` total) | `a334c45` (`main`) | Foundry | 18/12/26
 
 ---

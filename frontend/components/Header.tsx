@@ -35,7 +35,7 @@ export default function Header() {
     if (isConnected && walletSupported && chainId !== CHAIN_ID) setChain(chainId as ChainId);
   }, [isConnected, walletSupported, chainId]);
 
-  // the landing page and the pitch deck have their own navigation
+  // the landing page has its own navigation
   if (path === "/") return null;
 
   return (
@@ -152,7 +152,7 @@ function NetworkMenu({ onPick }: { onPick: (id: ChainId) => void }) {
               {id === CHAIN_ID && <Check className="h-4 w-4 text-[var(--glow)]" />}
             </button>
           ))}
-          <p className="net-menu-f">Testnets. Each has its own pools and test tokens.</p>
+          <p className="net-menu-f">A testnet: test tokens only.</p>
         </div>
       )}
     </div>

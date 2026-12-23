@@ -13,8 +13,8 @@ import {IPrices} from "./IPrices.sol";
 /// NFT: its owner approves the Autopilot for it and attaches a rule with Uniswap's own `subscribe`, the rule being an
 /// encoded `Config`. When a rule is due, anyone can run it, and is paid the run's gas from what the run moves.
 ///
-/// A rule ends when its owner unsubscribes, transfers or burns the position, takes the approval away, or when it
-/// expires. All of those happen at Uniswap's contract and need nothing from this one.
+/// A rule ends when its owner unsubscribes, transfers or burns the position; none of those needs anything from this
+/// contract. It cannot run after its expiry, nor while the approval is taken away (approved again, it can).
 interface IAutopilot {
     // ---------------------------------------------------------------- why a side cannot run now (see `whyNot`)
 
@@ -41,7 +41,7 @@ interface IAutopilot {
 
     /// @notice Thrown when a run that only moves fees would cost more than FEES_COST_BPS of them
     error NotWorthIt();
-    /// @notice Thrown when there is no fresh ETH price to pay the gas with
+    /// @notice Thrown when a token of the position has no fresh price
     error NoPrice();
     /// @notice Thrown when a group mixes pools or swap directions, or has a member that does more than take money out
     error BadGroup();

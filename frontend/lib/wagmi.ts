@@ -25,7 +25,7 @@ createAppKit({
   adapters: [adapter],
   networks,
   projectId,
-  metadata: { name: "Alucard", description: "Strategies for Uniswap v4 positions", url: typeof window === "undefined" ? SITE : window.location.origin, icons: [`${SITE}/icon.svg`] },
+  metadata: { name: "Alucard", description: "Plans for Uniswap v4 positions", url: typeof window === "undefined" ? SITE : window.location.origin, icons: [`${SITE}/icon.svg`] },
   themeMode: "dark",
   themeVariables: { "--w3m-accent": "#9277f5", "--w3m-font-family": "var(--font-geist), system-ui, sans-serif" },
   allowUnsupportedChain: true,

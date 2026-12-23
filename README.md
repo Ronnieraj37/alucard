@@ -11,17 +11,17 @@ Paste a wallet and see what the best plan would have made with each of its real 
 
 </div>
 
-> **Status.** Testnet only, not audited. Contracts live on Ethereum Sepolia ([addresses](deployments/README.md)). Version 1 (hackathon) is in git history (`2e2928f`).
+> **Status.** Testnet only, not audited. Plans run on Ethereum Sepolia with test tokens ([addresses](deployments/README.md)). Our own keeper there only looks every few hours. Version 1 (hackathon) is in git history (`2e2928f`).
 
 ## What it does
 
 Exits, new ranges and compounding are not new: other tools do them today, with real money. Alucard joins them into one **plan**: what to do if the price falls, what to do if it rises, and what brings the money back.
 
 - **One example plan:** *When ETH drops below 2,000 and stays there for 30 minutes, move everything into USDC/USDT and earn there. Come back to my same range once ETH is 1% back inside it. Meanwhile, if ETH rises past 2,600, take out 25% of what is left every 5% higher, up to four times.*
-- **Check a wallet:** paste any address. Each of its Uniswap v3 and v4 positions on Ethereum, Base and Arbitrum, open or closed, is replayed on its own pool's real history with 12 plans, next to what it really made. The real result is exact; the best plan is picked in hindsight, and the page says so.
+- **Check a wallet:** paste any address. Its newest Uniswap v3 and v4 positions on Ethereum, Base and Arbitrum (up to 40 on each), open or closed, are replayed on their own pools' real history with 12 plans, next to what they really made. The best plan is picked in hindsight, and the page says so. Positions the replay cannot follow well enough get no result.
 - **Replay before signing:** test your own plan swap by swap next to the same position without a plan and next to just holding. Leaving low and coming back higher locks in a loss, and the replay shows it.
-- **On existing or new positions:** Attach a plan to a Uniswap v4 position in a listed pool, wherever it was opened. Change it or take it off at any time. An assistant can draft the steps; only you sign.
-- **Honest limits today:** Five listed Sepolia pools, two sides per plan, two conditions per side; a plan that asks your own condition contract cannot be replayed, and re-ranging needs your approval for all your v4 positions.
+- **On existing or new positions:** attach a plan to a Uniswap v4 position on Sepolia, wherever it was opened, if both tokens are on our price list and the pool has no hook. Change it or take it off. An assistant can draft the steps; only you sign.
+- **Limits today:** five tokens on the price list and five pools to open positions in; two sides per plan, two conditions per side; a plan that asks your own condition contract cannot be replayed, and re-ranging needs your approval for all your v4 positions.
 
 Alucard does not pick strategies or promise returns.
 
@@ -38,7 +38,7 @@ Alucard does not pick strategies or promise returns.
 | parked in another pool | a second Uniswap position, also in your wallet |
 | waiting in plain tokens | Uniswap's PoolManager, as a balance in your name |
 
-**What it costs.** Opening and holding a position is free. A run pays a fee and its gas, with
+**What it costs.** We charge nothing for opening or holding a position. A run pays a fee and its gas, with
 20% on top for whoever runs it. The fee is 0.15% of what an exit takes out (also into waiting plain tokens), 0.05% of what moves to another range or pool, or
 2% of the fees when only fees are reinvested or collected, and never more than $100. Gas is a fixed amount per kind of run, under the limit you set and never over 10% of
 what moves. Positions under $10 cannot have a rule.
@@ -91,14 +91,15 @@ test/autopilot/     Autopilot tests, one file per topic (Autopilot.<topic>.t.sol
 test/invariant/     invariant tests, and the handler that drives them
 test/shared/        the test world (AutopilotFixture); test/mocks/ the stand-ins
 script/             deploy, and the rehearsal on a fork
-frontend/       the app, the bot (scripts/bot), the backtest (api)
-audits/         scope, trust assumptions and known limits for reviewers
-deployments/    addresses
+frontend/           the app, the bot (scripts/bot), the backtest and the wallet check (api)
+audits/             scope, trust assumptions and known limits for reviewers
+deployments/        addresses
+x-ray/              an AI review of 18 December 2026, older than the code
 ```
 
 ## Credits
 
-`test/utils/` comes from Uniswap's [v4-template](https://github.com/uniswapfoundation/v4-template). Built on
+Started from Uniswap's [v4-template](https://github.com/uniswapfoundation/v4-template). Built on
 [Uniswap v4](https://github.com/Uniswap), [OpenZeppelin](https://github.com/openzeppelin/uniswap-hooks),
 [hookmate](https://github.com/akshatmittal/hookmate) and [forge-std](https://github.com/foundry-rs/forge-std). The backtest
 replays public Ethereum mainnet swap data. Wallets connect through
