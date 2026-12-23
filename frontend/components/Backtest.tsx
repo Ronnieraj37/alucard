@@ -3,7 +3,7 @@
 // A plan replayed on real swaps: its settings, and what came out. The editor opens it over the steps; the public
 // wallet check (components/WalletReport.tsx) replays real positions with api/wallet.py instead.
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, Check, Info, Loader2 } from "lucide-react";
+import { ArrowLeft, Check, ChevronDown, Info, Loader2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { type PublicClient } from "viem";
 import { usePublicClient } from "wagmi";
@@ -237,17 +237,18 @@ export function ReplayResult({ q, pool, price, rules, own }: { q: ReturnType<typ
 function Coverage({ approximated }: { approximated: string[] }) {
   const exact = approximated.length === 0;
   return (
-    <div className="max-w-[26rem] text-[12.5px] leading-relaxed text-[var(--muted)]">
-      <span className={`pill ${exact ? "sage" : "amber"} mb-1.5 gap-1`}>
+    <details className="max-w-[26rem] text-[12.5px] leading-relaxed text-[var(--muted)]">
+      <summary className={`pill ${exact ? "sage" : "amber"} mb-1.5 cursor-pointer list-none gap-1`}>
         {exact && <Check className="h-3 w-3" />}
         {exact ? "Fully replayed" : "Approximated"}
-      </span>
+        <ChevronDown className="h-3 w-3" />
+      </summary>
       {exact ? (
         <p>Contract rule types replayed on real swaps (with gas at 1 gwei and ETH at $2,000, not your gas limit, and the pool&apos;s price two minutes before in place of Chainlink&apos;s).</p>
       ) : (
         approximated.map((t) => <p key={t}>{t}</p>)
       )}
-    </div>
+    </details>
   );
 }
 
@@ -304,7 +305,6 @@ function SingleResult({ r, pool, price, rules, own }: { r: Single; pool: Pool; p
               <th className="pb-2 font-normal">From {usd(r.deposit)}</th>
               <th className="pb-2 text-right font-normal">Ended at</th>
               <th className="pb-2 text-right font-normal">Fees earned</th>
-              <th className="pb-2 text-right font-normal">Price and swaps</th>
               <th className="pb-2 text-right font-normal">Paid for runs</th>
             </tr>
           </thead>
@@ -319,7 +319,6 @@ function SingleResult({ r, pool, price, rules, own }: { r: Single; pool: Pool; p
                   {usd(x.final)} <span className="ml-1 font-normal text-[var(--muted)]">{share(x.final / r.deposit - 1)}</span>
                 </td>
                 <td className="py-2.5 text-right text-[var(--ink2)]">{x.fees ? signed(x.fees) : "–"}</td>
-                <td className="py-2.5 text-right text-[var(--ink2)]">{signed(x.final - r.deposit - x.fees + x.cost)}</td>
                 <td className="py-2.5 text-right text-[var(--ink2)]">{x.cost ? signed(-x.cost) : "–"}</td>
               </tr>
             ))}
@@ -357,13 +356,16 @@ function SingleResult({ r, pool, price, rules, own }: { r: Single; pool: Pool; p
           {r.base} price and the range
         </h3>
         <p className="mb-2 text-[12px] text-[var(--muted)]">
-          In range {Math.round(r.rules.timeInRange * 100)}% of the time with the plan, {Math.round(r.noRules.timeInRange * 100)}% without. The thin dashed lines are its runs.
+          In range {Math.round(r.rules.timeInRange * 100)}% of the time with the plan, {Math.round(r.noRules.timeInRange * 100)}% without.
         </p>
         <LineChart t={r.series.t} series={[{ name: `${r.base} price`, color: "#c3bce6", values: r.series.price }]} band={{ lo: r.series.lo, hi: r.series.hi }} markers={r.events.map((e) => e.t)} format={(n) => fmt(n)} height={170} />
       </div>
 
-      <div className="card p-5">
-        <h3 className="mb-2 text-[14px] font-semibold">What it did</h3>
+      <details className="card p-5" open={r.rules.refused > 0 || r.poolShare > 0.01}>
+        <summary className="cursor-pointer text-[14px] font-semibold">
+          What it did, {r.rules.runs === 1 ? "1 run" : `${r.rules.runs} runs`}
+        </summary>
+        <div className="h-3" />
         <RulesInWords pool={pool} rules={then} range={[r.range.lo, r.range.hi]} />
         {!own && <p className="mt-2 text-[12px] text-[var(--muted)]">At the prices of {day(r.start)}: your levels keep their distance from the price.</p>}
         {r.events.length > 0 && (
@@ -405,7 +407,7 @@ function SingleResult({ r, pool, price, rules, own }: { r: Single; pool: Pool; p
             </p>
           )}
         </div>
-      </div>
+      </details>
       <Assumptions items={r.caveats} />
     </>
   );

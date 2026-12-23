@@ -77,22 +77,22 @@ export default function Positions() {
       ))}
 
       {!owner && !badView && (
-        <Empty text="Connect your wallet to see your Uniswap positions, including the ones you opened elsewhere.">
+        <Empty text="Connect your wallet to see your Uniswap positions.">
           <button className="btn btn-dark !rounded-full" onClick={() => connect()}>
             Connect wallet
           </button>
         </Empty>
       )}
-      {owner && q.isLoading && <Empty text="Looking for your Uniswap positions…" />}
+      {owner && q.isLoading && <Empty text="Loading…" />}
       {owner && q.isError && !data && (
-        <Empty text="Your positions could not be loaded: the network did not answer. This is usually brief.">
+        <Empty text="The network did not answer.">
           <button className="btn btn-light !rounded-full" onClick={() => q.refetch()}>
             Try again
           </button>
         </Empty>
       )}
       {data && !withRule.length && !without.length && !data.others.length && (
-        <Empty text="No open Uniswap v4 positions in this wallet.">
+        <Empty text="No open Uniswap v4 positions.">
           <Link href="/pool/new" className="btn btn-dark !rounded-full">
             <Plus className="h-4 w-4" /> New position
           </Link>
@@ -111,7 +111,7 @@ export default function Positions() {
       )}
       {!!without.length && (
         <section>
-          <div className="mb-2 text-[12.5px] font-medium text-[var(--muted)]">Without a plan. Select one to add it</div>
+          <div className="mb-2 text-[12.5px] font-medium text-[var(--muted)]">Without a plan</div>
           <div className="list">
             {without.map((p) => (
               <Row key={String(p.id)} p={p} as={viewAs} />
@@ -142,7 +142,7 @@ export default function Positions() {
       {!!others.length && (
         <details className="text-[12.5px] text-[var(--muted)]">
           <summary className="cursor-pointer">
-            {others.length} more position{others.length > 1 ? "s" : ""}, empty or not supported by plans yet
+            {others.length} more position{others.length > 1 ? "s" : ""}, empty or not supported yet
           </summary>
           <ul className="mt-2 flex flex-col gap-1">
             {others.map((o) => (
@@ -171,7 +171,7 @@ function ById() {
         if (ok) router.push(`/pool/${id.trim()}`);
       }}
     >
-      <label htmlFor="by-id">Missing one? Open it by its ID:</label>
+      <label htmlFor="by-id">Open by ID</label>
       <input id="by-id" className="input !w-28 !py-1.5" inputMode="numeric" placeholder="e.g. 43143" value={id} onChange={(e) => setId(e.target.value)} />
       <button className="btn btn-light !p-2" disabled={!ok} aria-label="Open this position">
         <Search className="h-3.5 w-3.5" />

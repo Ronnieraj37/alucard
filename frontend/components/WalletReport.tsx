@@ -26,6 +26,7 @@ const matters = (gain: number, paidIn: number) => gain > Math.max(1, paidIn * 0.
 type Listed = { net: Network; state: "loading" | "done" | "error"; error?: string; positions: WalletPosition[]; more?: boolean };
 type Compared = { state: "waiting" | "loading" | "done" | "error"; result?: Result; error?: string; tries?: number };
 const AT_ONCE = 4;
+const FIRST = 5; // cards shown before "Show all"
 /** The free archive nodes of each network take this many positions at once. */
 const PER_NETWORK: Record<Network, number> = { ethereum: 3, base: 2, arbitrum: 1 };
 
@@ -122,6 +123,8 @@ export default function WalletReport({ address, pin = null }: { address: string;
   };
   // sorted once all are done, so cards do not jump while being read
   const sorted = pending ? results : [...results].sort((a, b) => order(a) - order(b));
+  const started = sorted.filter((x) => x.c.state !== "waiting"); // the rest are counted above, "to go"
+  const [all, setAll] = useState(false);
   const plans = useMemo(() => (usable[0] ? plansFor(usable[0]).tried.length : 0), [usable]);
 
   return (
@@ -130,22 +133,21 @@ export default function WalletReport({ address, pin = null }: { address: string;
         <WalletCheck current={address} />
       </div>
       <h1 className="page-h sm mt-6 break-all">{address.slice(0, 6) + "…" + address.slice(-4)}</h1>
-      <p className="mt-1 text-[13px] text-[var(--muted)]">Uniswap v3 and v4 positions on Ethereum, Base and Arbitrum</p>
 
       <section className="card mt-6 grid gap-6 p-5 md:grid-cols-[1.4fr_1fr_1fr] md:p-6" aria-live="polite">
         <div>
-          <div className="text-[13px] text-[var(--muted)]">Each position with its own best plan, picked after the fact</div>
+          <div className="text-[13px] text-[var(--muted)]">With the best plan for each, picked after the fact</div>
           <div className="mt-1 text-[34px] font-semibold leading-tight tracking-tight">
             {finished.length ? (better.length ? <span className="text-[var(--sage)]">{signed(extra)}</span> : "No plan did better") : listing || pending ? <Loader2 className="mt-2 h-7 w-7 animate-spin text-[var(--muted)]" /> : "—"}
           </div>
           <p className="mt-2 max-w-[52ch] text-[13px] leading-relaxed text-[var(--muted)]">
             {finished.length
-              ? `${better.length} of ${finished.length} ${finished.length === 1 ? "position" : "positions"} would have made more with one of the ${plans} plans we tried. Each plan is replayed on the real prices and picked after the fact: it shows what a plan can do, not what it will do.`
-              : "Each position is replayed on its own pool's real history, with each of our ready-made plans."}
+              ? `${better.length} of ${finished.length} would have made more with one of ${plans} plans. The past, not a promise.`
+              : "Replaying each position on its pool's real history."}
           </p>
           {stops.length > 0 && (
             <p className="mt-2 max-w-[52ch] text-[13px] leading-relaxed text-[var(--muted)]">
-              One plan you could have chosen on day one, a plain stop loss on every position: <span className="text-[var(--ink)]">{about(stopTotal, finished.reduce((s, x) => s + x.c.result!.paidIn, 0))}</span>.
+              With a plain stop loss on all of them: <span className="text-[var(--ink)]">{about(stopTotal, finished.reduce((s, x) => s + x.c.result!.paidIn, 0))}</span>.
             </p>
           )}
         </div>
@@ -165,15 +167,19 @@ export default function WalletReport({ address, pin = null }: { address: string;
 
       {!listing && positions.length === 0 && lists.every((l) => l.state === "done") && (
         <div className="card mt-6 p-8 text-center">
-          <p className="text-[15px]">No Uniswap v3 or v4 positions found for this wallet on Ethereum, Base or Arbitrum.</p>
-          <p className="mt-2 text-[13px] text-[var(--muted)]">Positions held by a vault or another app belong to that app&apos;s address, not to yours.</p>
+          <p className="text-[15px]">No Uniswap v3 or v4 positions here on Ethereum, Base or Arbitrum.</p>
         </div>
       )}
 
       <div className="mt-6 flex flex-col gap-4">
-        {sorted.map(({ p, c }) => (
+        {started.slice(0, all ? undefined : FIRST).map(({ p, c }) => (
           <PositionCard key={key(p)} p={p} c={c} retry={() => retry(p)} />
         ))}
+        {!all && started.length > FIRST && (
+          <button className="btn btn-light self-center !rounded-full" onClick={() => setAll(true)}>
+            Show all {started.length}
+          </button>
+        )}
       </div>
 
       {skipped.length > 0 && (
@@ -196,13 +202,12 @@ export default function WalletReport({ address, pin = null }: { address: string;
         </div>
       </section>
 
-      <p className="mt-8 text-[13.5px] text-[var(--muted)]">
-        Questions about your results, or want a plan for your positions?{" "}
-        <a href={CONTACT_X} target="_blank" rel="noreferrer" className="text-[var(--ink)] underline underline-offset-4">
-          Contact us on X
+      <p className="mt-8 text-[12px] text-[var(--muted2)]">
+        <a href={CONTACT_X} target="_blank" rel="noreferrer" className="text-[var(--muted)] underline underline-offset-4">
+          Questions? Find us on X
         </a>
+        . Not affiliated with Uniswap Labs.
       </p>
-      <p className="mt-3 text-[12px] text-[var(--muted2)]">Uniswap is a trademark of Uniswap Labs. Alucard is independent and not affiliated with or endorsed by Uniswap Labs.</p>
     </div>
   );
 }
@@ -250,13 +255,11 @@ function PositionCard({ p, c, retry }: { p: WalletPosition; c: Compared; retry: 
             #{p.id} · {r && !r.why ? `${day(r.opened)} to ${r.open ? "now" : day(r.ended)} (${Math.max(1, Math.round(r.days))} days)` : `opened ${day(p.opened)}`}
           </div>
           {r && !r.why && (
-            <dl className="mt-4 grid grid-cols-3 gap-3 text-[13px]">
+            <dl className="mt-4 grid grid-cols-2 gap-3 text-[13px]">
               <Fact label={r.open ? "Made so far" : "It made"} value={signed(r.real)} tone={r.real >= 0 ? "good" : "bad"} />
-              <Fact label="Fees earned" value={money(r.fees)} />
-              <Fact label="In range" value={`${Math.round(r.inRange * 100)}% of the time`} />
-              <Fact label="Put in" value={money(r.paidIn)} />
-              <Fact label={`Price of ${pair(p).split(" / ")[0]}`} value={`${fmt(r.entryPrice)} → ${fmt(r.endPrice)}`} />
               <Fact label="Holding instead" value={signed(r.hold)} />
+              <Fact label="Put in" value={money(r.paidIn)} />
+              <Fact label="In range" value={`${Math.round(r.inRange * 100)}% of the time`} />
             </dl>
           )}
         </div>
@@ -279,12 +282,12 @@ function PositionCard({ p, c, retry }: { p: WalletPosition; c: Compared; retry: 
           {r?.why && <p className="text-[13.5px] text-[var(--muted)]">Not compared: {r.why}</p>}
           {r && !r.why && r.rough && (
             <p className="text-[13.5px] leading-relaxed text-[var(--muted)]">
-              Not compared: our replay of its fees came to {money(r.replayFees ?? 0)} against {money(r.fees)} really earned, too far off to trust what a plan would have done.
+              Not compared: our replay gave {money(r.replayFees ?? 0)} of fees against {money(r.fees)} really earned, too far off to trust.
             </p>
           )}
           {shown && wins && (
             <>
-              <div className="text-[13px] text-[var(--muted)]">The best of {made.tried.length} plans, picked after the fact, would have made</div>
+              <div className="text-[13px] text-[var(--muted)]">Best of {made.tried.length} plans, picked after the fact</div>
               <div className="mt-0.5 text-[28px] font-semibold leading-tight text-[var(--sage)]">{signed(gain)} more</div>
               <div className="mt-3 text-[15px] font-medium">{best.name}</div>
               <ul className="mt-1.5 flex flex-col gap-1 text-[13.5px] leading-relaxed text-[var(--muted)]">
@@ -310,13 +313,13 @@ function PositionCard({ p, c, retry }: { p: WalletPosition; c: Compared; retry: 
             <>
               <div className="text-[18px] font-semibold">No plan clearly did better</div>
               <p className="mt-1.5 text-[13.5px] leading-relaxed text-[var(--muted)]">
-                None of the {made.tried.length} plans we tried would have made more with the same money over the same time, by more than our replay can be off by.
+                None of {made.tried.length} plans beat it by more than our replay can be off by.
               </p>
             </>
           )}
           {stop != null && (
             <p className="mt-4 border-t border-white/[0.06] pt-3 text-[13px] text-[var(--muted)]">
-              A plain stop loss, a plan you could have picked on day one: <span className="text-[var(--ink)]">{about(stop, r!.paidIn, Math.abs((r!.replayFees ?? r!.fees) - r!.fees))}</span>
+              With a plain stop loss: <span className="text-[var(--ink)]">{about(stop, r!.paidIn, Math.abs((r!.replayFees ?? r!.fees) - r!.fees))}</span>
             </p>
           )}
         </div>
@@ -388,13 +391,14 @@ function Details({ p, r, names }: { p: WalletPosition; r: Result; names: string[
           </ol>
         </div>
       </div>
-      <p className="mt-8 max-w-[90ch] text-[12.5px] leading-relaxed text-[var(--muted)]">
-        How this is worked out: we read its pool on {NETWORKS[p.net]} at {r.rows.toLocaleString()} moments of its life, about every {Math.max(1, Math.round(r.everySec / 60))} minutes, and replay it with each plan through the same
+      <details className="mt-8 max-w-[90ch] text-[12.5px] leading-relaxed text-[var(--muted)]">
+        <summary className="cursor-pointer">How this is worked out</summary>
+        We read its pool on {NETWORKS[p.net]} at {r.rows.toLocaleString()} moments of its life, about every {Math.max(1, Math.round(r.everySec / 60))} minutes, and replay it with each plan through the same
         rules the contract follows, paying gas at that day&apos;s price, our fees and the swaps&apos; costs. Money goes in and out at the same times as yours. A plan that keeps its range earns
         from the pool&apos;s own fee counter for that range, so without a plan the replay earns {money(r.replayFees ?? r.fees)} against {money(r.fees)} really
         earned. A plan that moves the range earns an estimate from the pool&apos;s total fees, which came to {Math.round((r.feeCheck ?? 1) * 100)}% of the real fees here
         {r.movesLeftOut ? ": too far off, so those plans are left out" : ""}. Prices between two moments, and a stop&apos;s exact fill, are estimates.
-      </p>
+      </details>
     </div>
   );
 }

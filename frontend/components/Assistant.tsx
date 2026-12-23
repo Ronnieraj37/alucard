@@ -203,8 +203,7 @@ export default function Assistant({
           <div className="ai-empty">
             <p className="text-[14px] font-medium text-[var(--ink)]">Describe what should happen</p>
             <p>
-              For example when to leave the range, where the money should wait, when it comes back, or when to take profit. If something is missing, it
-              will ask. It fills in the steps; nothing is signed until you save.
+              When to leave, where the money waits, when it comes back. Nothing is signed until you save.
             </p>
           </div>
         )}
@@ -297,7 +296,7 @@ export default function Assistant({
           aria-label="Message the assistant"
         />
         <div className="flex items-center gap-1">
-          <span className="ai-hint">Enter to send · Shift+Enter for a new line</span>
+          <span className="ai-hint">Enter to send</span>
           <span className="flex-1" />
           {canSpeak && (
             <button type="button" className={`ed-icon ${listening ? "!bg-[var(--rose)] !text-white" : ""}`} onClick={speak} disabled={busy} aria-label={listening ? "Stop listening" : "Speak"}>

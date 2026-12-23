@@ -2,7 +2,7 @@
 // The interest list form: one email field. The server emails a link, and only a click on it adds the address.
 import { useState } from "react";
 
-export const LIST_NOTE = "We email you when there is something new to try on testnet, or a new result from the study. No token. No airdrop. The app is on a testnet and is not audited. We don't sell this list.";
+export const LIST_NOTE = "Not audited yet. No token, no airdrop. We don't sell this list.";
 
 export default function Waitlist({ home = false }: { home?: boolean }) {
   const [email, setEmail] = useState("");

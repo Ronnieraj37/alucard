@@ -68,7 +68,7 @@ export default function Keeper() {
       <div className="flex items-start gap-3">
         <div>
           <h1 className="page-h">The <em>keeper.</em></h1>
-          <div className="page-sub mt-3">Anyone can run a step that is ready. Its owner pays you the gas and {KEEPER_MARGIN_PCT}% on top. Our bot does it too, but on testnet it runs on one computer and can be off for a while. You can run them yourself, or <Link href="/docs#keepers" className="underline">run your own with one command</Link>.</div>
+          <div className="page-sub mt-3">Run a step that is ready and get its gas back, plus {KEEPER_MARGIN_PCT}%. Our testnet bot can be off for a while: <Link href="/docs#keepers" className="underline">run your own</Link>.</div>
         </div>
         <button className="btn btn-light ml-auto !p-2" onClick={() => q.refetch()} title="Refresh">
           <RefreshCw className={`h-4 w-4 ${q.isFetching ? "animate-spin" : ""}`} />
@@ -84,7 +84,7 @@ export default function Keeper() {
         ) : (
           "Checking…"
         )}</div>
-      {q.data && q.data.ready.length === 0 && <Empty text="Nothing to run right now. Steps show up here the moment their condition is true." />}
+      {q.data && q.data.ready.length === 0 && <Empty text="Nothing to run right now." />}
       {!!q.data?.ready.length && (
         <div className="list">
           {q.data.ready.map((r) => (
@@ -109,7 +109,7 @@ export default function Keeper() {
       {!!q.data?.pokes.length && (
         <div className="card flex flex-col gap-2 p-4 text-[13px]">
           <div className="font-medium text-[var(--ink)]">To update ({q.data.pokes.length})</div>
-          <div className="text-[12.5px] text-[var(--muted)]">Trailing stops and holds need someone to record the price as it moves. No tokens move.</div>
+          <div className="text-[12.5px] text-[var(--muted)]">Records the price for trailing stops and holds. No tokens move.</div>
           {q.data.pokes.map((r) => (
             <div key={`p-${r.id}-${r.upper}`} className="text-[var(--muted)]">
               #{String(r.id)} · {r.label}: {r.text}

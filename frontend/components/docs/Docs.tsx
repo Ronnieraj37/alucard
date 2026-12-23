@@ -1,8 +1,7 @@
 "use client";
 
-import { BookOpen, Code2, Search, X } from "lucide-react";
+import { Code2, Search, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { APP_NAME } from "@/lib/brand";
 import { SECTIONS } from "./content";
 
 export default function Docs() {
@@ -12,58 +11,28 @@ export default function Docs() {
   const q = query.trim().toLowerCase();
   const matches = useMemo(() => (q ? SECTIONS.filter((s) => (s.title + " " + s.keywords).toLowerCase().includes(q)) : SECTIONS), [q]);
 
-  // Highlight the section being read: the last one whose heading has passed the reading line.
+  // one section at a time: the one in the address, or all that match a search
   useEffect(() => {
-    let raf = 0;
-    const update = () => {
-      raf = 0;
-      const els = Array.from(document.querySelectorAll<HTMLElement>("[data-section]"));
-      let current = els[0]?.id ?? "overview";
-      for (const el of els) if (el.getBoundingClientRect().top <= 140) current = el.id;
-      // at the very bottom, the last section is the one being read
-      if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4 && els.length) current = els[els.length - 1].id;
-      setActive(current);
+    const show = () => {
+      const id = window.location.hash.slice(1);
+      setQuery("");
+      setActive(SECTIONS.some((s) => s.id === id) ? id : "overview");
+      window.scrollTo(0, 0);
     };
-    const onScroll = () => {
-      if (!raf) raf = requestAnimationFrame(update);
-    };
-    update();
-    window.addEventListener("scroll", onScroll, { passive: true });
-    return () => {
-      window.removeEventListener("scroll", onScroll);
-      if (raf) cancelAnimationFrame(raf);
-    };
-  }, [matches]);
-
-  // Opening a link to a section scrolls to it once the page has rendered.
-  useEffect(() => {
-    const id = window.location.hash.slice(1);
-    if (id) setTimeout(() => document.getElementById(id)?.scrollIntoView(), 50);
+    if (window.location.hash) show();
+    window.addEventListener("hashchange", show);
+    return () => window.removeEventListener("hashchange", show);
   }, []);
-
   const go = (id: string) => {
-    document.getElementById(id)?.scrollIntoView({ behavior: "smooth" });
-    history.replaceState(null, "", `${window.location.pathname}#${id}`);
+    if (window.location.hash !== `#${id}`) window.location.hash = id;
+    else setQuery("");
   };
 
   const guide = matches.filter((s) => s.group === "guide");
   const internals = matches.filter((s) => s.group === "dev");
 
   return (
-    <div className="mx-auto max-w-[1200px] px-4">
-      {/* hero */}
-      <div className="border-b border-[var(--line)] pb-6 pt-8">
-        <div className="eyebrow flex items-center gap-2">
-          <BookOpen className="h-3.5 w-3.5" /> Documentation
-        </div>
-        <h1 className="page-h mt-3">
-          How {APP_NAME} <em>works.</em>
-        </h1>
-        <p className="mt-3 max-w-[620px] text-[15px] text-[var(--muted)]">
-          How to check a wallet and put a plan on your liquidity, and how it all works inside: contracts, storage, encodings, formulas and APIs.
-        </p>
-      </div>
-
+    <div className="mx-auto max-w-[1200px] px-4 pt-6">
       <div className="grid gap-10 lg:grid-cols-[230px_1fr]">
         {/* sidebar */}
         <aside className="lg:sticky lg:top-16 lg:h-[calc(100vh-64px)] lg:overflow-y-auto lg:py-6">
@@ -76,26 +45,24 @@ export default function Docs() {
               </button>
             )}
           </div>
-          <nav className="mt-4 flex flex-col gap-5 text-[13.5px]">
+          <select className="input mt-2 lg:hidden" value={active} onChange={(e) => go(e.target.value)} aria-label="Section">
+            {SECTIONS.map((x) => (
+              <option key={x.id} value={x.id}>
+                {x.title}
+              </option>
+            ))}
+          </select>
+          <nav className="mt-4 flex-col gap-5 text-[13.5px] max-lg:hidden lg:flex">
             {guide.length > 0 && <TocGroup title="Using Alucard" items={guide} active={active} onGo={go} />}
             {internals.length > 0 && <TocGroup title="Under the hood" items={internals} active={active} onGo={go} code />}
-            {!matches.length && <div className="text-[13px] text-[var(--muted)]">Nothing matches “{query}”.</div>}
           </nav>
         </aside>
 
         {/* content */}
         <main className="doc min-w-0 max-w-[760px] pb-24">
-          {matches.map((s, i) => (
-            <div key={s.id}>
-              {s.group === "dev" && (i === 0 || matches[i - 1].group !== "dev") && (
-                <div className="mt-10 flex items-center gap-3 text-[12px] font-semibold uppercase tracking-wider text-[var(--muted)]">
-                  <Code2 className="h-4 w-4 text-[var(--accent-ink)]" />
-                  Under the hood
-                  <span className="h-px flex-1 bg-[var(--line)]" />
-                </div>
-              )}
-              {s.render()}
-            </div>
+          {!matches.length && <p className="py-8 text-[14px] text-[var(--muted)]">Nothing matches “{query}”.</p>}
+          {(q ? matches : SECTIONS.filter((s) => s.id === active)).map((s) => (
+            <div key={s.id}>{s.render()}</div>
           ))}
         </main>
       </div>

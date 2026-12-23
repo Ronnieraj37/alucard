@@ -26,7 +26,7 @@ const VERT = `attribute vec2 a; void main(){ gl_Position = vec4(a, 0.0, 1.0); }`
 const FRAG = `
 precision highp float;
 uniform vec2 res, center, moon, lines;
-uniform float time, dpr, R, st, ct, cr, sr, dim, veil;
+uniform float time, dpr, R, st, ct, cr, sr, dim, veil, scroll;
 uniform float lo, hi, price, left, fees, pulse, stream;
 uniform vec3 wallet;
 
@@ -197,7 +197,7 @@ void main(){
   // stars, where nothing else is
   for (int i = 0; i < 2; i++) {
     float size = i == 0 ? 46.0 : 88.0;
-    vec2 g = (px + center * (i == 0 ? 0.05 : 0.11)) / size, id = floor(g);
+    vec2 g = (px + vec2(0.0, scroll) * (i == 0 ? 0.05 : 0.11)) / size, id = floor(g);
     float seed = hash(id + float(i) * 17.0);
     if (seed > 0.72) {
       vec2 at = vec2(hash(id + 3.1), hash(id + 8.7)) * 0.8 + 0.1;
@@ -212,9 +212,9 @@ void main(){
   gl_FragColor = vec4(max(col, 0.0), clamp(max(al, lum), 0.0, 1.0));
 }`;
 
-export type Cosmos = { resize(w: number, h: number, dpr: number): void; draw(v: View, s: Scene, time: number): void; destroy(): void };
+export type Cosmos = { resize(w: number, h: number, dpr: number): void; draw(v: View, s: Scene, time: number, scroll: number): void; destroy(): void };
 
-const NAMES = ["res", "center", "moon", "time", "dpr", "R", "st", "ct", "cr", "sr", "dim", "veil", "lo", "hi", "price", "lines", "left", "fees", "pulse", "stream", "wallet"] as const;
+const NAMES = ["res", "center", "moon", "time", "dpr", "R", "st", "ct", "cr", "sr", "dim", "veil", "scroll", "lo", "hi", "price", "lines", "left", "fees", "pulse", "stream", "wallet"] as const;
 
 export function createCosmos(canvas: HTMLCanvasElement): Cosmos | null {
   const gl = canvas.getContext("webgl", { alpha: true, premultipliedAlpha: true, antialias: false });
@@ -247,14 +247,14 @@ export function createCosmos(canvas: HTMLCanvasElement): Cosmos | null {
       canvas.height = Math.max(1, Math.round(h * dpr));
       gl.viewport(0, 0, canvas.width, canvas.height);
     },
-    draw(v, s, time) {
+    draw(v, s, time, scroll) {
       const f = (n: (typeof NAMES)[number], x: number) => gl.uniform1f(at[n], x);
       gl.uniform2f(at.res, canvas.width, canvas.height);
       gl.uniform2f(at.center, v.cx, v.cy);
       gl.uniform2f(at.moon, s.moon[0], s.moon[1]);
       gl.uniform2f(at.lines, s.lines[0], s.lines[1]);
       gl.uniform3f(at.wallet, s.wallet[0], s.wallet[1], s.wallet[2]);
-      f("time", time), f("dpr", ratio), f("R", v.r), f("dim", v.dim), f("veil", v.veil);
+      f("time", time), f("dpr", ratio), f("R", v.r), f("dim", v.dim), f("veil", v.veil), f("scroll", scroll);
       f("st", Math.sin(v.tilt)), f("ct", Math.cos(v.tilt)), f("cr", Math.cos(v.roll)), f("sr", Math.sin(v.roll));
       f("lo", s.lo), f("hi", s.hi), f("price", s.price), f("left", s.left);
       f("fees", s.fees), f("pulse", s.pulse), f("stream", s.stream);

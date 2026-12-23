@@ -350,7 +350,7 @@ function Form({ pool, shared, onPool }: { pool: Pool; shared: Shared | null; onP
           <CircleCheck className="h-7 w-7 text-[var(--sage)]" />
           <div>
             <h1 className="text-[22px] font-semibold leading-tight">Your position is open. Its plan is not on yet.</h1>
-            <p className="mt-2 text-[14px] leading-relaxed text-[var(--ink2)]">One more confirmation in your wallet saves the plan for this position. Without it you keep a normal Uniswap position, and nothing happens by itself.</p>
+            <p className="mt-2 text-[14px] leading-relaxed text-[var(--ink2)]">One more confirmation in your wallet switches it on.</p>
           </div>
           <button className="btn btn-dark w-full !rounded-[14px] !py-3.5 !text-[15px]" disabled={tx.state.busy} onClick={finish}>
             {tx.state.busy ? tx.state.message : "Switch on the plan"}
@@ -439,7 +439,7 @@ function Form({ pool, shared, onPool }: { pool: Pool; shared: Shared | null; onP
           {only !== "quote" && <TokenBox label={pool.base.symbol} token={pool.base} value={texts.base} onChange={(t) => type("base", t)} balance={balBase} />}
           {only !== "base" && <TokenBox label={pool.quote.symbol} token={pool.quote} value={texts.quote} onChange={(t) => type("quote", t)} balance={balQuote} />}
           {only && <p className="px-1 text-[12px] text-[var(--muted)]">At today&apos;s price, this range holds only {only === "base" ? pool.base.symbol : pool.quote.symbol}.</p>}
-          {!entered && !only && <p className="px-1 text-[12px] text-[var(--muted)]">Only have one of them? Enter it and put 0 in the other: part of it is swapped, and you see the swap before you confirm.</p>}
+          {!entered && !only && <p className="px-1 text-[12px] text-[var(--muted)]">Only have one? Put 0 in the other, and part of it is swapped.</p>}
           {lacks && (
             <p className="px-1 text-[12px] text-[var(--muted)]">
               Lower the {lacks[0].symbol} to what you have: part of your {lacks[1].symbol} is then swapped for the rest.
@@ -452,7 +452,7 @@ function Form({ pool, shared, onPool }: { pool: Pool; shared: Shared | null; onP
                 <div className="flex items-start gap-2">
                   <ArrowRightLeft className="mt-[3px] h-3.5 w-3.5 shrink-0 text-[var(--muted)]" />
                   <span>
-                    These amounts do not fit the range, so {fmt(Number(m.mix.swap.amountIn) / 10 ** m.mix.swap.tokenIn.decimals)} {m.mix.swap.tokenIn.symbol} is swapped for {fmt(Number(m.mix.swap.out) / 10 ** m.mix.swap.tokenOut.decimals)} {m.mix.swap.tokenOut.symbol} first.
+                    To fit the range, {fmt(Number(m.mix.swap.amountIn) / 10 ** m.mix.swap.tokenIn.decimals)} {m.mix.swap.tokenIn.symbol} is swapped for {fmt(Number(m.mix.swap.out) / 10 ** m.mix.swap.tokenOut.decimals)} {m.mix.swap.tokenOut.symbol} first.
                     <span className="text-[var(--muted)]">
                       {" "}
                       {routeLabel(m.mix.swap)} · costs {usd(Math.max(0, m.swapCost))}
@@ -476,7 +476,7 @@ function Form({ pool, shared, onPool }: { pool: Pool; shared: Shared | null; onP
           )}
           {thin && (
             <p className="px-1 text-[12px] text-[var(--amber)]">
-              For a position this small, gas is a large part of what a run moves. Keepers may wait for a cheaper moment; {usd(smallestSensible(cost.data!))} or more runs reliably.
+              Small for a plan: gas is a large part of a run, so it may wait. {usd(smallestSensible(cost.data!))} or more runs reliably.
             </p>
           )}
         </section>
@@ -489,7 +489,7 @@ function Form({ pool, shared, onPool }: { pool: Pool; shared: Shared | null; onP
           <span className="min-w-0">
             <span className="block text-[13.5px] font-medium text-[var(--ink)]">{cond ? "Plan" : "Attach a plan"}</span>
             <span className="block text-[12px] leading-snug text-[var(--muted)]">
-              {!cond ? "Say what happens when the price leaves, and test it first" : hasRules ? (quick ? inPool(pool, TEMPLATES.find((x) => x.id === quick)!.name) : fromBacktest ? "From a wallet check" : "Your own plan") : "Pick one"}
+              {!cond ? "What happens when the price leaves" : hasRules ? (quick ? inPool(pool, TEMPLATES.find((x) => x.id === quick)!.name) : fromBacktest ? "From a wallet check" : "Your own plan") : "Pick one"}
             </span>
           </span>
           <Plus className="attach-x ml-auto h-4 w-4 shrink-0 text-[var(--muted)]" aria-label={cond ? "Remove the condition" : undefined} />
@@ -500,7 +500,6 @@ function Form({ pool, shared, onPool }: { pool: Pool; shared: Shared | null; onP
           <div className="np-panel-in">
             <div className="mb-2 flex items-baseline justify-between gap-3">
               <div className="label">While you are away</div>
-              <span className="text-[12px] text-[var(--muted)]">Change it any time</span>
             </div>
             <div className="grid grid-cols-2 gap-1.5" role="radiogroup" aria-label="What happens while you are away">
               {QUICK.map((id, i) => {
@@ -520,7 +519,7 @@ function Form({ pool, shared, onPool }: { pool: Pool; shared: Shared | null; onP
               <span className="min-w-0">
                 <span className="block text-[13.5px] font-medium text-[var(--ink)]">{hasRules && quick === null ? (fromBacktest ? "The plan from your wallet check" : "Your own plan") : "Build your own plan"}</span>
                 <span className="block text-[12px] leading-snug text-[var(--muted)]">
-                  {hasRules && quick === null ? "Open the builder to change it" : `Your own conditions for each side, one of ${TEMPLATES.length} templates, or ask Alucard`}
+                  {hasRules && quick === null ? "Open the builder to change it" : "Conditions, templates, or ask Alucard"}
                 </span>
               </span>
               <ChevronRight className="ml-auto h-4 w-4 shrink-0 text-[var(--muted)]" />
@@ -557,7 +556,6 @@ function Form({ pool, shared, onPool }: { pool: Pool; shared: Shared | null; onP
                   )}
                 </div>
               )}
-              {!hasRules && <p className="text-[12.5px] text-[var(--muted)]">Pick one to see exactly what it does.</p>}
             </div>
           </div>
         </div>
@@ -660,9 +658,6 @@ function PriceBox({ label, value, quote, base, onCommit }: { label: string; valu
         onBlur={() => onCommit(text)}
         onKeyDown={(e) => e.key === "Enter" && onCommit(text)}
       />
-      <div className="text-[12px] text-[var(--muted)]">
-        {quote} per {base}
-      </div>
     </div>
   );
 }

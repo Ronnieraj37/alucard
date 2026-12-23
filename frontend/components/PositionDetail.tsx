@@ -157,7 +157,7 @@ export default function PositionDetail({ id }: { id: bigint }) {
         {!r && (
           <div className="flex flex-col items-start gap-3">
             <p className="text-[13px] text-[var(--ink2)]">
-              No plan yet. Leave to another pool and come back, take profit in steps, set a trailing stop, or reinvest fees — join conditions, replay it on real swaps, then sign. The position stays in your wallet.
+              No plan yet. Your position stays in your wallet either way.
             </p>
             {small ? (
               <p className="text-[12.5px] text-[var(--amber)]">Plans need a position of ${MIN_POSITION_USD} or more.</p>
@@ -177,10 +177,13 @@ export default function PositionDetail({ id }: { id: bigint }) {
                 You tested exactly this plan{lastTested.approx ? " (approximated)" : ""}
               </div>
             )}
-            <div className="mt-3 flex items-start gap-1.5 border-t border-[var(--line2)] pt-3 text-[12.5px] leading-relaxed text-[var(--muted)]">
-              <Fuel className="mt-[3px] h-3.5 w-3.5 shrink-0" />
-              <span>A run costs its gas, never over {dollars(r.advanced.maxCostUsd)}, plus our fee: {FEE_TEXT}. Both are taken from what it moves.</span>
-            </div>
+            <details className="mt-3 border-t border-[var(--line2)] pt-3 text-[12.5px] leading-relaxed text-[var(--muted)]">
+              <summary className="cursor-pointer">
+                <Fuel className="mr-1 inline h-3.5 w-3.5" />
+                What a run costs
+              </summary>
+              Its gas, never over {dollars(r.advanced.maxCostUsd)}, plus our fee: {FEE_TEXT}. Both are taken from what it moves.
+            </details>
           </>
         )}
       </div>
@@ -193,7 +196,7 @@ export default function PositionDetail({ id }: { id: bigint }) {
           <TxLine state={tx.state} />
         </div>
       ) : (
-        <p className="text-[12px] text-[var(--muted)]">Read-only: only its owner can change or withdraw it. Anyone can run a step that is ready.</p>
+        <p className="text-[12px] text-[var(--muted)]">Read-only: only its owner can change it.</p>
       )}
 
       {editor && (
@@ -227,12 +230,13 @@ function Sides({ p, r, busy, can, onRun, onPoke }: { p: Position; r: RuleInfo; b
       {LANES.map((lane) => {
         const L = lanes[lane];
         const text = r.status === "home" ? describeLane(p.pool, lane, L, r.rules.plan) : L.trigger ? `${describeWhen(p.pool, lane, L)}: come back into the same range.` : null;
+        if (!text) return null;
         return (
           <div key={lane} className="flex items-center gap-3 py-2.5 text-[13px] first:pt-0">
             <div className="flex-1">
               <span className={`mb-1 inline-block rounded-full px-2 py-0.5 text-[12px] font-semibold ${lane === "up" ? "bg-[var(--sage-lt)] text-[var(--sage)]" : "bg-[var(--rose-lt)] text-[var(--rose)]"}`}>{laneTitle(p.pool, lane, L)}</span>
               <div />
-              {text ? atPrices(p.pool, text, priceRange(p.pool, p.tickLower, p.tickUpper)) : <span className="text-[var(--muted)]">Nothing happens.</span>}
+              {atPrices(p.pool, text, priceRange(p.pool, p.tickLower, p.tickUpper))}
               {r.memo[lane] && <MemoLine m={r.memo[lane]!} pool={p.pool} lane={lane} />}
               {L.trigger && r.lastRun[lane] > 0 && (
                 <div className="mt-1 flex items-center gap-1 text-[12px] text-[var(--muted)]">

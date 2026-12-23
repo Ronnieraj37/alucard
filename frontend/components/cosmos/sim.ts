@@ -2,10 +2,10 @@
 // hour is a second). What happens is what Autopilot does with this plan: lib/rules.ts's template "plan", at these prices.
 
 export const PARTS = [
-  { id: "leave", name: "If ETH falls", what: "Below $2,180 for 30 minutes" },
-  { id: "earn", name: "Move all of it", what: "Into USDC / USDT, and earn there" },
-  { id: "back", name: "Come back", what: "Same range, once 1% inside" },
-  { id: "rise", name: "If it rises", what: "Sell 25% at $2,620, then 25% of the rest each 5% up" },
+  { id: "leave", name: "If ETH falls" },
+  { id: "earn", name: "Move to dollars" },
+  { id: "back", name: "Come back" },
+  { id: "rise", name: "If it rises, sell some" },
 ] as const;
 export type PartId = (typeof PARTS)[number]["id"];
 
@@ -82,14 +82,14 @@ export function partOf(s: Sim): PartId | null {
 
 /** What is going on, in one line. */
 export function say(s: Sim): string {
-  if (s.away) return "It left. All of it is dollars now, earning in USDC / USDT until ETH is back.";
-  if (s.below > 0) return "Below $2,180. It waits 30 minutes first, so a short dip does not move it.";
+  if (s.away) return "Out of ETH. Earning in dollars until it is back.";
+  if (s.below > 0) return "Below $2,180. Waiting 30 minutes, in case it is a short dip.";
   const now = partOf(s);
-  if (now === "back") return "Back in the same range. It sold low and bought higher: that is what this protection costs.";
-  if (now === "rise") return s.takes === 1 ? "25% went to the wallet, in USDC. The rest stays." : "5% higher, and 25% of what was left went to the wallet.";
-  if (s.price < s.lo) return "Below the range. All of it is ETH now, and it earns nothing.";
-  if (s.price > s.hi) return "Above the range. What is left is USDC now, and it earns nothing.";
-  return "In range, earning fees. The plan waits, and waiting costs nothing.";
+  if (now === "back") return "Back in range. It sold low and bought higher: the cost of protection.";
+  if (now === "rise") return "25% sold, and sent to the wallet.";
+  if (s.price < s.lo) return "Below the range, earning nothing.";
+  if (s.price > s.hi) return "Above the range, earning nothing.";
+  return "In range, earning fees.";
 }
 
 /** What the price does when nobody touches it: [second, price]. */

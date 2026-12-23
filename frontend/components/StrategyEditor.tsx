@@ -425,7 +425,7 @@ export default function StrategyEditor(p: StrategyEditorProps) {
           </button>
         )}
         {!moved && usable.length > 0 && <TemplatesMenu pool={pool} items={usable} current={template} onPick={applyTemplate} />}
-        <Pop label="Slippage, gas, expiry" icon={Settings2} title="Slippage, gas limit and expiry" ghost>
+        <Pop label="Settings" icon={Settings2} title="Slippage, gas limit and expiry" ghost>
           <AdvancedFields value={advanced} onChange={setAdvanced} />
         </Pop>
         {p.range && (

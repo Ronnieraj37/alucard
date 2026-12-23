@@ -1,7 +1,7 @@
 "use client";
 
 import { GAS_FAUCETS } from "@/lib/chain";
-import { ArrowLeftRight, Bot, FlaskConical, KeyRound, Layers, ShieldCheck, Wallet, Waypoints } from "lucide-react";
+import { ArrowLeftRight, KeyRound, Layers, ShieldCheck } from "lucide-react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { DEPLOYMENTS } from "@/lib/deployments";
@@ -45,15 +45,9 @@ export const SECTIONS: DocSection[] = [
     keywords: "intro overview uniswap v4 strategy automate move pool nft wallet",
     render: () => (
       <Section id="overview" title="What Alucard does" lead="Your Uniswap position stays in your wallet. You tell it what to do when the price moves, and it gets done.">
-        <h3>The problem</h3>
         <p>
-          On Uniswap you pick a price range and your money sits there. While the price is inside the range you earn fees. When it leaves, you stop earning,
-          and your position has turned into the token that fell. Nothing changes until you notice and act yourself, at any hour.
-        </p>
-        <h3>The idea</h3>
-        <p>
-          You attach a <strong>plan</strong> to the position: when to act, what to do, where the money goes, and what brings it back. When a condition comes
-          true, its steps run on-chain. It works for positions you open here and for ones you already have.
+          While the price is inside your range you earn fees. When it leaves, you stop, and nothing changes until you act. A <strong>plan</strong> acts for you:
+          when its condition comes true, its steps run on-chain.
         </p>
         <table>
           <thead>
@@ -70,15 +64,6 @@ export const SECTIONS: DocSection[] = [
             <tr><td>It leaves my range, and stays out for 30 minutes</td><td>Withdraw (a quick wick does not count).</td></tr>
           </tbody>
         </table>
-        <Cards
-          items={[
-            { icon: Wallet, title: "You keep the position", text: "It is an ordinary Uniswap NFT in your own wallet, before, during and after.", href: "#custody" },
-            { icon: KeyRound, title: "Works with what you have", text: "Add a plan to any Uniswap v4 position in a supported pool, whenever you like.", href: "#existing" },
-            { icon: Waypoints, title: "Move to another pool and back", text: "Earn in a stablecoin pool while ETH is out of range, and come back by your own rule.", href: "#strategies" },
-            { icon: FlaskConical, title: "Check a wallet", text: "See what the best plan would have made with each of your real Uniswap positions.", href: "#backtest" },
-            { icon: Bot, title: "Anyone can run a step", text: "No company in the middle: whoever runs a step that is due gets its gas paid, and a margin.", href: "#keepers" },
-          ]}
-        />
         <Callout kind="note">
           Alucard does not pick plans or claim that one beats holding. It gives you the parts, lets you test them on history, and runs what you build.
         </Callout>
