@@ -4,7 +4,7 @@ import { type RefObject, useCallback, useEffect, useRef, useState } from "react"
 import { createCosmos, type Scene, type View } from "./gl";
 import { PART_AT, PATH_LENGTH, P_MAX, P_MIN, type PartId, type Sim, fresh, linesOf, out, partOf, pathAt, say, simAt, sold, step } from "./sim";
 
-export type Pose = "hero" | "near" | "far" | "side" | "horizon";
+export type Pose = "hero" | "demo" | "near" | "far" | "side" | "horizon";
 const IDLE = 5; // seconds after the last touch before it plays by itself again
 const usd = (n: number) => `$${Math.round(n).toLocaleString("en-US")}`;
 /** A price as a distance from the planet, in planet radii. */
@@ -21,6 +21,8 @@ function poseOf(p: Pose, w: number, h: number): View {
     const r = Math.max(w * 0.56, h * 0.5);
     return { cx: w * 0.5, cy: h + r * 0.62, r, tilt: 0.1, roll: -0.1, dim: 1, veil: 0 };
   }
+  // the first screen: the planet sits still beside the words; the plan plays in the screen after ("demo")
+  if (p === "hero" && phone) return { cx: w * 0.86, cy: h * 0.17, r: w * 0.09, tilt: 0.5, roll: 0.2, dim: 0.55, veil: 0 };
   return phone
     ? { cx: w * 0.5, cy: h * 0.56, r: Math.min(w * 0.14, h * 0.08), tilt: 0.5, roll: 0.2, dim: 1, veil: 0 }
     : { cx: w * 0.735, cy: h * 0.42, r: Math.min(w * 0.102, h * 0.19), tilt: 0.4, roll: 0.25, dim: 1, veil: 0.56 };
@@ -29,8 +31,9 @@ function poseOf(p: Pose, w: number, h: number): View {
 const WALLET = { wide: [1.75, -1.42], phone: [2.1, -1.75] };
 const mix = (a: View, b: View, k: number): View => Object.fromEntries((Object.keys(a) as (keyof View)[]).map((n) => [n, a[n] + (b[n] - a[n]) * k])) as View;
 
-/** The planet behind the page, the simulated position in its ring, and the controls to play with it. */
-export function useSky(canvas: RefObject<HTMLCanvasElement | null>, page: RefObject<HTMLElement | null>, stage: RefObject<HTMLElement | null>) {
+/** The planet behind the page, the simulated position in its ring, and the controls to play with it. The plan plays
+ * only while the `demo` screen is in view; elsewhere the ring is whole and nothing moves but the planet. */
+export function useSky(canvas: RefObject<HTMLCanvasElement | null>, page: RefObject<HTMLElement | null>, stage: RefObject<HTMLElement | null>, demo: RefObject<HTMLElement | null>) {
   const els = useRef<Record<string, HTMLElement | null>>({});
   const label = useCallback((k: string) => (el: HTMLElement | null) => void (els.current[k] = el), []);
   const jump = useRef((_move?: boolean) => {});
@@ -60,8 +63,8 @@ export function useSky(canvas: RefObject<HTMLCanvasElement | null>, page: RefObj
       setStill(true);
     }
     let [w, h, raf, last, clock, slow, quality] = [0, 0, 0, 0, 20, 0, 1.5];
-    let stops: { at: number; pose: View }[] = [];
-    let [lookX, lookY, toX, toY, onHero] = [0, 0, 0, 0, true];
+    let stops: { at: number; pose: View; name: string }[] = [];
+    let [lookX, lookY, toX, toY, onHero, demoAt] = [0, 0, 0, 0, false, 0];
     const s3: Scene = { lo: 0, hi: 0, price: 0, lines: [0, 0], left: 1, fees: 0, pulse: 0, stream: -1, moon: [0, 0], wallet: [0, 0, 0] };
     const toward = (a: number, b: number, k: number) => a + (b - a) * k;
 
@@ -70,16 +73,20 @@ export function useSky(canvas: RefObject<HTMLCanvasElement | null>, page: RefObj
       gl?.resize(w, h, Math.min(window.devicePixelRatio || 1, quality));
       stops = [...page.current!.querySelectorAll<HTMLElement>("[data-pose]")].map((el) => {
         const r = el.getBoundingClientRect();
-        return { at: Math.max(0, r.top + window.scrollY + Math.min(r.height, h * 1.4) / 2 - h / 2), pose: poseOf(el.dataset.pose as Pose, w, h) };
+        return { at: Math.max(0, r.top + window.scrollY + Math.min(r.height, h * 1.4) / 2 - h / 2), pose: poseOf(el.dataset.pose as Pose, w, h), name: el.dataset.pose! };
       });
       // the ring stays faint up to where the headline ends
-      const title = stage.current?.querySelector("h1 em")?.getBoundingClientRect();
-      if (title && stops[0].pose.veil) stops[0].pose.veil = title.right / w + 0.13;
+      for (const [st, el] of [[stops[0], stage.current], [stops.find((x) => x.name === "demo"), demo.current]] as const) {
+        const title = el?.querySelector("h1 em, h2 em")?.getBoundingClientRect();
+        if (st && title && st.pose.veil) st.pose.veil = title.right / w + 0.13;
+      }
       // on a phone the planet takes the room between the words and the dock
-      const [copy, dock] = [".lo-hero-copy", ".lo-dock"].map((q) => stage.current?.querySelector(q)?.getBoundingClientRect());
-      if (copy && dock && w < 900) {
+      const shown = stops.find((x) => x.name === "demo");
+      demoAt = shown?.at ?? -1e9;
+      const [copy, dock] = [".lo-demo-copy", ".lo-dock"].map((q) => demo.current?.querySelector(q)?.getBoundingClientRect());
+      if (shown && copy && dock && w < 900) {
         const room = dock.top - copy.bottom;
-        Object.assign(stops[0].pose, { cy: (copy.bottom + dock.top) / 2 + window.scrollY - 6, r: Math.max(34, Math.min(w * 0.14, room * 0.24)) });
+        Object.assign(shown.pose, { cy: (copy.bottom + dock.top) / 2 + window.scrollY - shown.at - 6, r: Math.max(34, Math.min(w * 0.14, room * 0.24)) });
       }
       stops[stops.length - 1].at = Math.max(1, document.documentElement.scrollHeight - h);
       paint(1);
@@ -92,8 +99,8 @@ export function useSky(canvas: RefObject<HTMLCanvasElement | null>, page: RefObj
       const [a, b] = [stops[i], stops[i + 1]];
       const k = Math.max(0, Math.min(1, (y - a.at) / Math.max(1, b.at - a.at)));
       const v = mix(a.pose, b.pose, k * k * (3 - 2 * k));
-      onHero = y < h * 0.5;
-      if (c.still) return { ...stops[0].pose, dim: y < h * 0.4 ? 1 : 0.25 };
+      onHero = Math.abs(y - demoAt) < h * 0.3; // (the plan's screen)
+      if (c.still) return { ...(k < 0.5 ? a : b).pose };
       return { ...v, tilt: v.tilt + lookY * 0.07, roll: v.roll + lookX * 0.05, cx: v.cx - lookX * w * 0.008, cy: v.cy - lookY * h * 0.008 };
     };
 
@@ -219,7 +226,7 @@ export function useSky(canvas: RefObject<HTMLCanvasElement | null>, page: RefObj
     }
 
     // drag anywhere on the sky: out = a higher price, in = a lower one
-    const area = stage.current!;
+    const area = demo.current!;
     let grab: { x: number; price: number; id: number } | null = null;
     const down = (e: PointerEvent) => {
       if (e.button !== 0 || (e.target as HTMLElement).closest("a, button, input, .lo-dock")) return;
@@ -230,7 +237,7 @@ export function useSky(canvas: RefObject<HTMLCanvasElement | null>, page: RefObj
     const move = (e: PointerEvent) => {
       if (e.pointerType === "mouse") [toX, toY] = [(e.clientX / w) * 2 - 1, (e.clientY / h) * 2 - 1];
       if (!grab || e.pointerId !== grab.id) return;
-      const perPx = (P_MAX - P_MIN) / (SPAN * poseOf("hero", w, h).r);
+      const perPx = (P_MAX - P_MIN) / (SPAN * poseOf("demo", w, h).r);
       c.want = Math.max(P_MIN + 10, Math.min(P_MAX - 10, grab.price + (e.clientX - grab.x) * perPx));
       c.hand = clock;
       if (c.still) jump.current();
@@ -254,7 +261,7 @@ export function useSky(canvas: RefObject<HTMLCanvasElement | null>, page: RefObj
       window.removeEventListener("pointercancel", up);
       gl?.destroy();
     };
-  }, [canvas, page, stage, start]);
+  }, [canvas, page, stage, demo, start]);
 
   const redraw = () => ctl.current.still && jump.current();
   return {

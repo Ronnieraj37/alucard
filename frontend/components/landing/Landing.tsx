@@ -1,21 +1,17 @@
 "use client";
 
-// The home page: a planet whose ring is a position, with one plan playing out in it. Then the parts a plan is made of, that
-// plan on real swaps, how a run works, and what it costs. The full story (why v4, the trust model) is in the docs.
-import { motion, useScroll, useSpring } from "framer-motion";
+// The home page: the wallet check over a still planet; then a plan playing out in the planet's ring, how the check works,
+// and what it costs. The full story (why v4, the trust model, how a run works) is in the docs.
+import { motion } from "framer-motion";
 import { ArrowRight, Pause, Play, RotateCcw } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useMemo, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { Mark } from "@/components/Mark";
 import { looksLikeWallet, useConnected, walletPath } from "@/components/WalletCheck";
 import { PARTS, P_MAX, P_MIN } from "@/components/cosmos/sim";
 import { useSky } from "@/components/cosmos/useSky";
-import { CONTACT_X, FEE, KEEPER_MARGIN_PCT, MIN_POSITION_USD } from "@/lib/facts";
-import { POOLS } from "@/lib/pools";
-import { type ReplayRange, historiesFor, rangeTicks } from "@/lib/replay";
-import { type Action, type Lane, type Rules, type Trigger, describeBack, describeLane, emptyLane, isValid, newPlan, validate } from "@/lib/rules";
-import { pack } from "@/lib/share";
+import { CONTACT_X, FEE, MIN_POSITION_USD } from "@/lib/facts";
 import { study } from "@/lib/study";
 
 const month = (sec: number) => new Date(sec * 1000).toLocaleDateString("en-US", { month: "short", year: "numeric", timeZone: "UTC" });
@@ -33,113 +29,25 @@ function Nav() {
           <span className="text-[15px] font-semibold tracking-tight">Alucard</span>
         </Link>
         <nav className="flex items-center gap-0.5">
-          <Link href="/pool" className="lo-navlink max-[360px]:hidden">
-            Pool
+          <Link href="/wallet" className="lo-navlink">
+            Check
           </Link>
-          <Link href="/docs" className="lo-navlink max-[440px]:hidden">
+          <Link href="/docs" className="lo-navlink">
             Docs
           </Link>
-          <a href={GITHUB} target="_blank" rel="noreferrer" className="lo-navlink max-sm:hidden">
+          <a href={GITHUB} target="_blank" rel="noreferrer" className="lo-navlink max-[380px]:hidden">
             GitHub
           </a>
-          <Link href="/pool/new" className="lo-btn lo-btn-primary lo-btn-sm ml-1">
-            Open the app
-          </Link>
         </nav>
       </div>
     </header>
   );
 }
 
-// ---------------------------------------------------------------- parts: pick one condition and one step
-
-const pool = POOLS.find((p) => p.base.symbol === "ETH" && p.quote.symbol === "USDC") ?? POOLS[0];
-const price = historiesFor(pool)[0].last;
-const range: ReplayRange = { loPct: -10, hiPct: 10 };
-const ticks = rangeTicks(pool, price, range);
-const level = Math.round((price * 0.88) / 10) * 10;
-
-const WHEN: [string, Partial<Lane> & { trigger: Trigger }][] = [
-  ["ETH drops below a price", { trigger: { kind: "price", price: level } }],
-  ["It stays there for 30 minutes", { trigger: { kind: "price", price: level }, holdMinutes: 30 }],
-  ["Chainlink agrees", { trigger: { kind: "price", price: level }, trigger2: { kind: "chainlink", price: level }, combine: "and" }],
-  ["It leaves my range", { trigger: { kind: "leave", bufferPct: 1 } }],
-  ["It falls 5% from its high", { trigger: { kind: "trail", trailPct: 5 } }],
-  ["A day has passed", { trigger: { kind: "timer", hours: 24 }, repeat: true }],
-  ["The fees reach 0.5%", { trigger: { kind: "fees", feesPct: 0.5 }, repeat: true }],
-];
-const THEN: [string, Action[]][] = [
-  ["Move it to another pool, then back", [{ kind: "move" }]],
-  ["Sell all of it", [{ kind: "withdraw", pct: 100 }, { kind: "convert", to: "quote" }]],
-  ["Take out a quarter", [{ kind: "withdraw", pct: 25 }]],
-  ["Move the range to the price", [{ kind: "follow", widthPct: 5 }]],
-  ["Put the fees back in", [{ kind: "readd" }]],
-  ["Send me the fees", [{ kind: "collect" }]],
-];
-/** The rule two parts make, or null when the contract would not take it. */
-function make(when: number, then: number): Rules | null {
-  const [w, actions] = [WHEN[when][1], THEN[then][1]];
-  const moves = actions[0].kind === "move";
-  const once = moves || actions[0].kind === "withdraw"; // money that has left does not leave again
-  const down: Lane = { ...w, actions, repeat: !once && (!!w.repeat || actions[0].kind === "follow") };
-  const r: Rules = { down, up: emptyLane(), ...(moves ? { plan: newPlan("down", pool) } : {}) };
-  return isValid(validate(pool, r, ticks)) ? r : null;
-}
-
-function Parts() {
-  const [when, setWhen] = useState(1);
-  const [then, setThen] = useState(0);
-  const fits = useMemo(() => THEN.map((_, i) => !!make(when, i)), [when]);
-  const rules = make(when, then);
-  const pickWhen = (i: number) => {
-    setWhen(i);
-    if (!make(i, then)) setThen(Math.max(0, THEN.findIndex((_, k) => make(i, k))));
-  };
-  const words = rules && [describeLane(pool, "down", rules.down, rules.plan), ...(rules.plan ? describeBack(pool, rules.plan) : [])].filter((x) => !!x).map((x) => x!.replace(/\.$/, "") + ".");
-  return (
-    <section className="lo-sec" data-pose="side">
-      <div className="lo-wrap">
-        <h2 className="lo-h2">
-          Pick a when. <em>Pick a then.</em>
-        </h2>
-        <p className="lo-p mt-6">Join two conditions on each side of the price, wait until the price has stayed there, sell in steps, or move the money to another Uniswap pool until the price is back.</p>
-        <div className="lo-panel lo-parts">
-          <fieldset>
-            <legend>When</legend>
-            {WHEN.map(([t], i) => (
-              <button key={t} type="button" aria-pressed={when === i} onClick={() => pickWhen(i)}>
-                {t}
-              </button>
-            ))}
-          </fieldset>
-          <fieldset>
-            <legend>Then</legend>
-            {THEN.map(([t], i) => (
-              <button key={t} type="button" aria-pressed={then === i} disabled={!fits[i]} onClick={() => setThen(i)}>
-                {t}
-              </button>
-            ))}
-          </fieldset>
-          <div className="lo-sentence">
-            <p aria-live="polite">{words?.join(" ")}</p>
-            {rules && (
-              <Link href={`/pool/new?p=${pack({ pool, price, range, rules })}`} className="lo-btn lo-btn-ghost lo-btn-sm">
-                Use this plan <ArrowRight className="h-4 w-4" />
-              </Link>
-            )}
-          </div>
-        </div>
-      </div>
-    </section>
-  );
-}
-
-// ---------------------------------------------------------------- what checking a wallet does
-
 const STEPS = [
-  { t: "Every position it held", d: "Uniswap v3 and v4, open and closed, on Ethereum, Base and Arbitrum. Read from the chain: no wallet connection, nothing to sign." },
-  { t: "Its own pool, its own dates", d: "We read the pool at hundreds to thousands of moments of the position's life: the price, and the fees inside its range. Without a plan, our replay must come within 20% of the fees it really earned, or we say so and show nothing. If it was sent to another wallet, we stop there." },
-  { t: "The plan that did best", d: "The same money, the same range, the same days, with each of our ready-made plans: stops, trailing stops, taking profit in steps, moving the range. Gas, swaps and our fees are paid." },
+  { t: "Every position it held", d: "Uniswap v3 and v4, open and closed, on Ethereum, Base and Arbitrum. Read from the chain: nothing to connect or sign." },
+  { t: "Its own pool, its own dates", d: "Replayed on the pool's real prices and fees. If our replay misses the fees it really earned by more than 20%, we show nothing." },
+  { t: "Each plan, the same money", d: "Stops, trailing stops, taking profit, moving the range. Gas, swaps and our fees are counted." },
 ];
 
 function Check() {
@@ -151,8 +59,7 @@ function Check() {
             A position&apos;s range is one choice. <em>A plan is the rest.</em>
           </h2>
           <p className="lo-p">
-            Most LPs pick a range and wait. The price leaves, the fees stop, and the position sits there. A plan says what happens then: sell, take profit, follow the price, come back. The check shows, position by position, which plan
-            would have made the most of yours.
+            Most LPs pick a range and wait. When the price leaves, the fees stop. A plan says what happens then. The check shows which plan would have done most for each of your positions.
           </p>
         </div>
         <ol className="lo-panel lo-steps">
@@ -168,9 +75,6 @@ function Check() {
         </ol>
         <p className="lo-fine">The best plan is picked after the fact, on the real prices. It shows what a plan can do, not what one will do next.</p>
         <div className="flex flex-wrap gap-x-8">
-          <Link href="/pool/new" className="lo-more">
-            Open a position with a plan <ArrowRight className="h-4 w-4" />
-          </Link>
           <Link href="/docs#study" className="lo-more">
             {study.picked} real positions ({month(study.from_)} to {month(study.to)}), with our rules on them
           </Link>
@@ -225,40 +129,6 @@ function WalletForm() {
         )}
       </p>
     </form>
-  );
-}
-
-const RUN = [
-  { t: "The price gets there", d: "A pool's price counts only while it is near Chainlink's. A small push inside that band can still trip a price rule early, so a plan can ask for time, or for Chainlink's own price." },
-  { t: "The plan is due", d: "Our bot checks the plans for you. It has no special rights." },
-  { t: "Anyone runs it", d: `Whoever does is paid the gas and ${KEEPER_MARGIN_PCT}% on top. Trailing stops and waits also need someone to note the price in between. Nobody is paid for that: today our bot does it.` },
-  { t: "The contract does what you signed", d: "It checks everything again first. Tokens go to your wallet or into your next position, never to us." },
-];
-
-function Run() {
-  const ref = useRef<HTMLOListElement>(null);
-  const { scrollYProgress } = useScroll({ target: ref, offset: ["start 0.75", "end 0.5"] });
-  const fill = useSpring(scrollYProgress, { stiffness: 120, damping: 28 });
-  return (
-    <section className="lo-sec" data-pose="near">
-      <div className="lo-wrap">
-        <h2 className="lo-h2">
-          The price moves. <em>Your position answers.</em>
-        </h2>
-        <ol className="lo-run" ref={ref}>
-          <motion.i style={{ scaleY: fill }} aria-hidden="true" />
-          {RUN.map((r) => (
-            <motion.li key={r.t} initial={{ opacity: 0.25 }} whileInView={{ opacity: 1 }} viewport={{ margin: "0px 0px -42% 0px" }} transition={{ duration: 0.5 }}>
-              <h3>{r.t}</h3>
-              <p>{r.d}</p>
-            </motion.li>
-          ))}
-        </ol>
-        <p className="lo-p mt-12">
-          The position stays your own Uniswap NFT, in your own wallet. You approve Alucard for that one position. Only a plan that re-ranges asks for all your Uniswap v4 positions, because each new range is a new position. You can cancel either approval at any time.
-        </p>
-      </div>
-    </section>
   );
 }
 
@@ -331,14 +201,34 @@ function Footer() {
 }
 
 export default function Landing() {
-  const [page, canvas, stage] = [useRef<HTMLDivElement>(null), useRef<HTMLCanvasElement>(null), useRef<HTMLElement>(null)];
-  const sky = useSky(canvas, page, stage);
+  const [page, canvas, stage, demo] = [useRef<HTMLDivElement>(null), useRef<HTMLCanvasElement>(null), useRef<HTMLElement>(null), useRef<HTMLElement>(null)];
+  const sky = useSky(canvas, page, stage, demo);
   const { label } = sky;
   return (
     <div className="lo-page" ref={page}>
       <canvas ref={canvas} className="lo-sky" aria-hidden="true" />
       <Nav />
       <section className="lo-hero" ref={stage} data-pose="hero">
+        <div className="lo-wrap lo-hero-copy">
+          <motion.p className="lo-eyebrow" {...rise(0)}>
+            For Uniswap LPs · Ethereum, Base, Arbitrum
+          </motion.p>
+          <motion.h1 className="lo-h1" {...rise(0.1)}>
+            What did your
+            <br />
+            liquidity <em>leave behind?</em>
+          </motion.h1>
+          <motion.p className="lo-lead" {...rise(0.3)}>
+            Paste a wallet. We replay each of its Uniswap positions on its pool&apos;s real history, with and without a plan.
+          </motion.p>
+          <motion.div {...rise(0.45)}>
+            <WalletForm />
+          </motion.div>
+        </div>
+      </section>
+
+      {/* the plan plays only while this screen is in view */}
+      <section className="lo-demo" ref={demo} data-pose="demo">
         <div className="lo-marks" aria-hidden="true">
           <span ref={label("lo")} className="range">
             <b ref={label("loT")} />
@@ -361,24 +251,15 @@ export default function Landing() {
             </b>
           </span>
         </div>
-        <div className="lo-wrap lo-hero-copy">
-          <motion.p className="lo-eyebrow" {...rise(0)}>
-            For Uniswap LPs · Ethereum, Base, Arbitrum
-          </motion.p>
-          <motion.h1 className="lo-h1" {...rise(0.1)}>
-            What did your
-            <br />
-            liquidity <em>leave behind?</em>
-          </motion.h1>
-          <motion.p className="lo-lead" {...rise(0.3)}>
-            Paste a wallet. We replay each of its Uniswap positions, open or closed, on its own pool&apos;s real history, and show what the best plan would have made.
-          </motion.p>
-          <motion.div {...rise(0.45)}>
-            <WalletForm />
-          </motion.div>
+        <div className="lo-wrap lo-demo-copy">
+          <h2 className="lo-h2">
+            Then give the next one <em>a plan.</em>
+          </h2>
+          <p className="lo-p mt-5">
+            Rules on your own Uniswap position, run by a bot when the price gets there. <Link href="/pool/new">Open a position with a plan</Link>.
+          </p>
         </div>
-
-        <motion.div className="lo-wrap" {...rise(0.7)}>
+        <div className="lo-wrap">
           <div className="lo-dock lo-panel">
             <ol className="lo-plan" aria-label="A plan">
               {PARTS.map((r) => (
@@ -423,11 +304,9 @@ export default function Landing() {
               </span>
             </div>
           </div>
-        </motion.div>
+        </div>
       </section>
-      <Parts />
       <Check />
-      <Run />
       <Costs />
       <Footer />
     </div>

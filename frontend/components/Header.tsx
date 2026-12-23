@@ -15,7 +15,6 @@ import { useTx } from "@/lib/tx";
 const NAV = [
   { href: "/wallet", label: "Check" },
   { href: "/pool", label: "Pool" },
-  { href: "/keeper", label: "Keeper" },
   { href: "/docs", label: "Docs" },
 ];
 
@@ -52,13 +51,12 @@ export default function Header() {
               key={n.href}
               href={n.href}
               aria-current={path.startsWith(n.href) ? "page" : undefined}
-              className={`rounded-full px-1.5 py-1.5 text-[13px] transition-colors md:px-3.5 md:py-2 md:text-sm ${PHONE_MORE.includes(n.href) ? "max-md:hidden " : ""}${path.startsWith(n.href) ? "bg-white/10 text-white" : "text-[var(--muted)] hover:bg-white/5 hover:text-white"}`}
+              className={`rounded-full px-1.5 py-1.5 text-[13px] transition-colors md:px-3.5 md:py-2 md:text-sm ${path.startsWith(n.href) ? "bg-white/10 text-white" : "text-[var(--muted)] hover:bg-white/5 hover:text-white"}`}
             >
               {n.label}
             </Link>
           ))}
         </nav>
-        <MoreMenu path={path} />
         {mounted && (
         <div className="ml-auto flex items-center gap-1 sm:gap-2">
           <span className="hidden lg:contents">
@@ -127,36 +125,6 @@ function WalletMenu({ address, busy, onFaucet, onDisconnect }: { address: string
 }
 
 /** The network the app is on, and the others it is deployed on. */
-/** On a phone the bar holds Check and Pool; these sit under More. */
-const PHONE_MORE = ["/keeper", "/docs"];
-
-function MoreMenu({ path }: { path: string }) {
-  const { open, setOpen, ref } = useMenu();
-  const more = NAV.filter((n) => PHONE_MORE.includes(n.href));
-  return (
-    <div ref={ref} className="relative md:hidden">
-      <button
-        className={`flex items-center gap-0.5 rounded-full px-1.5 py-1.5 text-[13px] ${more.some((n) => path.startsWith(n.href)) ? "bg-white/10 text-white" : "text-[var(--muted)]"}`}
-        onClick={() => setOpen((o) => !o)}
-        aria-haspopup="menu"
-        aria-expanded={open}
-      >
-        More <ChevronDown className="h-3.5 w-3.5 opacity-60" />
-      </button>
-      {open && (
-        <div className="net-menu !left-0 !right-auto !w-[160px]" role="menu">
-          {more.map((n) => (
-            <Link key={n.href} href={n.href} role="menuitem" className="net-item" aria-current={path.startsWith(n.href) ? "page" : undefined} onClick={() => setOpen(false)}>
-              <span className="flex-1 text-left">{n.label}</span>
-              {path.startsWith(n.href) && <Check className="h-4 w-4 text-[var(--glow)]" />}
-            </Link>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
 function NetworkMenu({ onPick }: { onPick: (id: ChainId) => void }) {
   const { open, setOpen, ref } = useMenu();
   return (
