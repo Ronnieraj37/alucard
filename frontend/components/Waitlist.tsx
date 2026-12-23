@@ -38,7 +38,7 @@ export default function Waitlist({ home = false }: { home?: boolean }) {
       />
       <input name="site" tabIndex={-1} autoComplete="off" aria-hidden="true" className="hidden" />
       <button type="submit" disabled={state.busy || state.sent || !email.trim()} className={home ? "lo-btn lo-btn-primary" : "btn btn-dark !rounded-full"}>
-        {state.sent ? "Email sent" : "Join the list"}
+        {state.sent ? "Email sent" : state.busy ? "Sending…" : "Join the list"}
       </button>
       <p id={home ? "list-home-note" : "list-note"} className={home ? (state.error ? "bad" : undefined) : `basis-full text-[12.5px] leading-relaxed ${state.error ? "text-[var(--amber)]" : "text-[var(--muted)]"}`}>
         {note}

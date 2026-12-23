@@ -1,9 +1,9 @@
 "use client";
 
 // The box to check a wallet, on the app pages: paste an address or an ENS name, or use the wallet that is connected.
-import { ArrowRight, Wallet } from "lucide-react";
+import { ArrowRight, Loader2, Wallet } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useTransition } from "react";
 import { useAccount } from "wagmi";
 import { positionKey, positionOf } from "@/lib/wallet";
 
@@ -27,7 +27,8 @@ export default function WalletCheck({ current }: { current?: string }) {
   const mine = useConnected();
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const open = (t: string) => router.push(walletPath(t));
+  const [opening, start] = useTransition(); // until the report's page is there
+  const open = (t: string) => start(() => router.push(walletPath(t)));
   const go = (e: React.FormEvent) => {
     e.preventDefault();
     const t = text.trim();
@@ -56,11 +57,11 @@ export default function WalletCheck({ current }: { current?: string }) {
           aria-invalid={!!error}
           className="input min-w-0 flex-1 basis-[260px]"
         />
-        <button type="submit" className="btn btn-dark !rounded-full">
-          Check <ArrowRight className="h-4 w-4" />
+        <button type="submit" className="btn btn-dark !rounded-full" disabled={opening}>
+          Check {opening ? <Loader2 className="h-4 w-4 animate-spin" aria-label="Opening" /> : <ArrowRight className="h-4 w-4" />}
         </button>
         {mine && !isMine && (
-          <button type="button" className="btn btn-light !rounded-full" onClick={() => open(mine)}>
+          <button type="button" className="btn btn-light !rounded-full" disabled={opening} onClick={() => open(mine)}>
             <Wallet className="h-4 w-4" /> My wallet
           </button>
         )}

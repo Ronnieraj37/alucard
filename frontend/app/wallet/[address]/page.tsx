@@ -9,7 +9,8 @@ export default async function Page({ params }: { params: Promise<{ address: stri
   const { address } = await params;
   return (
     <InBrowser title="Wallet check" text={description}>
-      <WalletLookup name={decodeURIComponent(address)} />
+      {/* a new wallet starts from nothing: no address, list or result of the one before */}
+      <WalletLookup key={address} name={decodeURIComponent(address)} />
     </InBrowser>
   );
 }

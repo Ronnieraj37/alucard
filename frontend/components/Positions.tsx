@@ -4,23 +4,24 @@ import { useAppKit } from "@reown/appkit/react";
 import { ChevronRight, CircleCheck, Plus, Search, Wallet } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { type Abi, encodeFunctionData, isAddress } from "viem";
 import { useAccount } from "wagmi";
-import { Empty, PoolIcons, TxLine } from "@/components/ui";
+import { Empty, Failed, Loading, PoolIcons, TxLine } from "@/components/ui";
 import { autopilotAbi } from "@/lib/generated/abis";
 import { useFinished } from "@/lib/history";
 import { type Position, usePortfolio } from "@/lib/positions";
 import { CORE, fmt, isFull, priceRange } from "@/lib/pools";
 import { LANES, atPrices, describeLane } from "@/lib/rules";
 import { useTx } from "@/lib/tx";
+import { useReturning } from "@/lib/returning";
 
 export default function Positions() {
   const { address: connected } = useAccount();
+  const returning = useReturning();
   const { open: connect } = useAppKit();
   // Read-only view of any wallet: /pool?as=0x...
-  const [viewAs, setViewAs] = useState<string | null>(null);
-  useEffect(() => setViewAs(new URLSearchParams(window.location.search).get("as")), []);
+  const [viewAs, setViewAs] = useState(() => new URLSearchParams(window.location.search).get("as")); // this page is drawn in the browser only
   const badView = viewAs !== null && !isAddress(viewAs);
   const owner = badView ? undefined : ((viewAs as `0x${string}` | null) ?? connected);
   const q = usePortfolio(owner);
@@ -76,21 +77,16 @@ export default function Positions() {
         </div>
       ))}
 
-      {!owner && !badView && (
+      {!owner && !badView && returning && <Loading text="Finding your wallet…" />}
+      {!owner && !badView && !returning && (
         <Empty text="Connect your wallet to see your Uniswap positions.">
           <button className="btn btn-dark !rounded-full" onClick={() => connect()}>
             Connect wallet
           </button>
         </Empty>
       )}
-      {owner && q.isLoading && <Empty text="Loading…" />}
-      {owner && q.isError && !data && (
-        <Empty text="The network did not answer.">
-          <button className="btn btn-light !rounded-full" onClick={() => q.refetch()}>
-            Try again
-          </button>
-        </Empty>
-      )}
+      {owner && q.isLoading && <Loading text="Reading your positions…" />}
+      {owner && q.isError && !data && <Failed text="The network did not answer." retry={() => q.refetch()} busy={q.isFetching} />}
       {data && !withRule.length && !without.length && !data.others.length && (
         <Empty text="No open Uniswap v4 positions.">
           <Link href="/pool/new" className="btn btn-dark !rounded-full">

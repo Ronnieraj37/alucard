@@ -107,7 +107,7 @@ function wordsOf(pool: Pool | undefined, config: `0x${string}` | undefined, uppe
 
 export function usePast(id: bigint, enabled: boolean) {
   const client = usePublicClient({ chainId: CHAIN_ID });
-  return useQuery({ queryKey: ["past", String(id)], enabled: enabled && !!client, staleTime: 60_000, queryFn: () => loadPast(client as PublicClient, id) });
+  return useQuery({ queryKey: ["past", String(id)], enabled: enabled && !!client, staleTime: 60_000, refetchInterval: (q) => (q.state.data ? false : 12_000), queryFn: () => loadPast(client as PublicClient, id) });
 }
 
 export type Finished = { id: bigint; received: number; at: number };

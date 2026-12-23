@@ -6,13 +6,14 @@ import { Bot, Play, RefreshCw } from "lucide-react";
 import { type Abi, type PublicClient, encodeFunctionData } from "viem";
 import { useAccount, usePublicClient } from "wagmi";
 import { CHAIN_ID } from "@/lib/chain";
-import { Empty, TxLine } from "@/components/ui";
+import { Empty, Failed, Loading, TxLine } from "@/components/ui";
 import { autopilotAbi, scannerAbi } from "@/lib/generated/abis";
 import { CORE } from "@/lib/pools";
 import { liveLanes, liveSide, loadPosition } from "@/lib/positions";
 import { LANES, describeLane, describeWhen } from "@/lib/rules";
 import { useTx } from "@/lib/tx";
 import { KEEPER_LOOKS, KEEPER_MARGIN_PCT } from "@/lib/facts";
+import { useReturning } from "@/lib/returning";
 
 type Item = { id: bigint; upper: boolean; text: string; label: string };
 const call = (functionName: string, args: readonly unknown[]) => ({ to: CORE.autopilot, data: encodeFunctionData({ abi: autopilotAbi as Abi, functionName, args }), value: 0n });
@@ -21,6 +22,7 @@ const call = (functionName: string, args: readonly unknown[]) => ({ to: CORE.aut
 export default function Keeper() {
   const client = usePublicClient({ chainId: CHAIN_ID }) as PublicClient;
   const { address } = useAccount();
+  const returning = useReturning();
   const tx = useTx();
   const q = useQuery({
     queryKey: ["keeper"],
@@ -70,20 +72,17 @@ export default function Keeper() {
           <h1 className="page-h">The <em>keeper.</em></h1>
           <div className="page-sub mt-3">Run a step that is ready and get its gas back, plus {KEEPER_MARGIN_PCT}%. Our own testnet bot only looks {KEEPER_LOOKS}: <Link href="/docs#keepers" className="underline">run yours</Link>.</div>
         </div>
-        <button className="btn btn-light ml-auto !p-2" onClick={() => q.refetch()} title="Refresh">
+        <button className="btn btn-light ml-auto !p-2" onClick={() => q.refetch()} title="Refresh" aria-label="Refresh">
           <RefreshCw className={`h-4 w-4 ${q.isFetching ? "animate-spin" : ""}`} />
         </button>
       </div>
-      <div className="text-[12.5px] font-medium text-[var(--muted)]">{q.data ? `${q.data.ready.length} ready to run · ${q.data.open} watched` : q.isError ? (
-          <>
-            The network did not answer.{" "}
-            <button className="underline hover:text-[var(--ink)]" onClick={() => q.refetch()}>
-              Try again
-            </button>
-          </>
-        ) : (
-          "Checking…"
-        )}</div>
+      {q.data ? (
+        <div className="text-[12.5px] font-medium text-[var(--muted)]">{`${q.data.ready.length} ready to run · ${q.data.open} watched`}</div>
+      ) : q.isError ? (
+        <Failed text="The network did not answer." retry={() => q.refetch()} busy={q.isFetching} />
+      ) : (
+        <Loading text="Checking every plan…" />
+      )}
       {q.data && q.data.ready.length === 0 && <Empty text="Nothing to run right now." />}
       {!!q.data?.ready.length && (
         <div className="list">
@@ -103,7 +102,7 @@ export default function Keeper() {
       )}
       {!!q.data?.ready.length && (
         <button className="btn btn-dark !rounded-[14px] !py-3" disabled={!address || tx.state.busy} onClick={runAll}>
-          <Play className="h-4 w-4" /> {address ? "Run all ready steps" : "Connect a wallet to run them"}
+          <Play className="h-4 w-4" /> {address ? "Run all ready steps" : returning ? "Finding your wallet…" : "Connect a wallet to run them"}
         </button>
       )}
       {!!q.data?.pokes.length && (

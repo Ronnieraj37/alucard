@@ -277,6 +277,26 @@ export function Empty({ text, children }: { text: string; children?: React.React
   );
 }
 
+/** A page or a part of it that is still being read. */
+export function Loading({ text }: { text: string }) {
+  return (
+    <div role="status" className="card flex items-center justify-center gap-2 p-10 text-[13px] text-[var(--muted)]">
+      <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> {text}
+    </div>
+  );
+}
+
+/** What could not be read, and a way to ask again. */
+export function Failed({ text, retry, busy }: { text: string; retry: () => void; busy?: boolean }) {
+  return (
+    <Empty text={text}>
+      <button className="btn btn-light !rounded-full" onClick={retry} disabled={busy}>
+        {busy && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />} Try again
+      </button>
+    </Empty>
+  );
+}
+
 /** Plans run only while a pool's price is near Chainlink's: say so when it is not, and by how much. */
 export function BandNote({ pool }: { pool: Pool }) {
   const { data } = useReadContracts({

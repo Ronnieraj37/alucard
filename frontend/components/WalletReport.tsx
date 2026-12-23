@@ -2,9 +2,9 @@
 
 // A wallet's Uniswap positions on Ethereum, Base and Arbitrum: what each really made, and the plan that would have done
 // best with the same money over the same time. Read-only: nothing to sign, no wallet needed.
-import { ArrowRight, ChevronDown, Loader2, TriangleAlert } from "lucide-react";
+import { ArrowRight, Check, ChevronDown, Loader2, TriangleAlert } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { LineChart } from "@/components/Backtest";
 import Waitlist from "@/components/Waitlist";
 import WalletCheck from "@/components/WalletCheck";
@@ -24,14 +24,20 @@ const pair = (p: WalletPosition) => (p.baseIs0 ? p.symbols : [p.symbols[1], p.sy
 const matters = (gain: number, paidIn: number) => gain > Math.max(1, paidIn * 0.001);
 
 type Listed = { net: Network; state: "loading" | "done" | "error"; error?: string; positions: WalletPosition[]; more?: boolean };
-type Compared = { state: "waiting" | "loading" | "done" | "error"; result?: Result; error?: string; tries?: number };
+/** "again": it could not be read and is asked for again in a moment, without holding a place in the queue. */
+type Compared = { state: "waiting" | "loading" | "again" | "done" | "error"; result?: Result; error?: string; tries?: number };
 const AT_ONCE = 4;
 const FIRST = 5; // cards shown before "Show all"
 /** The free archive nodes of each network take this many positions at once. */
 const PER_NETWORK: Record<Network, number> = { ethereum: 3, base: 2, arbitrum: 1 };
 
+/** The service itself stops after a minute; a little more, and a lost request ends too instead of loading for ever. */
+const PATIENCE = 75_000;
+
 async function getJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, init);
+  const res = await fetch(url, { ...init, signal: AbortSignal.timeout(PATIENCE) }).catch(() => {
+    throw new Error("It could not be read just now.");
+  });
   let body: (T & { error?: string }) | null = null;
   try {
     body = await res.json();
@@ -42,26 +48,25 @@ async function getJson<T>(url: string, init?: RequestInit): Promise<T> {
   return body;
 }
 
-/** The positions on every network, as they arrive, and each one compared, three at a time. */
+/** The positions on every network, as they arrive, and each one compared, a few at a time. For one wallet: another one is a
+ * new component (see its page). */
 function useWallet(address: string, pin: PositionRef | null) {
   const nets = Object.keys(NETWORKS) as Network[];
   const [lists, setLists] = useState<Listed[]>(nets.map((net) => ({ net, state: "loading", positions: [] })));
   const [done, setDone] = useState<Record<string, Compared>>({});
 
-  useEffect(() => {
-    let live = true;
-    setLists(nets.map((net) => ({ net, state: "loading", positions: [] })));
-    setDone({});
-    nets.forEach((net, i) =>
+  /** Read one network's list, or read it again. */
+  const list = useCallback(
+    (net: Network) => {
+      const set = (x: Listed) => setLists((l) => l.map((o) => (o.net === net ? x : o)));
+      set({ net, state: "loading", positions: [] });
       getJson<{ positions: Omit<WalletPosition, "net">[]; more: boolean }>(`/api/wallet?net=${net}&address=${address}${pin?.net === net ? `&pin=${pin.v}:${pin.id}` : ""}`)
-        .then((r) => live && setLists((l) => l.map((x, k) => (k === i ? { net, state: "done", positions: r.positions.map((p) => ({ ...p, net })), more: r.more } : x))))
-        .catch((e: Error) => live && setLists((l) => l.map((x, k) => (k === i ? { net, state: "error", error: e.message, positions: [] } : x)))),
-    );
-    return () => {
-      live = false;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [address, pin?.net, pin?.v, pin?.id]);
+        .then((r) => set({ net, state: "done", positions: r.positions.map((p) => ({ ...p, net })), more: r.more }))
+        .catch((e: Error) => set({ net, state: "error", error: e.message, positions: [] }));
+    },
+    [address, pin?.net, pin?.v, pin?.id],
+  );
+  useEffect(() => nets.forEach(list), [list]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // newest first; a position the visitor came for by its link comes before all
   const pinned = (p: WalletPosition) => !!pin && p.net === pin.net && p.v === pin.v && p.id === pin.id;
@@ -87,43 +92,45 @@ function useWallet(address: string, pin: PositionRef | null) {
       getJson<Result>("/api/wallet", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ net: p.net, v: p.v, id: p.id, block: p.block, until: p.until ?? undefined, orders }) })
         .then((result) => setDone((d) => ({ ...d, [key(p)]: { state: "done", result } })))
         .catch((e: Error) => {
+          setDone((d) => ({ ...d, [key(p)]: tries < 3 ? { state: "again", tries } : { state: "error", error: e.message } }));
           if (tries < 3) setTimeout(() => setDone((d) => ({ ...d, [key(p)]: { state: "waiting", tries } })), 4000 * tries);
-          else setDone((d) => ({ ...d, [key(p)]: { state: "error", error: e.message === "Failed to fetch" ? "It could not be read just now." : e.message } }));
         });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [positions, done]);
 
-  /** Put a position that failed back in the queue. */
-  const retry = (p: WalletPosition) =>
-    setDone((d) => {
-      const { [key(p)]: _, ...rest } = d;
-      return rest;
-    });
+  /** Put positions that failed back in the queue. */
+  const retry = (ps: WalletPosition[]) => setDone((d) => ({ ...d, ...Object.fromEntries(ps.map((p) => [key(p), { state: "waiting", tries: 0 } as Compared])) }));
 
-  return { lists, positions, compared: (p: WalletPosition) => done[key(p)] ?? ({ state: "waiting" } as Compared), key, retry };
+  return { lists, positions, compared: (p: WalletPosition) => done[key(p)] ?? ({ state: "waiting" } as Compared), key, list, retry };
 }
 
 export default function WalletReport({ address, pin = null }: { address: string; pin?: PositionRef | null }) {
-  const { lists, positions, compared, key, retry } = useWallet(address, pin);
-  const listing = lists.some((l) => l.state === "loading");
+  const { lists, positions, compared, key, list, retry } = useWallet(address, pin);
   const usable = positions.filter((p) => !p.why);
   const skipped = positions.filter((p) => p.why);
   const results = usable.map((p) => ({ p, c: compared(p) }));
   const finished = results.filter((x) => x.c.state === "done" && x.c.result && !x.c.result.why && !x.c.result.rough);
+  const failed = results.filter((x) => x.c.state === "error").map((x) => x.p);
   const better = finished.filter((x) => x.c.result!.best != null && matters(x.c.result!.gains![x.c.result!.best!]!, x.c.result!.paidIn));
   const extra = better.reduce((s, x) => s + x.c.result!.gains![x.c.result!.best!]!, 0);
-  const stops = finished.map((x) => stopGain(x.p, x.c.result!)).filter((g): g is number => g != null);
-  const stopTotal = stops.reduce((s, g) => s + g, 0);
-  const pending = results.filter((x) => x.c.state === "waiting" || x.c.state === "loading").length;
+  const stops = finished.map((x) => ({ gain: stopGain(x.p, x.c.result!), paidIn: x.c.result!.paidIn })).filter((x): x is { gain: number; paidIn: number } => x.gain != null);
+  const sum = (k: "gain" | "paidIn") => stops.reduce((s, x) => s + x[k], 0);
+  // still working while a network's list or a position's replay is out: until then no total is a result
+  const reading = lists.filter((l) => l.state === "loading").map((l) => NETWORKS[l.net]);
+  const unread = lists.filter((l) => l.state === "error");
+  const pending = results.filter((x) => x.c.state !== "done" && x.c.state !== "error").length;
+  const working = reading.length > 0 || pending > 0;
+  const checked = usable.length - pending;
+  const missing = [...unread.map((l) => NETWORKS[l.net]), ...(failed.length ? [`${failed.length} position${failed.length > 1 ? "s" : ""}`] : [])];
   // the ones a plan beat by most first, then the others in time order
   const order = (x: (typeof results)[number]) => {
     const r = x.c.result;
     return r && r.best != null && !r.why && !r.rough ? -(r.gains![r.best] ?? 0) : 0;
   };
   // sorted once all are done, so cards do not jump while being read
-  const sorted = pending ? results : [...results].sort((a, b) => order(a) - order(b));
-  const started = sorted.filter((x) => x.c.state !== "waiting"); // the rest are counted above, "to go"
+  const sorted = working ? results : [...results].sort((a, b) => order(a) - order(b));
+  const started = sorted.filter((x) => x.c.state !== "waiting" || x.c.tries !== undefined); // the rest are counted above
   const [all, setAll] = useState(false);
   const plans = useMemo(() => (usable[0] ? plansFor(usable[0]).tried.length : 0), [usable]);
 
@@ -134,38 +141,67 @@ export default function WalletReport({ address, pin = null }: { address: string;
       </div>
       <h1 className="page-h sm mt-6 break-all">{address.slice(0, 6) + "…" + address.slice(-4)}</h1>
 
-      <section className="card mt-6 grid gap-6 p-5 md:grid-cols-[1.4fr_1fr_1fr] md:p-6" aria-live="polite">
-        <div>
-          <div className="text-[13px] text-[var(--muted)]">With the best plan for each, picked after the fact</div>
-          <div className="mt-1 text-[34px] font-semibold leading-tight tracking-tight">
-            {finished.length ? (better.length ? <span className="text-[var(--sage)]">{signed(extra)}</span> : "No plan did better") : listing || pending ? <Loader2 className="mt-2 h-7 w-7 animate-spin text-[var(--muted)]" /> : "—"}
+      {(working || positions.length > 0) && (
+        <section className="card mt-6 grid gap-6 p-5 md:grid-cols-[1.4fr_1fr_1fr] md:p-6" aria-busy={working}>
+          <div>
+            <div className="flex items-center gap-2 text-[13px] text-[var(--muted)]" role="status">
+              {working ? <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden /> : missing.length ? <TriangleAlert className="h-4 w-4 shrink-0 text-[var(--amber)]" aria-hidden /> : <Check className="h-4 w-4 shrink-0 text-[var(--sage)]" aria-hidden />}
+              {working ? (reading.length ? `Looking for positions on ${reading.join(", ")}…` : "Replaying each position with every plan…") : missing.length ? `Finished, without ${missing.join(" and ")}` : "Finished"}
+            </div>
+            {working ? (
+              <>
+                <div className="mt-1 text-[34px] font-semibold leading-tight tracking-tight tabular-nums">{usable.length ? `${checked} of ${usable.length} checked` : "Checking…"}</div>
+                <Bar done={reading.length ? null : checked / usable.length} />
+                <p className="mt-3 text-[13px] leading-relaxed text-[var(--muted)]">
+                  {better.length ? `So far ${signed(extra)} with the best plan for each. The result comes when all are checked.` : "The result comes when all are checked."}
+                </p>
+              </>
+            ) : (
+              <>
+                <div className="mt-1 text-[34px] font-semibold leading-tight tracking-tight">
+                  {better.length ? <span className="text-[var(--sage)]">{signed(extra)}</span> : finished.length ? "No plan clearly did better" : "Nothing to compare"}
+                </div>
+                <p className="mt-2 max-w-[52ch] text-[13px] leading-relaxed text-[var(--muted)]">
+                  {finished.length
+                    ? better.length
+                      ? `With the best plan for each, picked after the fact: ${better.length} of ${finished.length} would have made more with one of ${plans} plans. The past, not a promise.`
+                      : `We tried ${plans} plans on ${finished.length > 1 ? `each of the ${finished.length} positions compared` : "the position compared"}.`
+                    : "None of these positions could be compared reliably. The reasons are below."}
+                </p>
+                {stops.length > 0 && (
+                  <p className="mt-2 max-w-[52ch] text-[13px] leading-relaxed text-[var(--muted)]">
+                    With a plain stop loss on {stops.length === finished.length ? (stops.length > 1 ? "all of them" : "it") : `${stops.length} of them`}: <span className="text-[var(--ink)]">{about(sum("gain"), sum("paidIn"))}</span>.
+                  </p>
+                )}
+                {failed.length > 0 && (
+                  <button className="btn btn-light mt-3 !rounded-full" onClick={() => retry(failed)}>
+                    Try {failed.length > 1 ? `the ${failed.length} positions` : "it"} again
+                  </button>
+                )}
+              </>
+            )}
           </div>
-          <p className="mt-2 max-w-[52ch] text-[13px] leading-relaxed text-[var(--muted)]">
-            {finished.length
-              ? `${better.length} of ${finished.length} would have made more with one of ${plans} plans. The past, not a promise.`
-              : "Replaying each position on its pool's real history."}
-          </p>
-          {stops.length > 0 && (
-            <p className="mt-2 max-w-[52ch] text-[13px] leading-relaxed text-[var(--muted)]">
-              With a plain stop loss on all of them: <span className="text-[var(--ink)]">{about(stopTotal, finished.reduce((s, x) => s + x.c.result!.paidIn, 0))}</span>.
-            </p>
-          )}
-        </div>
-        <Stat label="Positions found" value={listing ? "…" : String(positions.length)} note={skipped.length ? `${skipped.length} not compared` : undefined} />
-        <Stat label="Compared" value={`${finished.length}${pending ? ` · ${pending} to go` : ""}`} note={pending ? "Each takes 5 to 30 seconds" : undefined} />
-      </section>
+          <Stat label="Positions found" value={reading.length && !positions.length ? "…" : String(positions.length)} note={reading.length ? "so far" : undefined} />
+          <Stat
+            label="Compared"
+            value={String(finished.length)}
+            note={working ? (pending ? "Usually 5 to 30 seconds each" : undefined) : positions.length > finished.length ? `${positions.length - finished.length} not compared: see why below` : undefined}
+          />
+        </section>
+      )}
 
-      {lists
-        .filter((l) => l.state === "error")
-        .map((l) => (
-          <p key={l.net} className="mt-4 flex items-center gap-2 text-[13px] text-[var(--amber)]">
-            <TriangleAlert className="h-4 w-4" />
-            {NETWORKS[l.net]}: {l.error}
-          </p>
-        ))}
+      {unread.map((l) => (
+        <p key={l.net} role="alert" className="mt-4 flex flex-wrap items-center gap-2 text-[13px] text-[var(--amber)]">
+          <TriangleAlert className="h-4 w-4" aria-hidden />
+          {NETWORKS[l.net]}: {l.error}
+          <button className="btn btn-light !rounded-full !py-1.5" onClick={() => list(l.net)}>
+            Try again
+          </button>
+        </p>
+      ))}
       {lists.some((l) => l.more) && <p className="mt-4 text-[13px] text-[var(--muted)]">This wallet has many positions: the newest 40 on each network are shown.</p>}
 
-      {!listing && positions.length === 0 && lists.every((l) => l.state === "done") && (
+      {!working && positions.length === 0 && !unread.length && (
         <div className="card mt-6 p-8 text-center">
           <p className="text-[15px]">No Uniswap v3 or v4 positions here on Ethereum, Base or Arbitrum.</p>
         </div>
@@ -173,7 +209,7 @@ export default function WalletReport({ address, pin = null }: { address: string;
 
       <div className="mt-6 flex flex-col gap-4">
         {started.slice(0, all ? undefined : FIRST).map(({ p, c }) => (
-          <PositionCard key={key(p)} p={p} c={c} retry={() => retry(p)} />
+          <PositionCard key={key(p)} p={p} c={c} retry={() => retry([p])} />
         ))}
         {!all && started.length > FIRST && (
           <button className="btn btn-light self-center !rounded-full" onClick={() => setAll(true)}>
@@ -183,8 +219,10 @@ export default function WalletReport({ address, pin = null }: { address: string;
       </div>
 
       {skipped.length > 0 && (
-        <details className="mt-6 text-[13px] text-[var(--muted)]">
-          <summary className="cursor-pointer">{skipped.length} positions not compared</summary>
+        <details className="mt-6 text-[13px] text-[var(--muted)]" open={!working && !usable.length}>
+          <summary className="cursor-pointer">
+            {skipped.length} position{skipped.length > 1 ? "s" : ""} not compared
+          </summary>
           <ul className="mt-3 flex flex-col gap-1.5">
             {skipped.map((p) => (
               <li key={key(p)}>
@@ -208,6 +246,15 @@ export default function WalletReport({ address, pin = null }: { address: string;
         </a>
         . Not affiliated with Uniswap Labs.
       </p>
+    </div>
+  );
+}
+
+/** How far the check is; no share yet (null) while positions are still being looked for. */
+function Bar({ done }: { done: number | null }) {
+  return (
+    <div role="progressbar" aria-label="Positions checked" aria-valuemin={0} aria-valuemax={100} aria-valuenow={done === null ? undefined : Math.round(done * 100)} className="mt-3 h-1.5 max-w-[420px] overflow-hidden rounded-full bg-white/[0.08]">
+      <div className={`h-full origin-left rounded-full bg-[var(--glow)] transition-transform duration-300 ${done === null ? "animate-pulse opacity-60" : ""}`} style={{ transform: `scaleX(${done === null ? 0.15 : Math.max(0.04, done)})` }} />
     </div>
   );
 }
@@ -268,7 +315,7 @@ function PositionCard({ p, c, retry }: { p: WalletPosition; c: Compared; retry: 
           {c.state !== "done" && c.state !== "error" && (
             <div className="flex items-center gap-2 text-[13.5px] text-[var(--muted)]">
               <Loader2 className={`h-4 w-4 ${c.state === "loading" ? "animate-spin" : "opacity-40"}`} />
-              {c.state === "loading" ? "Replaying its pool's history with each plan…" : "Waiting its turn"}
+              {c.state === "loading" ? "Replaying its pool's history with each plan…" : c.state === "again" ? "No answer yet. Asking again in a few seconds…" : "Waiting its turn…"}
             </div>
           )}
           {c.state === "error" && (

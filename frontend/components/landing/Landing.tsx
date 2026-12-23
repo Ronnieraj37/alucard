@@ -1,10 +1,10 @@
 "use client";
 
 // Home: check a wallet, see a plan at work, what it costs, leave an email. Everything else is in the docs.
-import { ArrowRight, Pause, Play } from "lucide-react";
+import { ArrowRight, Loader2, Pause, Play } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useRef, useState } from "react";
+import { useRef, useState, useTransition } from "react";
 import { Mark } from "@/components/Mark";
 import Waitlist from "@/components/Waitlist";
 import { looksLikeWallet, useConnected, walletPath } from "@/components/WalletCheck";
@@ -43,11 +43,12 @@ function WalletForm() {
   const mine = useConnected();
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [opening, start] = useTransition(); // until the report's page is there
   const go = (e: React.FormEvent) => {
     e.preventDefault();
     const t = text.trim();
     if (!looksLikeWallet(t)) return setError("Paste a wallet address (0x…), an ENS name or a Uniswap position link.");
-    router.push(walletPath(t));
+    start(() => router.push(walletPath(t)));
   };
   return (
     <form action="/wallet" className="lo-check" onSubmit={go} noValidate>
@@ -68,15 +69,15 @@ function WalletForm() {
         aria-invalid={!!error}
         aria-describedby="wallet-note"
       />
-      <button type="submit" className="lo-btn lo-btn-primary">
-        Check wallet <ArrowRight className="h-4 w-4" />
+      <button type="submit" className="lo-btn lo-btn-primary" disabled={opening}>
+        Check wallet {opening ? <Loader2 className="h-4 w-4 animate-spin" aria-label="Opening" /> : <ArrowRight className="h-4 w-4" />}
       </button>
       <p id="wallet-note" className={error ? "bad" : undefined}>
         {error ?? "Nothing to connect or sign."}
         {mine && !error && (
           <>
             {" "}
-            <button type="button" className="underline underline-offset-4" onClick={() => router.push(`/wallet/${mine}`)}>
+            <button type="button" className="underline underline-offset-4" disabled={opening} onClick={() => start(() => router.push(`/wallet/${mine}`))}>
               Check my connected wallet
             </button>
           </>

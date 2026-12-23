@@ -2,7 +2,7 @@
 
 import { useAppKit } from "@reown/appkit/react";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowRightLeft, ChevronDown, ChevronRight, CircleCheck, Droplets, Fuel, Plus, ShieldCheck, Workflow } from "lucide-react";
+import { ArrowRightLeft, ChevronDown, ChevronRight, CircleCheck, Droplets, Fuel, Loader2, Plus, ShieldCheck, Workflow } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { type PublicClient } from "viem";
@@ -41,6 +41,7 @@ import { type Advanced, type Rules, DEFAULT_ADVANCED, LANES, TEMPLATES, allError
 import Backtest from "@/components/Backtest";
 import { useTokenBalance, useTx } from "@/lib/tx";
 import { FEE_TEXT } from "@/lib/facts";
+import { useReturning } from "@/lib/returning";
 
 type Preset = "2" | "5" | "15" | "full";
 /** The plans offered in one tap (templates from lib/rules). The rest, and building your own, are in the editor. */
@@ -144,11 +145,12 @@ function Form({ pool, shared, onPool }: { pool: Pool; shared: Shared | null; onP
   const router = useRouter();
   const { open: connect } = useAppKit();
   const { address, isConnected } = useAccount();
+  const returning = useReturning();
   const client = usePublicClient({ chainId: CHAIN_ID }) as PublicClient;
   const poolIndex = pool.index;
   const [poolMenu, setPoolMenu] = useState(false);
 
-  const { data: state } = useReadContract({ chainId: CHAIN_ID, address: CORE.ruleBook, abi: ruleBookAbi, functionName: "poolState", args: [poolIndex], query: { refetchInterval: 15_000 } });
+  const { data: state, isError: noPrice } = useReadContract({ chainId: CHAIN_ID, address: CORE.ruleBook, abi: ruleBookAbi, functionName: "poolState", args: [poolIndex], query: { refetchInterval: 15_000 } });
   const tick = state ? Number(state[1]) : undefined;
   const sp = state ? sqrtFromX96(state[0]) : undefined;
   const price = tick !== undefined ? priceAtTick(pool, tick) : 0;
@@ -261,8 +263,9 @@ function Form({ pool, shared, onPool }: { pool: Pool; shared: Shared | null; onP
   const [cond, setCond] = useState(false);
 
   // ---------------- what its runs cost, and the limit the user signs (resolved before testing & signing)
-  const cost = useQuery({ queryKey: ["run-cost", JSON.stringify(rules)], enabled: hasRules && !!client, staleTime: 30_000, queryFn: () => runCostNow(client, rules) });
-  const maxCost = advanced.maxCostUsd || suggestMaxCost(cost.data ?? 0);
+  const cost = useQuery({ queryKey: ["run-cost", JSON.stringify(rules)], enabled: hasRules && !!client, staleTime: 30_000, refetchInterval: 60_000, queryFn: () => runCostNow(client, rules) });
+  // unknown until today's cost is read: never a limit made from nothing (opening then reads it first, see withMaxCost)
+  const maxCost = advanced.maxCostUsd || (cost.data === undefined ? 0 : suggestMaxCost(cost.data));
   const effectiveAdv = hasRules && maxCost > 0 ? { ...advanced, maxCostUsd: maxCost } : advanced;
   const currentHash = hasRules && ticks && !ruleProblem ? planFingerprint(pool, rules, effectiveAdv, [tl, tu]) : "";
   const matched = !!currentHash && tested?.hash === currentHash;
@@ -308,6 +311,7 @@ function Form({ pool, shared, onPool }: { pool: Pool; shared: Shared | null; onP
     queryKey: ["asks", address, poolIndex, tl, tu, JSON.stringify(withRules ?? null), effectiveAdv.maxCostUsd, effectiveAdv.slippagePct, effectiveAdv.expiryDays, String(m?.mix.max0), String(m?.mix.max1)],
     enabled: !!address && !!m && !short && !tx.state.busy && opened === null,
     staleTime: 20_000,
+    refetchInterval: false, // asked again when anything in its key changes, or a transaction ends
     placeholderData: (x) => x,
     queryFn: async () => openAsks(client, { pool, range: [tl, tu], mix: m!.mix, rules: withRules, adv: effectiveAdv, owner: address!, chainId: CHAIN_ID, have0: raw0, have1: raw1 }, await tx.canBatch()),
   });
@@ -324,23 +328,31 @@ function Form({ pool, shared, onPool }: { pool: Pool; shared: Shared | null; onP
     if (await tx.run(() => attach(opened!.id, opened!.order), "Plan is on")) router.push(`/pool/${opened!.id}`);
   };
 
-  const buttonText = !isConnected
-    ? "Connect wallet"
-    : !entered
-      ? "Enter an amount"
-      : short
-        ? `Not enough ${shortBase && shortQuote ? "balance" : shortBase ? pool.base.symbol : pool.quote.symbol}`
-        : tooSmall
-          ? `A plan needs $${MIN_POSITION_USD} or more`
-          : !m
-            ? swaps
-              ? "Finding the best swap…"
-              : "One moment…"
-            : hasRules
-              ? "Open with this plan"
-              : cond
-                ? "Open without a plan"
-                : "Open position";
+  // the amounts could not be worked out (a node did not answer, say): say so, and let the button ask again
+  const unknown = isConnected && entered && !short && !tooSmall && !ruleProblem && !m;
+  const stuck = unknown && plan.isError;
+  const waiting = returning || (unknown && (!stuck || plan.isFetching));
+  const buttonText = returning
+    ? "Finding your wallet…"
+    : !isConnected
+      ? "Connect wallet"
+      : !entered
+        ? "Enter an amount"
+        : short
+          ? `Not enough ${shortBase && shortQuote ? "balance" : shortBase ? pool.base.symbol : pool.quote.symbol}`
+          : tooSmall
+            ? `A plan needs $${MIN_POSITION_USD} or more`
+            : stuck
+              ? "Try again"
+              : !m
+                ? swaps
+                  ? "Finding the best swap…"
+                  : "One moment…"
+                : hasRules
+                  ? "Open with this plan"
+                  : cond
+                    ? "Open without a plan"
+                    : "Open position";
   const broke = isConnected && balBase !== undefined && balQuote !== undefined && balBase === 0n && balQuote === 0n;
 
   if (opened && (finishing || !tx.state.busy))
@@ -394,7 +406,7 @@ function Form({ pool, shared, onPool }: { pool: Pool; shared: Shared | null; onP
             )}
           </div>
           <div className="mt-1.5 text-[12px] text-[var(--muted)]">
-            Current price: <b className="text-[var(--ink)]">{price > 0 ? `${fmt(price)} ${pool.quote.symbol}` : "loading…"}</b> per {pool.base.symbol}
+            Current price: <b className="text-[var(--ink)]">{price > 0 ? `${fmt(price)} ${pool.quote.symbol}` : noPrice ? "no answer from the network, trying again…" : "loading…"}</b> per {pool.base.symbol}
           </div>
           <div className="mt-2 empty:hidden">
             <BandNote pool={pool} />
@@ -551,7 +563,7 @@ function Form({ pool, shared, onPool }: { pool: Pool; shared: Shared | null; onP
                         <Fuel className="mr-1 inline h-3.5 w-3.5" />
                         It costs nothing until it runs
                       </summary>
-                      Then it costs its gas, {cost.data === undefined ? "…" : `about ${usd(cost.data)} today`} and never over {usd(maxCost)}, plus our fee: {FEE_TEXT}. Both are taken from what it moves.
+                      Then it costs its gas, {cost.data === undefined ? "…" : `about ${usd(cost.data)} today`} and never over {maxCost ? usd(maxCost) : "…"}, plus our fee: {FEE_TEXT}. Both are taken from what it moves.
                     </details>
                   )}
                 </div>
@@ -581,11 +593,13 @@ function Form({ pool, shared, onPool }: { pool: Pool; shared: Shared | null; onP
         )}
         <button
           className="btn btn-dark w-full !rounded-[14px] !py-3.5 !text-[15px]"
-          disabled={isConnected && (!m || short || tx.state.busy || tooSmall || !!ruleProblem)}
-          onClick={isConnected ? submit : () => connect()}
+          disabled={returning || (isConnected && (waiting || (!m && !stuck) || short || tx.state.busy || tooSmall || !!ruleProblem))}
+          onClick={!isConnected ? () => connect() : stuck ? () => plan.refetch() : submit}
         >
+          {(waiting || tx.state.busy) && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />}
           {tx.state.busy ? (tx.state.list && tx.state.list.asks.length > 1 ? `Step ${tx.state.list.at + 1} of ${tx.state.list.asks.length}` : tx.state.message) : buttonText}
         </button>
+        {stuck && <p role="alert" className="text-center text-[12.5px] text-[var(--amber)]">The amounts could not be worked out just now.</p>}
         {tx.state.busy ? <AskList list={tx.state.list} /> : <TxLine state={tx.state} />}
         {!tx.state.busy && opened === null && asks.data && m && !short && !tooSmall && !ruleProblem && <AskPreview asks={asks.data} />}
       </div>

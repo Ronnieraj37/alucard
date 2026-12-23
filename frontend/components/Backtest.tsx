@@ -33,6 +33,7 @@ export function useReplay(o: { pool: Pool; price: number; range: ReplayRange; ru
     enabled: (o.enabled ?? true) && price > 0,
     queryKey: ["backtest", pool.index, price, JSON.stringify([range, rules, advanced.slippagePct, advanced.expiryDays, period]), input.start],
     staleTime: Infinity,
+    refetchInterval: false, // the same replay always gives the same answer
     queryFn: () => replay(client, input),
   });
 }
@@ -220,12 +221,17 @@ export function ReplayResult({ q, pool, price, rules, own }: { q: ReturnType<typ
         <Loader2 className="h-4 w-4 animate-spin" /> {own ? "Reading Chainlink history and replaying…" : "Replaying every swap…"}
       </div>
     );
-  if (q.error) {
+  if (q.error && !q.data) {
     const text = (q.error as Error).message;
     return (
       <div className="card p-5" role="alert">
         {/cannot be replayed|cannot follow/.test(text) && <span className="pill amber mb-2">Cannot be replayed</span>}
         <p className="text-[14px] text-[var(--ink2)]">{text}</p>
+        {!/cannot be replayed|cannot follow/.test(text) && (
+          <button className="btn btn-light mt-3 !rounded-full" onClick={() => q.refetch()} disabled={q.isFetching}>
+            {q.isFetching && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />} Try again
+          </button>
+        )}
       </div>
     );
   }

@@ -3,7 +3,7 @@
 import { ArrowLeft, ArrowUpRight, Plus } from "lucide-react";
 import Link from "next/link";
 import { useAccount } from "wagmi";
-import { Empty, PoolIcons, TokenIcon } from "@/components/ui";
+import { Empty, Failed, Loading, PoolIcons, TokenIcon } from "@/components/ui";
 import { explorerTx } from "@/lib/chain";
 import { type Past, usePast } from "@/lib/history";
 import { dollars, fmt } from "@/lib/pools";
@@ -15,8 +15,8 @@ export default function ClosedPosition({ id }: { id: bigint }) {
   const { address } = useAccount();
   const q = usePast(id, true);
   const p = q.data;
-  if (q.isLoading) return <Empty text="Looking up what happened to this position…" />;
-  if (q.isError) return <Empty text="This position is closed. Its history could not be loaded right now: try again in a moment." />;
+  if (q.isLoading) return <Loading text="Looking up what happened to this position…" />;
+  if (q.data === undefined) return <Failed text="This position is not open, and its history could not be read." retry={() => q.refetch()} busy={q.isFetching} />;
   if (!p) return <Empty text={`There is no position #${id} yet. Check the number.`} />;
 
   const mine = !!address && address.toLowerCase() === p.owner?.toLowerCase();

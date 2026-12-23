@@ -94,7 +94,6 @@ script/             deploy, and the rehearsal on a fork
 frontend/           the app, the bot (scripts/bot), the backtest and the wallet check (api)
 audits/             scope, trust assumptions and known limits for reviewers
 deployments/        addresses
-x-ray/              an AI review of 18 December 2026, older than the code
 ```
 
 ## Credits

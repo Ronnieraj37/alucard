@@ -8,7 +8,7 @@ import { type Abi, type PublicClient, encodeFunctionData } from "viem";
 import { useAccount, usePublicClient } from "wagmi";
 import ClosedPosition from "@/components/ClosedPosition";
 import StrategyEditor from "@/components/StrategyEditor";
-import { BandNote, Empty, PoolIcons, TxLine } from "@/components/ui";
+import { BandNote, Empty, Failed, Loading, PoolIcons, TxLine } from "@/components/ui";
 import { type Step, attachCalls, burnMins, closeCall, endCall } from "@/lib/autopilot";
 import { CHAIN_ID } from "@/lib/chain";
 import { autopilotAbi } from "@/lib/generated/abis";
@@ -18,12 +18,14 @@ import { CORE, MIN_POSITION_USD, type Pool, dollars, fmt, isFull, priceAtTick, p
 import { type Advanced, DEFAULT_ADVANCED, LANES, type Lane, type LaneId, type Rules, atPrices, describeBack, describeLane, describePlan, whenClause, describeWhen, emptyRules, laneTitle, legPools, planFingerprint } from "@/lib/rules";
 import { useTx } from "@/lib/tx";
 import { FEE_TEXT, KEEPER_LOOKS } from "@/lib/facts";
+import { useReturning } from "@/lib/returning";
 
 const pilotCall = (functionName: string, args: readonly unknown[]) => ({ to: CORE.autopilot, data: encodeFunctionData({ abi: autopilotAbi as Abi, functionName, args }), value: 0n });
 
 export default function PositionDetail({ id }: { id: bigint }) {
   const router = useRouter();
   const { address } = useAccount();
+  const returning = useReturning();
   const client = usePublicClient({ chainId: CHAIN_ID }) as PublicClient;
   const sign = useSign();
   const q = usePosition(id);
@@ -33,8 +35,8 @@ export default function PositionDetail({ id }: { id: bigint }) {
   const [lastTested, setLastTested] = useState<{ hash: string; approx: boolean } | null>(null);
   const p = q.data;
 
-  if (q.isLoading) return <Wrap><Empty text="Loading…" /></Wrap>;
-  if (q.isError) return <Wrap><Empty text="Couldn't load this position. Check your connection and try again." /></Wrap>;
+  if (q.isLoading) return <Wrap><Loading text="Reading this position…" /></Wrap>;
+  if (p === undefined) return <Wrap><Failed text="This position could not be read." retry={() => q.refetch()} busy={q.isFetching} /></Wrap>;
   if (!p) return <Wrap><ClosedPosition id={id} /></Wrap>;
   if (!("pool" in p)) return <Wrap><Empty text={`Position #${p.id}: ${p.why}`} /></Wrap>;
 
@@ -196,7 +198,7 @@ export default function PositionDetail({ id }: { id: bigint }) {
           <TxLine state={tx.state} />
         </div>
       ) : (
-        <p className="text-[12px] text-[var(--muted)]">Read-only: only its owner can change it.</p>
+        <p className="text-[12px] text-[var(--muted)]">{returning ? "Finding your wallet…" : "Read-only: only its owner can change it."}</p>
       )}
 
       {editor && (

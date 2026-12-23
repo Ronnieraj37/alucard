@@ -136,7 +136,11 @@ async function usd(client: PublicClient, parts: [Token, number][]): Promise<numb
 const isPosition = (x: Position | Other | null): x is Position => !!x && "pool" in x;
 
 export async function loadPosition(client: PublicClient, id: bigint, mustBe?: `0x${string}`): Promise<Position | Other | null> {
-  const owner = await client.readContract({ ...posm, functionName: "ownerOf", args: [id] }).catch(() => null); // burned
+  // only the contract's own "NOT_MINTED" means that it is gone: a node that did not answer says nothing about it
+  const owner = await client.readContract({ ...posm, functionName: "ownerOf", args: [id] }).catch((e: Error) => {
+    if (/NOT_MINTED/.test(e.message)) return null;
+    throw e;
+  });
   if (!owner || (mustBe && owner.toLowerCase() !== mustBe.toLowerCase())) return null;
   const [[key, info], liq, subscriber, r, plan] = await Promise.all([
     client.readContract({ ...posm, functionName: "getPoolAndPositionInfo", args: [id] }),
