@@ -2,12 +2,14 @@
 # OFF until you set the repository variable KEEPER_ENABLED=true (Settings > Secrets and variables > Actions > Variables).
 # Secrets needed: KEEPER_PRIVATE_KEY (an account with a little ETH for gas, nothing else) and SEPOLIA_RPC_URL.
 # Public repos: unlimited free minutes. Private repos: 2,000 free minutes a month, so use */15 or slower there.
-# GitHub may start scheduled runs a few minutes late, and pauses schedules after 60 days without repo activity.
+# GitHub may start scheduled runs late (on this repo: every 4 to 7 hours, not every 5 minutes), so a push to main also runs a round; and pauses schedules after 60 days without repo activity.
 name: keeper
 
 on:
   schedule:
     - cron: "*/5 * * * *"
+  push:
+    branches: [main]
   workflow_dispatch: {}
 
 concurrency:
