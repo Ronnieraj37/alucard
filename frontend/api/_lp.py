@@ -673,6 +673,10 @@ def compare(x: dict, orders: list[dict], home_index: int = HOME, slippage: float
         return {**out, "why": f"Less than ${MIN_USD:.0f} was in it."}
     if days * 24 < MIN_HOURS:
         return {**out, "why": "It was open for less than an hour."}
+    if float(np.ptp(s.sp1) / np.mean(s.sp1)) < 1e-4 and fees < max(1.0, paid_in * 1e-5):
+        # (almost) no trading: its price is whatever its maker set, often for a copy of a real token, so its dollars mean
+        # nothing. A real stablecoin position moves less than this too, but it earns fees
+        return {**out, "why": "Almost nobody traded in its pool while it was open: its price barely moved and it earned almost no fees, so there is nothing to compare."}
     if len(ins) > MAX_LOTS:
         return {**out, "why": f"Money went in {len(ins)} times, too often to compare fairly."}
 
