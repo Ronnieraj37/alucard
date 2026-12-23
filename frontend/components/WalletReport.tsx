@@ -6,6 +6,7 @@ import { ArrowRight, ChevronDown, Loader2, TriangleAlert } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { LineChart } from "@/components/Backtest";
+import Waitlist from "@/components/Waitlist";
 import WalletCheck from "@/components/WalletCheck";
 import { CONTACT_X } from "@/lib/facts";
 import { fmt } from "@/lib/pools";
@@ -188,7 +189,14 @@ export default function WalletReport({ address, pin = null }: { address: string;
         </details>
       )}
 
-      <p className="mt-10 text-[13.5px] text-[var(--muted)]">
+      <section className="mt-10 border-t border-[var(--line)] pt-8">
+        <h2 className="text-[15px] font-semibold">Hear when plans are ready to try</h2>
+        <div className="mt-3">
+          <Waitlist />
+        </div>
+      </section>
+
+      <p className="mt-8 text-[13.5px] text-[var(--muted)]">
         Questions about your results, or want a plan for your positions?{" "}
         <a href={CONTACT_X} target="_blank" rel="noreferrer" className="text-[var(--ink)] underline underline-offset-4">
           Contact us on X

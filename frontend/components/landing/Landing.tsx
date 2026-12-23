@@ -8,6 +8,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import { Mark } from "@/components/Mark";
+import Waitlist from "@/components/Waitlist";
 import { looksLikeWallet, useConnected, walletPath } from "@/components/WalletCheck";
 import { PARTS, P_MAX, P_MIN } from "@/components/cosmos/sim";
 import { useSky } from "@/components/cosmos/useSky";
@@ -175,9 +176,9 @@ function Footer() {
       <h2 className="lo-h2">
         Set it in <em>orbit.</em>
       </h2>
-      <p className="lo-p">See what a plan would have done for your positions, then give your next one a plan. Plans run on a testnet for now, with free test tokens, and have not been audited yet.</p>
+      <p className="lo-p">Plans run on a testnet for now, with free test tokens, and have not been audited yet. Leave your email to hear when there is something new to try.</p>
       <div className="lo-wrap">
-        <WalletForm />
+        <Waitlist home />
       </div>
       <div className="lo-wrap lo-foot">
         <span className="flex items-center gap-2 text-[var(--ink)]">
