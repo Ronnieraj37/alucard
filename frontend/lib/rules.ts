@@ -8,7 +8,7 @@
 // ("lower side" fires when the tick falls). When the base token is token1 the two point opposite ways, so every
 // mapping below goes through `contractSide`.
 
-import { type Pool, POOLS, pctForTicks, priceAtTick, poolByIndex, ticksForPct, tickAtPrice, fmt } from "./pools";
+import { CORE, type Pool, POOLS, pctForTicks, priceAtTick, poolByIndex, ticksForPct, tickAtPrice, fmt } from "./pools";
 import { ACT, ADD_CENTERED, ADD_SAME, CHECK, COMBINE, LEG, type Leg, type Side, decodeSide, encodeSide, noLeg, offSide } from "./side";
 
 export type { Side } from "./side";
@@ -897,6 +897,7 @@ export function describeTrigger(p: Pool, id: LaneId, t: Trigger): string {
     case "timer":
       return `every ${every(t.hours ?? 24)}`;
     case "card":
+      if (CORE.sealedPlans && t.contract?.toLowerCase() === CORE.sealedPlans.toLowerCase()) return `${p.base.symbol} reaches my hidden price`;
       return t.contract ? `my contract ${t.contract.slice(0, 6)}…${t.contract.slice(-4)} says yes` : "my contract says yes";
   }
 }

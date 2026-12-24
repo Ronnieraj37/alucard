@@ -1,7 +1,8 @@
 // Everything the app sends to open a position and to put a rule on one. Positions are ordinary Uniswap v4 NFTs in the
 // user's wallet; a rule is attached with Uniswap's own `subscribe`, and Autopilot (src/Autopilot.sol) checks it.
 import { type Abi, type PublicClient, encodeAbiParameters, encodeFunctionData, encodePacked, erc20Abi, maxUint256, parseAbi } from "viem";
-import { ACTIONS, UNIVERSAL_ROUTER, permit2Abi, poolManagerAbi, positionManagerAbi, universalRouterAbi } from "./abis-extra";
+import { ACTIONS, HAS_ROUTER, UNIVERSAL_ROUTER, permit2Abi, poolManagerAbi, positionManagerAbi, universalRouterAbi } from "./abis-extra";
+import { NATIVE } from "./chain";
 import { pricesAbi } from "./generated/abis";
 import { type Mix, driftFor, mintable, poolState } from "./mix";
 import { CORE, type Pool, type Token, ZERO, amountsFor, floorTo, liquidityFor, maxUsable, minUsable, ticksForPct } from "./pools";
@@ -61,7 +62,7 @@ export async function runCostNow(client: PublicClient, r: Rules): Promise<number
     client.readContract({ address: CORE.prices, abi: STORAGE_GAS, functionName: "storageGas" }).catch(() => 0n), // not in the first deployment
   ]);
   const units = BigInt(Math.ceil(gasUnits(r, Number(storageGas)) * MARGIN));
-  return (await usdOf(client, { symbol: "ETH", address: ZERO, decimals: 18, native: true }, units * gas)) ?? 0;
+  return (await usdOf(client, { symbol: NATIVE, address: ZERO, decimals: 18, native: true }, units * gas)) ?? 0;
 }
 
 /** The limit to sign when the owner did not choose one: room for gas to rise 10x from today (an exit should still happen
@@ -201,7 +202,7 @@ export async function parkFor(client: PublicClient, home: Pool, r: Rules): Promi
   const w = Math.max(s, ticksForPct(r.plan.parkWidthPct ?? 0.5));
   const range: [number, number] = [Math.max(minUsable(s), floorTo(tick - w, s)), Math.min(maxUsable(s), floorTo(tick + w, s) + s)];
   // about a thousandth of a dollar of each, and never a liquidity of zero
-  const tiny = (t: Token) => 10 ** Math.max(0, t.decimals - 3) / (/^(WETH|ETH|WBTC)$/.test(t.symbol) ? 1000 : 1);
+  const tiny = (t: Token) => 10 ** Math.max(0, t.decimals - 3) / (/^(WETH|ETH|WBTC|BTCB|BNB)$/.test(t.symbol) ? 1000 : 1);
   const L = Math.min(liquidityFor(sp, range[0], range[1], tiny(away.token0), true), liquidityFor(sp, range[0], range[1], tiny(away.token1), false));
   return { pool: away, range, liquidity: BigInt(Math.max(1000, Math.floor(L))), max0: BigInt(Math.ceil(tiny(away.token0) * 1.1)) + 10n, max1: BigInt(Math.ceil(tiny(away.token1) * 1.1)) + 10n };
 }
@@ -412,7 +413,7 @@ export async function openAsks(client: PublicClient, o: OpenInput & { have0: big
   const { owner, pool, mix, rules } = o;
   const asked = (steps: Step[]): Ask[] => steps.map(({ label, why, first }) => ({ label, why: why ?? "", first }));
   const park = rules ? await parkFor(client, pool, rules) : null;
-  if (!mix.swap) {
+  if (!mix.swap || !HAS_ROUTER) {
     const { details } = await permit2Needs(client, owner, tokensNeeded(park ? [{ pool, ...mix }, park] : [{ pool, ...mix }]));
     // a transaction that carries ETH cannot also approve the new NFTs: those are signed for
     const nfts = rules && (pool.token0.native || park?.pool.token0.native) ? (park ? 2 : 1) : 0;

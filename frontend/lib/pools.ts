@@ -1,4 +1,4 @@
-import { DEPLOYMENT as deployment } from "./chain";
+import { CHAIN_ID, DEPLOYMENT as deployment, NATIVE } from "./chain";
 
 export const CORE = deployment.core as {
   autopilot: `0x${string}`;
@@ -10,6 +10,14 @@ export const CORE = deployment.core as {
   permit2: `0x${string}`;
   swapRouter: `0x${string}`;
   faucet: `0x${string}`;
+  // BNB Chain only: Uniswap's quoter as we deployed it, and the private loans, plans and orders (lib/private)
+  quoter?: `0x${string}`;
+  testVenus?: `0x${string}`;
+  loanDesks?: `0x${string}`;
+  sealedHealth?: `0x${string}`;
+  sealedPlans?: `0x${string}`;
+  hiddenOrders?: `0x${string}`;
+  privateLens?: `0x${string}`;
   deployBlock: number;
 };
 
@@ -19,7 +27,8 @@ export const ZERO = "0x0000000000000000000000000000000000000000" as const;
 
 export type Token = { symbol: string; address: `0x${string}`; decimals: number; native?: boolean };
 
-const DECIMALS: Record<string, number> = { WETH: 18, WBTC: 8, USDC: 6, USDT: 6, DAI: 18, LINK: 18 };
+// on BNB Chain every one of these has 18 decimals, the dollar coins too
+const DECIMALS: Record<string, number> = CHAIN_ID === 97 ? {} : { WETH: 18, WBTC: 8, USDC: 6, USDT: 6, DAI: 18, LINK: 18 };
 
 export const TOKENS: Token[] = [
   ...Object.entries(deployment.tokens as Record<string, string>).map(([symbol, address]) => ({
@@ -27,13 +36,13 @@ export const TOKENS: Token[] = [
     address: address as `0x${string}`,
     decimals: DECIMALS[symbol] ?? 18,
   })),
-  { symbol: "ETH", address: ZERO, decimals: 18, native: true },
+  { symbol: NATIVE, address: ZERO, decimals: 18, native: true },
 ];
 
 export const tokenByAddress = (a: string) => TOKENS.find((t) => t.address.toLowerCase() === a.toLowerCase())!; // every token with a Chainlink price on our list
 
 /** The token people think in: prices are shown as "1 base = x quote". Earlier in this list = better quote. */
-const QUOTE_RANK = ["USDC", "USDT", "DAI", "WETH", "ETH", "WBTC", "LINK"];
+const QUOTE_RANK = ["USDC", "USDT", "DAI", "WETH", "ETH", "WBTC", "BTCB", "BNB", "LINK"];
 
 export type Pool = {
   name: string;

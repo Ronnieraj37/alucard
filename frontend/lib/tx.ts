@@ -7,7 +7,7 @@ import { encodeFunctionData } from "viem";
 import { useAccount, useBalance, useConfig, usePublicClient, useReadContract, useSendTransaction, useSwitchChain } from "wagmi";
 import { getCapabilities, sendCalls, waitForCallsStatus } from "wagmi/actions";
 import { type Ask, type Step } from "./autopilot";
-import { CHAIN, CHAIN_ID, GAS_FAUCETS } from "./chain";
+import { CHAIN, CHAIN_ID, GAS_FAUCETS, NATIVE } from "./chain";
 import { errorName, firstLine } from "./errors";
 import { faucetAbi, testTokenAbi } from "./generated/abis";
 import { HUMAN_ERRORS } from "./human";
@@ -149,7 +149,7 @@ export function useTx() {
       setState({ busy: false, message: null, error: msg, hash: null });
       // a failure on-chain already has its own notice, and a list shows the reason under itself; any other refusal gets one here
       const told = e instanceof Error && (e.message.endsWith("failed on-chain") || [CANCELLED, REPLACED, SENT_NOT_CONFIRMED].includes(e.message));
-      if (!listed.current && !told) toast({ tone: "error", title: "Not sent", body: msg, link: msg === NO_ETH ? { href: GAS_FAUCETS[CHAIN_ID], label: "Where to get free test ETH" } : undefined });
+      if (!listed.current && !told) toast({ tone: "error", title: "Not sent", body: msg, link: msg === NO_ETH ? { href: GAS_FAUCETS[CHAIN_ID], label: `Where to get free test ${NATIVE}` } : undefined });
       return false;
     } finally {
       listed.current = null;
@@ -158,12 +158,12 @@ export function useTx() {
   }, [address, chainId, queries, switchChainAsync]);
 
   /** Test tokens: one transaction, the faucet contract mints every one of them to the caller. */
-  const faucet = () => run(() => sendStep({ label: "Get test tokens", call: { to: CORE.faucet, data: encodeFunctionData({ abi: faucetAbi, functionName: "drip" }), value: 0n } }), "Added 100 tWETH, 5 tWBTC, 500k tUSDC/tUSDT/tDAI, 20k tLINK");
+  const faucet = () => run(() => sendStep({ label: "Get test tokens", call: { to: CORE.faucet, data: encodeFunctionData({ abi: faucetAbi, functionName: "drip" }), value: 0n } }), CHAIN_ID === 97 ? "Added 100k tUSDT, 100k tUSDC and 2 tBTCB" : "Added 100 tWETH, 5 tWBTC, 500k tUSDC/tUSDT/tDAI, 20k tLINK");
 
   return { state, sendStep, sendBatch, canBatch, plan, signing, say, run, faucet };
 }
 
-const NO_ETH = `There is not enough ${CHAIN.name} ETH in your wallet. You need a little for the network fee. It is free.`;
+const NO_ETH = `There is not enough ${CHAIN.name} ${NATIVE} in your wallet. You need a little for the network fee. It is free.`;
 
 /** Turn wallet and revert errors into one short sentence. */
 export function explain(e: unknown): string {

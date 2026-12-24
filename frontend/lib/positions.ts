@@ -69,6 +69,13 @@ const SELECTOR = Object.fromEntries(autopilotAbi.filter((x) => x.type === "error
 /** Every position NFT this wallet was ever sent (`loadPosition` checks who holds it now). */
 export async function receivedIds(client: PublicClient, owner: `0x${string}`): Promise<bigint[]> {
   const rpc = rpcUrl();
+  // our own, young PositionManager: asking who owns each number is quicker than reading its history
+  if (CHAIN_ID === 97) {
+    const next = await client.readContract({ ...posm, functionName: "nextTokenId" });
+    const all = Array.from({ length: Number(next) - 1 }, (_, i) => BigInt(i + 1)).slice(-3_000);
+    const owners = await client.multicall({ contracts: all.map((id) => ({ ...posm, functionName: "ownerOf" as const, args: [id] as const })) });
+    return unique(all.filter((_, i) => String(owners[i].result).toLowerCase() === owner.toLowerCase()));
+  }
   const event = positionManagerAbi.find((x) => x.type === "event" && x.name === "Transfer")!;
   if (/^http:\/\/(localhost|127\.0\.0\.1)/.test(rpc)) {
     const logs = await client.getLogs({ address: CORE.positionManager, event, args: { to: owner }, fromBlock: BigInt(CORE.deployBlock) } as never);

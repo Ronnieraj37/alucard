@@ -3,7 +3,7 @@
 // SYNC_DIR=deployments/fork npm run sync: use a rehearsal on a local fork instead.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createPublicClient, http, zeroAddress } from "viem";
-import { sepolia, unichainSepolia } from "viem/chains";
+import { bscTestnet, sepolia, unichainSepolia } from "viem/chains";
 
 const root = new URL("../../", import.meta.url);
 const read = (p) => JSON.parse(readFileSync(new URL(p, root), "utf8"));
@@ -11,10 +11,15 @@ const read = (p) => JSON.parse(readFileSync(new URL(p, root), "utf8"));
 const NETS = [
   { name: "sepolia", chainId: 11155111, chain: sepolia },
   { name: "unichain-sepolia", chainId: 1301, chain: unichainSepolia },
+  { name: "bnb-testnet", chainId: 97, chain: bscTestnet },
 ];
 const dir = process.env.SYNC_DIR ?? "deployments";
-const chains = {};
+const only = process.env.SYNC_ONLY; // a rehearsal of one chain: the others keep their last sync
+const chains = only ? { ...JSON.parse(readFileSync(new URL("../lib/generated/deployment.json", import.meta.url), "utf8")).chains } : {};
+// a rehearsal writes its own token files too, where the script deploys the tokens
+const side = (n, what) => read(existsSync(new URL(`${dir}/${n}-${what}.json`, root)) ? `${dir}/${n}-${what}.json` : `deployments/${n}-${what}.json`);
 for (const n of NETS) {
+  if (only && n.name !== only) continue;
   const file = `${dir}/${n.name}-v2.json`;
   if (!existsSync(new URL(file, root))) continue;
   const { pools, chainId, ...core } = read(file);
@@ -28,9 +33,9 @@ for (const n of NETS) {
     const same = (k) => String(key[k]).toLowerCase() === String(p[k] ?? zeroAddress).toLowerCase();
     if (!["currency0", "currency1", "fee", "tickSpacing", "hooks"].every(same)) throw new Error(`${file}: ${name} is not pool ${p.poolIndex} on the chain: write the number poolIndexOf gives`);
   }
-  const { faucet } = read(`deployments/${n.name}-faucet.json`);
+  const { faucet } = side(n.name, "faucet");
   const listed = new Set(Object.values(pools).flatMap((p) => [p.currency0, p.currency1]));
-  const tokens = Object.fromEntries(Object.entries(read(`deployments/${n.name}-tokens.json`)).filter(([, a]) => listed.has(a)));
+  const tokens = Object.fromEntries(Object.entries(side(n.name, "tokens")).filter(([, a]) => listed.has(a)));
   chains[n.chainId] = { chainId, name: n.name, core: { ...core, faucet }, tokens, pools };
 }
 if (!Object.keys(chains).length) throw new Error(`no ${dir}/<chain>-v2.json: deploy first (script/Deploy.s.sol)`);
@@ -54,6 +59,9 @@ const out = [
   `export const ruleBookAbi = ${JSON.stringify(abi("RuleBook"))} as const;`,
   `export const pricesAbi = ${JSON.stringify(abi("Prices"))} as const;`,
   `export const scannerAbi = ${JSON.stringify(abi("Scanner"))} as const;`,
+  ...["LoanDesk", "LoanDesks", "SealedHealth", "SealedPlans", "HiddenOrders", "PrivateLens"].map(
+    (n) => `export const ${n[0].toLowerCase() + n.slice(1)}Abi = ${JSON.stringify(abi(n))} as const;`,
+  ),
   `export const testTokenAbi = ${JSON.stringify(abi("TestToken"))} as const;`,
   `export const routerAbi = ${JSON.stringify(router)} as const;`,
   `export const faucetAbi = ${JSON.stringify(abi("TestFaucet"))} as const;`,

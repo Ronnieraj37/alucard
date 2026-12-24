@@ -2,9 +2,9 @@
 
 // Opening a position, start to end: one confirmation where the wallet can batch, otherwise as few as Uniswap allows.
 import { useCallback } from "react";
-import { type Log, type PublicClient, parseEventLogs } from "viem";
+import { type Log, type PublicClient, erc20Abi, parseEventLogs } from "viem";
 import { useAccount, usePublicClient, useSignTypedData } from "wagmi";
-import { positionManagerAbi } from "./abis-extra";
+import { HAS_ROUTER, positionManagerAbi } from "./abis-extra";
 import { ASK, type Sign, attachCalls, beforeOpen, openAsks, openCalls, remix, runCostNow, suggestMaxCost, swapOpenCall, swapOpenNeeds } from "./autopilot";
 import { CHAIN_ID } from "./chain";
 import { planMix } from "./mix";
@@ -85,7 +85,7 @@ export function useOpenPosition(tx: ReturnType<typeof useTx>) {
         return mintedId(receipts.flatMap((r) => r.logs as unknown as Log[]), owner);
       }
 
-      if (mix.swap) {
+      if (mix.swap && HAS_ROUTER) {
         for (const s of (await swapOpenNeeds(client, owner, pool, o.have0, o.have1)).steps) await tx.sendStep(s);
         const { logs } = await tx.sendStep(await swapOpenCall(client, input, await deadline(client), sign));
         const id = mintedId(logs, owner);
@@ -96,7 +96,15 @@ export function useOpenPosition(tx: ReturnType<typeof useTx>) {
         return id;
       }
 
+      const held = (t: Pool["token0"]) => (t.native ? client.getBalance({ address: owner }) : client.readContract({ address: t.address, abi: erc20Abi, functionName: "balanceOf", args: [owner] }));
+      const before = mix.swap ? await Promise.all([held(pool.token0), held(pool.token1)]) : null;
       for (const s of await beforeOpen(client, input, await deadline(client))) await tx.sendStep(s);
+      if (before) {
+        // the swap was a transaction of its own: open with what it gave (the coin that pays for gas: with what was planned)
+        const now = await Promise.all([held(pool.token0), held(pool.token1)]);
+        const got = (i: 0 | 1, had: bigint, planned: bigint, native?: boolean) => (native ? planned : had + now[i] - before[i]);
+        input.mix = await remix(client, pool, range, got(0, o.have0, mix.max0, pool.token0.native), got(1, o.have1, mix.max1, pool.token1.native));
+      }
       const logs: Log[] = [];
       for (const s of await openCalls(client, input, await deadline(client), sign)) logs.push(...(await tx.sendStep(s)).logs);
       return mintedId(logs, owner);

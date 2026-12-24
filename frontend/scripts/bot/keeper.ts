@@ -21,12 +21,12 @@ const TRIES = 3; // reads, before a page is split
 
 type Due = { id: bigint; runLower: boolean; runUpper: boolean; pokeLower: boolean; pokeUpper: boolean };
 
-type Job = { id: bigint; upper: boolean; group: string | null; maxCostUsd: number };
+type Job = { id: bigint; upper: boolean; group: string | null; maxCostUsd: number; owner: string };
 export type Round = { rules: number; due: number; ran: number; pokes: number; earnedUsd: number; spentUsd: number; waits: string[] };
 
 /** Autopilot pays the gas price of the transaction, but never over three times the base fee: the tip stays under the base
  * fee, so a run always pays more than it costs. */
-async function bid(e: Env) {
+export async function bid(e: Env) {
   const base = (await e.client.getBlock()).baseFeePerGas ?? 0n;
   const wanted = await e.client.estimateMaxPriorityFeePerGas().catch(() => base);
   const tip = wanted < base ? wanted : base > 0n ? base : 1n;
@@ -45,7 +45,8 @@ async function retry<T>(read: () => Promise<T>): Promise<T> {
   }
 }
 
-export async function keep(e: Env, log: (l: string) => void = console.log, dry = false): Promise<Round> {
+/** `leave`: owners whose rules someone else runs (loan desks: bot/private.ts, which also uses the money for the loan). */
+export async function keep(e: Env, log: (l: string) => void = console.log, dry = false, leave: ReadonlySet<string> = new Set()): Promise<Round> {
   const { client } = e;
   const pilot = { address: core.autopilot, abi: autopilotAbi } as const;
   const round: Round = { rules: 0, due: 0, ran: 0, pokes: 0, earnedUsd: 0, spentUsd: 0, waits: [] };
@@ -91,7 +92,7 @@ export async function keep(e: Env, log: (l: string) => void = console.log, dry =
       // (a side that only collects fees takes out 0%: the contract checks those against the fees themselves)
       if (side.actions & ACT.REMOVE && side.removeBps > 0) cap = Math.min(cap, (worth * side.removeBps) / 10_000 / 10);
     }
-    return { id, upper, group: exit ? `${rule.pool}:${upper}:${dir}` : null, maxCostUsd: cap };
+    return { id, upper, group: exit ? `${rule.pool}:${upper}:${dir}` : null, maxCostUsd: cap, owner: rule.owner.toLowerCase() };
   };
 
   const jobs: Job[] = [];
@@ -104,7 +105,8 @@ export async function keep(e: Env, log: (l: string) => void = console.log, dry =
       if (!d.runLower && !d.runUpper) continue;
       if (d.runLower && d.runUpper) both.add(d.id);
       try {
-        jobs.push(await plan(d.id, !d.runLower));
+        const job = await plan(d.id, !d.runLower);
+        if (!leave.has(job.owner)) jobs.push(job);
       } catch (err) {
         round.waits.push(`rule #${d.id}: could not be read (${reason(err)})`);
       }
@@ -197,7 +199,8 @@ export async function keep(e: Env, log: (l: string) => void = console.log, dry =
   for (const id of both) {
     if (ran.has(id)) continue;
     try {
-      others.push(await plan(id, true));
+      const job = await plan(id, true);
+      if (!leave.has(job.owner)) others.push(job);
     } catch (err) {
       round.waits.push(`rule #${id}: could not be read (${reason(err)})`);
     }

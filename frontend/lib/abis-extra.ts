@@ -1,13 +1,16 @@
 // Small hand-written ABIs for Uniswap contracts the app calls directly.
 
-import { CHAIN_ID } from "./chain";
+import { CHAIN_ID, DEPLOYMENT } from "./chain";
 
 /** Uniswap v4 Quoter on the active chain (same PoolManager as our pools). Called with eth_call; it is not a view function. */
-export const QUOTER = (CHAIN_ID === 1301 ? "0x56DCD40A3F2d466F48e7F48bDBE5Cc9B92Ae4472" : "0x61b3f2011a92d183c7dbadbda940a7555ccf9227") as `0x${string}`;
+export const QUOTER = (DEPLOYMENT.core.quoter ?? (CHAIN_ID === 1301 ? "0x56DCD40A3F2d466F48e7F48bDBE5Cc9B92Ae4472" : "0x61b3f2011a92d183c7dbadbda940a7555ccf9227")) as `0x${string}`;
 
 /** Uniswap's Universal Router on the active chain (wired to the same PositionManager as ours): it swaps and opens a
  * position in one transaction. */
 export const UNIVERSAL_ROUTER = (CHAIN_ID === 1301 ? "0xf70536B3bcC1bD1a972dc186A2cf84cC6da6Be5D" : "0x3A9D48AB9751398BbFa63ad67599Bb04e4BdF98b") as `0x${string}`;
+
+/** BNB Chain's testnet has none: there a deposit that needs a swap is two transactions. */
+export const HAS_ROUTER = CHAIN_ID !== 97;
 
 export const universalRouterAbi = [
   {
