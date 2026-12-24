@@ -24,6 +24,7 @@ import {RuleBook} from "../../src/RuleBook.sol";
 import {Autopilot} from "../../src/Autopilot.sol";
 import {LoanDesk} from "../../src/loans/LoanDesk.sol";
 import {LoanDesks} from "../../src/loans/LoanDesks.sol";
+import {Keepers} from "../../src/sealed/Keepers.sol";
 import {SealedHealth} from "../../src/sealed/SealedHealth.sol";
 
 /// @notice The whole flow against Uniswap v4, Venus and Chainlink as they are on BNB Chain. Skipped without BNB_RPC:
@@ -135,7 +136,7 @@ contract LoanDeskOnBnbChain is Test {
         g -= gasleft();
         emit log_named_uint("gas of the health condition (may use 200,000)", g);
         assertLt(g, 200_000);
-        SealedHealth guard = new SealedHealth();
+        SealedHealth guard = new SealedHealth(new Keepers());
         g = gasleft();
         guard.isMet(address(pilot), desk.id(), true);
         g -= gasleft();

@@ -16,6 +16,7 @@ import {IRuleBook} from "../interfaces/IRuleBook.sol";
 import {IPrices} from "../interfaces/IPrices.sol";
 import {ReentrancyLock} from "../base/ReentrancyLock.sol";
 import {Steps} from "../libraries/Steps.sol";
+import {Keepers} from "./Keepers.sol";
 import {SealedLevels} from "./SealedLevels.sol";
 
 /// @title HiddenOrders: limit orders whose price nobody can read (testnet work, not audited)
@@ -55,6 +56,7 @@ contract HiddenOrders is IUnlockCallback, ReentrancyLock, ZamaBscConfig {
     event Answered(uint256 indexed id, uint64 at, bool yes);
     event Filled(uint256 indexed id, address indexed owner, uint256 sold, uint256 got, address payTo, uint256 tip);
     event Cancelled(uint256 indexed id);
+    event Shown(uint256 indexed id, uint64 at);
     event Shared(uint256 indexed id, address indexed with);
 
     enum Status {
@@ -83,6 +85,7 @@ contract HiddenOrders is IUnlockCallback, ReentrancyLock, ZamaBscConfig {
     IPrices public immutable prices;
     IPoolManager public immutable poolManager;
     IPositionManager public immutable posm;
+    Keepers public immutable keepers;
 
     uint256 public count;
     mapping(address owner => uint256[]) internal _of;
@@ -90,7 +93,8 @@ contract HiddenOrders is IUnlockCallback, ReentrancyLock, ZamaBscConfig {
     mapping(uint256 id => SealedLevels.Level) internal _levels;
     mapping(uint256 id => mapping(uint64 at => bytes32 handle)) public asked;
 
-    constructor(IRuleBook book_, IPositionManager posm_) {
+    constructor(IRuleBook book_, IPositionManager posm_, Keepers keepers_) {
+        keepers = keepers_;
         (book, prices, posm, poolManager) = (book_, book_.prices(), posm_, posm_.poolManager());
     }
 
@@ -158,12 +162,23 @@ contract HiddenOrders is IUnlockCallback, ReentrancyLock, ZamaBscConfig {
     /// the level. At most the owner's slippage; 0 for a stop order.
     function ask(uint256 id, uint24 room) external returns (uint64 at, bytes32 handle) {
         Order memory o = _order(id);
+        address reader = keepers.readerFor(o.owner, msg.sender);
         if (room > (o.rising == o.zeroForOne ? uint24(o.slippage) * 10 : 0)) revert BadRoom();
         at = _now(o.pool);
         at = o.rising ? at - room : at + room;
         handle = asked[id][at];
         if (handle == 0) asked[id][at] = handle = _levels[id].ask(at, o.rising);
+        SealedLevels.show(handle, reader);
         emit Asked(id, at, handle);
+    }
+
+    /// @notice Make an answer public that only its asker can read, so that it can be proven. Whoever may ask, may.
+    function show(uint256 id, uint64 at) external {
+        keepers.readerFor(_order(id).owner, msg.sender);
+        bytes32 handle = asked[id][at];
+        if (handle == 0) revert NotAsked();
+        SealedLevels.show(handle, address(0));
+        emit Shown(id, at);
     }
 
     /// @notice Bring the signed answer back. Harmless to send twice.

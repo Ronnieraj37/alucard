@@ -18,6 +18,7 @@ contract PrivateLens {
     struct Desk {
         address desk;
         address owner;
+        address keeper; // the only one who may ask about its hidden level, besides the owner (0 = anyone)
         uint256 id; // its position (0 = none)
         uint128 liquidity;
         int24 tickLower;
@@ -42,6 +43,7 @@ contract PrivateLens {
     struct OrderView {
         uint256 id;
         address owner;
+        address keeper; // as for a desk
         uint24 pool;
         bool zeroForOne;
         bool rising;
@@ -59,17 +61,18 @@ contract PrivateLens {
 
     struct PlanView {
         uint256 id;
-        address owner;
-        bool priced;
-        uint64 at;
-        bool askLower;
-        bool askUpper;
-        uint64 noLower;
-        uint64 noUpper;
+        address owner; // 0 = its rule is not a hidden one
+        address keeper; // the only one who may ask, besides the owner (0 = anyone)
+        bool priced; // the two sides are known
+        uint256 lowerWord; // the rule's sides, as the Autopilot has them
+        uint256 upperWord;
+        SealedPlans.State lower;
+        SealedPlans.State upper;
     }
 
     function desk(LoanDesk d, SealedHealth guard) public view returns (Desk memory v) {
         (v.desk, v.owner, v.id, v.protectBelow) = (address(d), d.owner(), d.id(), d.protectBelow());
+        v.keeper = guard.keepers().keeperOf(v.owner);
         IAutopilot pilot = d.pilot();
         IPositionManager posm = d.posm();
         v.collateral = d.vStable().balanceOf(address(d)) * d.vStable().exchangeRateStored() / 1e18;
@@ -126,21 +129,22 @@ contract PrivateLens {
 
     /// @notice Rules among `size` of the Autopilot's from `from` that ask SealedPlans; others come back with owner 0.
     function plans(SealedPlans all, uint256 from, uint256 size) external view returns (PlanView[] memory page) {
-        IAutopilot pilot = all.pilot();
-        uint256[] memory ids = pilot.ids(from, size);
+        uint256[] memory ids = all.pilot().ids(from, size);
         page = new PlanView[](ids.length);
         for (uint256 i; i < ids.length; ++i) {
-            page[i].id = ids[i];
-            IAutopilot.Rule memory rule = pilot.ruleOf(ids[i]);
-            if (rule.condition != address(all)) continue;
-            page[i].owner = rule.owner;
-            try all.stateOf(ids[i], false) returns (bytes32, uint64, uint64 no, uint64 at, bool, bool worth) {
-                (page[i].priced, page[i].at, page[i].noLower, page[i].askLower) = (true, at, no, worth);
-            } catch {}
-            try all.stateOf(ids[i], true) returns (bytes32, uint64, uint64 no, uint64, bool, bool worth) {
-                (page[i].noUpper, page[i].askUpper) = (no, worth);
-            } catch {}
+            page[i] = plan(all, ids[i]);
         }
+    }
+
+    function plan(SealedPlans all, uint256 id) public view returns (PlanView memory v) {
+        v.id = id;
+        IAutopilot.Rule memory rule = all.pilot().ruleOf(id);
+        if (rule.condition != address(all)) return v;
+        (v.owner, v.keeper) = (rule.owner, all.keepers().keeperOf(rule.owner));
+        (v.lowerWord, v.upperWord) = (rule.lower, rule.upper);
+        try all.stateOf(id, false) returns (SealedPlans.State memory lower) {
+            (v.lower, v.upper, v.priced) = (lower, all.stateOf(id, true), true);
+        } catch {}
     }
 
     function _desks(address[] memory list, SealedHealth guard) internal view returns (Desk[] memory page) {
@@ -155,6 +159,7 @@ contract PrivateLens {
         HiddenOrders.Status status;
         (v.owner, v.pool, v.zeroForOne, v.rising, v.slippage, v.amount, v.tip, v.expiry, status, v.got) = all.orders(id);
         v.status = uint8(status);
+        v.keeper = all.keepers().keeperOf(v.owner);
         (v.due, v.yesAt, v.noAt, v.market) = all.stateOf(id);
     }
 

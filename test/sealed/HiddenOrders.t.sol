@@ -12,6 +12,7 @@ import {FullMath} from "@uniswap/v4-core/src/libraries/FullMath.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
 import {AutopilotFixture} from "../shared/AutopilotFixture.sol";
+import {Keepers} from "../../src/sealed/Keepers.sol";
 import {HiddenOrders} from "../../src/sealed/HiddenOrders.sol";
 import {SealedLevels} from "../../src/sealed/SealedLevels.sol";
 import {Steps} from "../../src/libraries/Steps.sol";
@@ -20,12 +21,14 @@ import {IRuleBook} from "../../src/interfaces/IRuleBook.sol";
 contract HiddenOrdersTest is AutopilotFixture, TestFhevm {
     int24 constant START = 76_013; // ETH at $2,000
     uint24 constant ROOM = 10;
+    Keepers keepers;
     HiddenOrders orders;
     IERC20 usdt;
 
     function setUp() public override(AutopilotFixture, TestFhevm) {
         AutopilotFixture.setUp();
-        orders = new HiddenOrders(book, positionManager);
+        keepers = new Keepers();
+        orders = new HiddenOrders(book, positionManager, keepers);
         usdt = IERC20(Currency.unwrap(c1));
         vm.prank(alice);
         usdt.approve(address(orders), type(uint256).max);
@@ -300,5 +303,40 @@ contract HiddenOrdersTest is AutopilotFixture, TestFhevm {
 
     function _linkTick() internal view returns (int24 t) {
         (, t) = prices.pairTick(address(0), Currency.unwrap(c1));
+    }
+
+    function test_withAKeeper_nobodyElseLearnsANo() public {
+        uint256 id = _place(true, true, START + 300, 1 ether, 0.001 ether);
+        address keeper = makeAddr("keeper");
+        vm.prank(alice);
+        keepers.choose(keeper);
+        vm.expectRevert(Keepers.NotYourKeeper.selector);
+        orders.ask(id, ROOM);
+        vm.prank(keeper);
+        (uint64 at, bytes32 handle) = orders.ask(id, ROOM);
+        assertFalse(this.readAnswer(handle, "keeper"));
+        vm.expectRevert();
+        this.readPublic(handle);
+        vm.expectRevert(Keepers.NotYourKeeper.selector);
+        orders.show(id, at);
+
+        _go(eth, START + 320);
+        vm.startPrank(keeper);
+        (at, handle) = orders.ask(id, ROOM);
+        vm.expectRevert(HiddenOrders.NotAsked.selector);
+        orders.show(id, at + 1);
+        orders.show(id, at);
+        vm.stopPrank();
+        (bool yes, bytes memory proof) = this.readPublic(handle);
+        assertTrue(yes);
+        orders.proveAndFill(id, at, proof, runner);
+    }
+
+    function readAnswer(bytes32 h, string memory who) external returns (bool) {
+        return decrypt(ebool.wrap(h), address(orders), who);
+    }
+
+    function readPublic(bytes32 h) external returns (bool yes, bytes memory proof) {
+        return decryptPublicWithSignatures(ebool.wrap(h));
     }
 }

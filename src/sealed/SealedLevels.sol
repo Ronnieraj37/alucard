@@ -4,7 +4,7 @@ pragma solidity ^0.8.26;
 import {FHE, ebool, euint64} from "@fhevm/solidity/lib/FHE.sol";
 
 /// @title SealedLevels: one encrypted level, and what the public has learned about it
-/// @notice A question compares the level with a value everyone can see and publishes only the yes/no.
+/// @notice A question compares the level with a value everyone can see and gives only the yes/no.
 ///
 /// Why an answer never goes stale: for a falling level, "yes at 95" also means yes at every value below 95, and "no at 100"
 /// no at every value above 100 (mirrored for a rising one). So two values are enough to remember, and nobody can search for
@@ -32,21 +32,33 @@ library SealedLevels {
         FHE.allow(l.value, with);
     }
 
-    /// @notice Compare with `at` (not 0) and make the answer public. Refused when it already follows from an earlier one.
+    /// @notice Compare with `at` (not 0). Refused when the answer already follows from an earlier one. Nobody can read it
+    /// until `show`.
     function ask(Level storage l, uint64 at, bool rising) internal returns (bytes32) {
         if (euint64.unwrap(l.value) == 0) revert NotSealed();
         // 0 stands for "nothing known": an answer about it could not be kept
         if (at == 0 || met(l, at, rising) || refuted(l, at, rising)) revert AnswerKnown();
         ebool answer = rising ? FHE.le(l.value, at) : FHE.ge(l.value, at);
-        FHE.makePubliclyDecryptable(answer);
+        FHE.allowThis(answer);
         return ebool.unwrap(answer);
     }
 
-    /// @notice Take in an answer signed by Zama's key holders. They may arrive in any order: the one that says the most stays.
-    function learn(Level storage l, uint64 at, bool rising, bytes32 handle, bool yes, bytes calldata proof) internal {
+    /// @notice Let `reader` decrypt an answer, or everyone (0). Only a public answer can be proven to a contract.
+    function show(bytes32 answer, address reader) internal {
+        if (reader == address(0)) FHE.makePubliclyDecryptable(ebool.wrap(answer));
+        else FHE.allow(ebool.wrap(answer), reader);
+    }
+
+    /// @notice Reverts unless Zama's key holders signed `yes` as the answer behind `handle`.
+    function check(bytes32 handle, bool yes, bytes calldata proof) internal {
         bytes32[] memory handles = new bytes32[](1);
         handles[0] = handle;
         FHE.checkSignatures(handles, abi.encode(yes), proof);
+    }
+
+    /// @notice Take in a signed answer. They may arrive in any order: the one that says the most stays.
+    function learn(Level storage l, uint64 at, bool rising, bytes32 handle, bool yes, bytes calldata proof) internal {
+        check(handle, yes, proof);
         if (yes) {
             if (!met(l, at, rising)) l.yesAt = at;
         } else {

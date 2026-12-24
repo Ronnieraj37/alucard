@@ -27,6 +27,7 @@ import {Autopilot} from "../src/Autopilot.sol";
 import {Scanner} from "../src/lens/Scanner.sol";
 import {LoanDesk} from "../src/loans/LoanDesk.sol";
 import {LoanDesks} from "../src/loans/LoanDesks.sol";
+import {Keepers} from "../src/sealed/Keepers.sol";
 import {SealedHealth} from "../src/sealed/SealedHealth.sol";
 import {HiddenOrders} from "../src/sealed/HiddenOrders.sol";
 import {TestToken} from "../src/testnet/TestToken.sol";
@@ -73,6 +74,7 @@ contract DeployBnbTestnet is Script {
         Scanner scanner;
         TestVenus venus;
         LoanDesks desks;
+        Keepers keepers;
         SealedHealth sealedHealth;
         SealedPlans sealedPlans;
         HiddenOrders orders;
@@ -130,9 +132,10 @@ contract DeployBnbTestnet is Script {
                 true
             )
         );
-        d.sealedHealth = new SealedHealth();
-        d.sealedPlans = new SealedPlans(d.pilot);
-        d.orders = new HiddenOrders(d.book, d.positionManager);
+        d.keepers = new Keepers();
+        d.sealedHealth = new SealedHealth(d.keepers);
+        d.sealedPlans = new SealedPlans(d.pilot, d.keepers);
+        d.orders = new HiddenOrders(d.book, d.positionManager, d.keepers);
         d.lens = new PrivateLens();
 
         d.key = _pool(d, address(0), address(d.usdt), 500, 10);
