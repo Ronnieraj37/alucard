@@ -1,0 +1,165 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.26;
+
+import {PositionInfo} from "@uniswap/v4-periphery/src/libraries/PositionInfoLibrary.sol";
+import {IPositionManager} from "@uniswap/v4-periphery/src/interfaces/IPositionManager.sol";
+
+import {IAutopilot} from "../interfaces/IAutopilot.sol";
+import {LoanDesk} from "../loans/LoanDesk.sol";
+import {LoanDesks} from "../loans/LoanDesks.sol";
+import {SealedHealth} from "../sealed/SealedHealth.sol";
+import {SealedPlans} from "../sealed/SealedPlans.sol";
+import {HiddenOrders} from "../sealed/HiddenOrders.sol";
+
+/// @title PrivateLens: loan desks, hidden orders and hidden plans, a page at a time (read-only)
+/// @notice For the app and for keepers: no index and no event history needed. A part that cannot be read now (no fresh
+/// price, say) says so and does not stop the rest.
+contract PrivateLens {
+    struct Desk {
+        address desk;
+        address owner;
+        uint256 id; // its position (0 = none)
+        uint128 liquidity;
+        int24 tickLower;
+        int24 tickUpper;
+        uint256 collateral; // of the stablecoin at Venus
+        uint256 debt; // of the borrowed token
+        uint256 idleStable;
+        uint256 idleBorrowed;
+        bool priced; // the next two are known
+        uint256 health; // 18 decimals, max without a debt
+        uint256 debtUsd; // 8 decimals
+        uint256 venusHealth; // 0 when Venus gives no price now
+        uint256 protectBelow; // the public level
+        bool sealedLevel; // its rule asks SealedHealth
+        uint64 floor;
+        uint64 yesAt;
+        uint64 noAt;
+        bytes4 whyLower; // why a side does not run now (0 = it can); see IAutopilot.whyNot
+        bytes4 whyUpper;
+    }
+
+    struct OrderView {
+        uint256 id;
+        address owner;
+        uint24 pool;
+        bool zeroForOne;
+        bool rising;
+        uint8 slippage;
+        uint128 amount;
+        uint128 tip;
+        uint32 expiry;
+        bool due;
+        uint64 yesAt;
+        uint64 noAt;
+        uint64 market; // what the level is compared with now
+        uint8 status; // 0 open, 1 filled, 2 taken back
+        uint128 got;
+    }
+
+    struct PlanView {
+        uint256 id;
+        address owner;
+        bool priced;
+        uint64 at;
+        bool askLower;
+        bool askUpper;
+        uint64 noLower;
+        uint64 noUpper;
+    }
+
+    function desk(LoanDesk d, SealedHealth guard) public view returns (Desk memory v) {
+        (v.desk, v.owner, v.id, v.protectBelow) = (address(d), d.owner(), d.id(), d.protectBelow());
+        IAutopilot pilot = d.pilot();
+        IPositionManager posm = d.posm();
+        v.collateral = d.vStable().balanceOf(address(d)) * d.vStable().exchangeRateStored() / 1e18;
+        v.debt = d.vDebt().borrowBalanceStored(address(d));
+        v.idleStable = d.stable().balanceOf(address(d));
+        address token = d.borrowed();
+        v.idleBorrowed = token == address(0) ? address(d).balance : _balance(token, address(d));
+        try d.account() returns (uint256, uint256 debtUsd, uint256 health) {
+            (v.priced, v.debtUsd, v.health) = (true, debtUsd, health);
+        } catch {}
+        try d.venusHealth() returns (uint256 h) {
+            v.venusHealth = h;
+        } catch {}
+        if (v.id != 0) {
+            v.liquidity = posm.getPositionLiquidity(v.id);
+            (, PositionInfo info) = posm.getPoolAndPositionInfo(v.id);
+            (v.tickLower, v.tickUpper) = (info.tickLower(), info.tickUpper());
+            (v.whyLower, v.whyUpper) = (pilot.whyNot(v.id, false), pilot.whyNot(v.id, true));
+            v.sealedLevel = pilot.ruleOf(v.id).condition == address(guard);
+        }
+        (, v.yesAt, v.noAt, v.floor,) = guard.guardOf(address(d));
+    }
+
+    function desks(LoanDesks all, SealedHealth guard, uint256 from, uint256 size)
+        external
+        view
+        returns (Desk[] memory)
+    {
+        return _desks(all.desks(from, size), guard);
+    }
+
+    function desksOf(LoanDesks all, SealedHealth guard, address owner) external view returns (Desk[] memory) {
+        return _desks(all.desksOf(owner), guard);
+    }
+
+    /// @notice Orders `from` to `from + size` (ids start at 1), closed ones too.
+    function orders(HiddenOrders all, uint256 from, uint256 size) external view returns (OrderView[] memory page) {
+        if (from == 0) from = 1;
+        uint256 end = from + size <= all.count() + 1 ? from + size : all.count() + 1;
+        if (from >= end) return page;
+        page = new OrderView[](end - from);
+        for (uint256 i = from; i < end; ++i) {
+            page[i - from] = _order(all, i);
+        }
+    }
+
+    function ordersOf(HiddenOrders all, address owner) external view returns (OrderView[] memory page) {
+        uint256[] memory ids = all.ordersOf(owner);
+        page = new OrderView[](ids.length);
+        for (uint256 i; i < ids.length; ++i) {
+            page[i] = _order(all, ids[i]);
+        }
+    }
+
+    /// @notice Rules among `size` of the Autopilot's from `from` that ask SealedPlans; others come back with owner 0.
+    function plans(SealedPlans all, uint256 from, uint256 size) external view returns (PlanView[] memory page) {
+        IAutopilot pilot = all.pilot();
+        uint256[] memory ids = pilot.ids(from, size);
+        page = new PlanView[](ids.length);
+        for (uint256 i; i < ids.length; ++i) {
+            page[i].id = ids[i];
+            IAutopilot.Rule memory rule = pilot.ruleOf(ids[i]);
+            if (rule.condition != address(all)) continue;
+            page[i].owner = rule.owner;
+            try all.stateOf(ids[i], false) returns (bytes32, uint64, uint64 no, uint64 at, bool, bool worth) {
+                (page[i].priced, page[i].at, page[i].noLower, page[i].askLower) = (true, at, no, worth);
+            } catch {}
+            try all.stateOf(ids[i], true) returns (bytes32, uint64, uint64 no, uint64, bool, bool worth) {
+                (page[i].noUpper, page[i].askUpper) = (no, worth);
+            } catch {}
+        }
+    }
+
+    function _desks(address[] memory list, SealedHealth guard) internal view returns (Desk[] memory page) {
+        page = new Desk[](list.length);
+        for (uint256 i; i < list.length; ++i) {
+            page[i] = desk(LoanDesk(payable(list[i])), guard);
+        }
+    }
+
+    function _order(HiddenOrders all, uint256 id) internal view returns (OrderView memory v) {
+        v.id = id;
+        HiddenOrders.Status status;
+        (v.owner, v.pool, v.zeroForOne, v.rising, v.slippage, v.amount, v.tip, v.expiry, status, v.got) = all.orders(id);
+        v.status = uint8(status);
+        (v.due, v.yesAt, v.noAt, v.market) = all.stateOf(id);
+    }
+
+    function _balance(address token, address who) internal view returns (uint256 amount) {
+        (bool ok, bytes memory ret) = token.staticcall(abi.encodeWithSignature("balanceOf(address)", who));
+        if (ok && ret.length == 32) amount = abi.decode(ret, (uint256));
+    }
+}
