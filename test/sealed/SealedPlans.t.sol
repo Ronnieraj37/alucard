@@ -548,6 +548,38 @@ contract SealedPlansTest is AutopilotFixture, TestFhevm {
         assertGt(_liq(id), 0);
     }
 
+    /// @dev Parked in another pool: the fees counted are those earned there.
+    function test_whileParked_theFeesAreThoseOfTheOtherPosition() public {
+        uint256 park = _parkNft(alice, other, -20, 20);
+        IAutopilot.Config memory c = _config(_external(_moveAt(0, false, true, true)), 0);
+        (c.awayLower, c.awayUpper) = (0, _external(_moveAt(1, false, true, false)));
+        (c.legs, c.parkId, c.condition) = (pilot.LEGS_PARK(), park, address(plans));
+        uint256 id = _open(alice, home, -600, 600, L, c);
+        uint32[] memory v = _none(56);
+        _on(v, LOWER_A);
+        v[LOWER_A + PRICE] = _lowerAt(-100);
+        _on(v, 28 + UPPER_A);
+        v[28 + UPPER_A + FEES] = 1000; // 0.1%
+        _seal(alice, id, v);
+        _go(home, -110);
+        assertTrue(_answer(id, false));
+        pilot.run(id, false, runner);
+        assertTrue(pilot.planOf(id).away);
+        assertEq(uint32(plans.stateOf(id, true).at >> (32 * FEES)), 0);
+        assertFalse(_answer(id, true));
+        for (uint256 i; i < 150; ++i) {
+            _push(other, 5);
+            _push(other, -5);
+        }
+        _push(other, 0);
+        _wait(5 minutes);
+        (bool ok, uint256 bps) = book.feeBps(address(positionManager), park, pilot.ruleOf(id).pool, -20, 20);
+        uint256 seen = uint32(plans.stateOf(id, true).at >> (32 * FEES));
+        assertTrue(ok && bps > 10);
+        assertEq(seen / 100, bps);
+        assertTrue(_answer(id, true));
+    }
+
     /// @dev An encrypted level that was never set counts as 0 in Zama's library, which every meter reaches.
     function test_aLegWithoutLevels_isNeverDue() public {
         uint256 id = _moving(28);
@@ -678,6 +710,10 @@ contract SealedPlansTest is AutopilotFixture, TestFhevm {
         assertTrue(_due(id, false));
         plans.prove(id, false, deep, true, p1); // about a price that is not there now
         assertTrue(_due(id, false));
+        _go(home, 60); // for a moment neither holds ...
+        _go(home, -299);
+        plans.prove(id, false, deep, true, p1);
+        assertEq(plans.stateOf(id, false).yes, now_, "one that holds is never replaced");
     }
 
     function test_aPushedPool_stillWaits() public {

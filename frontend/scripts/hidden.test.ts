@@ -131,9 +131,18 @@ test("what cannot be hidden is said, not dropped", () => {
     { actions: [{ kind: "withdraw", pct: 25 }], repeat: true, stepPct: 5 },
     { holdMinutes: 30 },
     { trigger: { kind: "timer", hours: 0.5 }, actions: [{ kind: "readd" }], repeat: true },
+    { trigger: { kind: "fees", feesPct: 1 }, trigger2: { kind: "timer", hours: 0.5 }, combine: "and", actions: [{ kind: "readd" }], repeat: true },
   ];
   for (const x of bad) {
     assert.equal(hideProblems(p, one(x)).length, 1, JSON.stringify(x));
     assert.throws(() => hide(p, one(x), [-600, 600], PLANS));
   }
+});
+
+test("a condition that is used never becomes one that is not", () => {
+  const p = POOLS[0];
+  const tiny: Rules = { down: { trigger: { kind: "fees", feesPct: 0.00001 }, actions: [{ kind: "withdraw", pct: 100 }], repeat: false }, up: emptyLane() };
+  const { shell, levels } = hide(p, tiny, [-600, 600], PLANS);
+  assert.ok([0, 7, 14, 21].some((g) => Number(levels[g]) !== NEVER && levels.slice(g, g + 7).some((x) => x > 0n)));
+  assert.throws(() => unhide(p, { ...shell, plan: { where: "wait", back: { down: emptyLane(), up: emptyLane() } } }, levels)); // half of a plan is not one
 });

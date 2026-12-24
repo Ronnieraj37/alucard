@@ -252,7 +252,7 @@ contract HiddenOrders is IUnlockCallback, ReentrancyLock, ZamaBscConfig {
         uint256 part = _upTo(o, due) - _upTo(o, o.filled);
         // as a difference of totals: in however many fills, the tip adds up to the same
         uint256 tip = uint256(o.tip) * due / PARTS - uint256(o.tip) * o.filled / PARTS;
-        if (part == tip) revert NotMet(); // a share too small to trade
+        if (part <= tip) revert NotMet(); // a share too small to trade
         orders[id].filled = due;
         if (due == PARTS) orders[id].status = Status.Filled;
         Ladder storage s = _steps[id];

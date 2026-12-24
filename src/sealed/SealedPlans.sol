@@ -182,9 +182,11 @@ contract SealedPlans is IAlucardCondition, ReentrancyLock, ZamaBscConfig {
         SealedLevels.check(handle, yes, proof);
         SealedSide storage s = _sides[c.plan][c.side];
         if (yes) {
-            // of two that do not include each other, one that holds now stays: nobody can push out a yes that is of use
-            if (s.yes == 0 || _covers(s.yes, at) || !_covers(_meters(c, _notedNow(s, c)), s.yes)) s.yes = at;
-        } else {
+            // one that asks less replaces one that asks more; of two that do not include each other, one of use now replaces
+            // one that is not. So nobody can push out a yes, not even while the price is away from it
+            uint256 market = _meters(c, _notedNow(s, c));
+            if (s.yes == 0 || _covers(s.yes, at) || (_covers(market, at) && !_covers(market, s.yes))) s.yes = at;
+        } else if (s.no == 0 || !_covers(s.no, at)) {
             s.no = at;
         }
         emit Answered(id, upper, at, yes);

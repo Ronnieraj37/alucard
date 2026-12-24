@@ -156,7 +156,7 @@ export class PrivateKeeper {
 
         const h = Number(d.health) / 1e18;
         const { ask, quiet } = this.#may(d.owner, d.keeper);
-        const level = `${name}, level ${d.round}`; // what is known of an older one says nothing about this
+        const level = `${d.desk.toLowerCase()}, level ${d.round}`; // what is known of an older one says nothing about this
         if (ask && d.sealedLevel && d.priced && d.id !== 0n && h < 18 && d.health > d.floor && (d.yesAt === 0n || d.health > d.yesAt) && this.#worth(level, d.health, d.noAt, false, HEALTH_STEP)) {
           const upper = d.whyUpper !== SIDE_OFF; // the side that watches the loan
           await this.#ask(r, dry, level, `${name}: is it at its hidden level?`, PRIVATE!.health, sealedHealthAbi, [d.desk], false, quiet, (at) => ({

@@ -13,7 +13,7 @@ import { PARTS, PRIVATE, type Order, roomFor } from "./private";
 import { type useTx } from "./tx";
 import { type Answer, answer, peek } from "./zama";
 
-export type Target = { kind: "desk"; desk: Hex; upper: boolean } | { kind: "plan"; id: bigint; upper: boolean } | { kind: "order"; order: Order };
+export type Target = { kind: "desk"; desk: Hex; upper: boolean; round: number } | { kind: "plan"; id: bigint; upper: boolean; plan: bigint } | { kind: "order"; order: Order };
 
 const PATIENCE = 120_000;
 /** How far behind the market a plan is asked, in ticks (0.1%): what the price may come back while the answer is on its way. */
@@ -23,7 +23,8 @@ export const NO_ANSWER = "Zama has not answered yet. The question stays open: tr
 // a question that was asked and not answered yet, so that trying again does not ask (and pay) twice
 type Open = { at: string; handle: Hex; when: number; shown?: boolean };
 const KEY = "alucard.asked";
-const keyOf = (t: Target) => `${PRIVATE!.lens}:${t.kind}:${t.kind === "desk" ? t.desk : t.kind === "plan" ? `${t.id}:${t.upper}` : t.order.id}`;
+// with the version of what is hidden: an answer about older numbers says nothing about new ones
+const keyOf = (t: Target) => `${PRIVATE!.lens}:${t.kind}:${t.kind === "desk" ? `${t.desk}:${t.round}` : t.kind === "plan" ? `${t.plan}:${t.upper}` : t.order.id}`;
 const read = (): Record<string, Open> => {
   try {
     return JSON.parse(localStorage.getItem(KEY) ?? "{}");
@@ -94,6 +95,7 @@ export async function checkNow(tx: ReturnType<typeof useTx>, client: PublicClien
   const yes = positive(t, a.value);
   const said = t.kind === "order" ? Number(a.value) : a.value === 1n;
   const bring = () => tx.sendStep({ label: "Bring the answer back", why: "Signed by Zama's key holders.", call: call("prove", [...id, at, said, a.proof]) });
+  let moved = false;
   try {
     if (yes && t.kind === "order") await tx.sendStep({ label: "Fill the order", why: "", call: call("proveAndFill", [...id, at, said, a.proof, me]) });
     else if (yes && t.kind === "desk") await tx.sendStep({ label: "Protect the loan", why: "", call: call("proveAndProtect", [...id, at, a.proof, t.upper, me]) });
@@ -106,6 +108,7 @@ export async function checkNow(tx: ReturnType<typeof useTx>, client: PublicClien
         note(t, null);
         if (rate) return await checkNow(tx, client, wallet, t, quiet, false);
         await bring();
+        moved = true;
       }
     } else await bring();
   } catch (e) {
@@ -113,5 +116,6 @@ export async function checkNow(tx: ReturnType<typeof useTx>, client: PublicClien
     throw e;
   }
   note(t, null);
+  if (moved) throw new Error("Its conditions were met, but the market moved before it could run. It runs once they are met again.");
   return yes;
 }

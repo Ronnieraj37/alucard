@@ -52,7 +52,7 @@ export function HiddenPlan({ p, mine, onEdit }: { p: Position; mine: boolean; on
       let answered = false;
       for (const upper of [false, true]) {
         try {
-          const yes = await checkNow(tx, client, wallet!, { kind: "plan", id: p.id, upper }, !!keeper);
+          const yes = await checkNow(tx, client, wallet!, { kind: "plan", id: p.id, upper, plan: state!.plan }, !!keeper);
           answered = true;
           if (yes) return;
         } catch (e) {
@@ -109,7 +109,7 @@ export function HiddenPlan({ p, mine, onEdit }: { p: Position; mine: boolean; on
               </button>
             )}
             <Share what="your conditions" step={(to) => shareStep.plan(p.id, to)} />
-            <button className="btn btn-light !py-1.5" disabled={!wallet || tx.state.busy} onClick={check} title={keeper ? "Only you can read the answer." : "Anyone can ask. Only the yes or no becomes public."}>
+            <button className="btn btn-light !py-1.5" disabled={!wallet || !state || tx.state.busy} onClick={check} title={keeper ? "Only you can read the answer." : "Anyone can ask. Only the yes or no becomes public."}>
               Check it now
             </button>
           </>

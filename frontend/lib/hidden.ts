@@ -36,7 +36,7 @@ export function hideProblems(p: Pool, r: Rules): string[] {
       if (t.kind === "card") out.add("Your own condition contract is public. Remove it to hide this plan.");
       if (t.kind === "otherPool" || (t.poolIndex && t.poolIndex !== p.index)) out.add("Only this pair's price can be hidden, not a price in another pool.");
       if (away && t.kind === "leave") out.add("While the money is elsewhere, “leaves its range” cannot be hidden.");
-      if (l.repeat && !has(l, "move") && t.kind === "timer" && !(l.trigger2 && l.combine !== "or") && (t.hours ?? 0) < LEAST_HOURS) out.add("A hidden plan repeats at most once an hour: use a longer timer.");
+      if (l.repeat && !has(l, "move") && t.kind === "timer" && (t.hours ?? 0) < LEAST_HOURS) out.add("A hidden plan repeats at most once an hour: use a longer timer.");
     }
     const steps = l.repeat && !has(l, "move") && !has(l, "follow") && ts.some((t) => t.kind === "price" || t.kind === "chainlink");
     if (steps) out.add("A price level that moves after each run cannot be hidden. Turn repeat off, or use another condition.");
@@ -83,7 +83,7 @@ function levelsFor(p: Pool, t: Trigger, upper: boolean, holdMinutes?: number): [
       return [[TRAIL, upper ? ticks : ticks + 1]];
     }
     case "fees":
-      return [[FEES, Math.round((t.feesPct ?? 1) * 10_000)]];
+      return [[FEES, Math.max(1, Math.round((t.feesPct ?? 1) * 10_000))]]; // never 0: that is a condition not used
     case "apr":
       return [[SLOW, SLOW_TOP - Math.round((t.aprPct ?? 5) * 100) + 1]];
     case "timer":
@@ -156,6 +156,7 @@ function laneOf(p: Pool, shell: Lane, v: number[], upper: boolean): Lane {
 /** A plan as its owner made it, from the shell on the chain and the levels they decrypted. */
 export function unhide(p: Pool, shell: Rules, levels: bigint[]): Rules {
   const n = levels.map(Number);
+  if (n.length !== (shell.plan ? 56 : 28)) throw new Error("These are not the levels of this plan.");
   const leg = (s: Lanes, own: Pool, from: number): Lanes => {
     const low = lowerLane(s, own, p);
     const high: LaneId = low === "down" ? "up" : "down";
@@ -163,7 +164,7 @@ export function unhide(p: Pool, shell: Rules, levels: bigint[]): Rules {
     return { [low]: laneOf(p, s[low], side(0), false), [high]: laneOf(p, s[high], side(1), true) } as Lanes;
   };
   const out: Rules = { ...leg(shell, p, 0), hidden: true };
-  if (shell.plan && n.length === 56) out.plan = { ...shell.plan, back: leg(shell.plan.back, legPools(p, shell.plan).away, 28) };
+  if (shell.plan) out.plan = { ...shell.plan, back: leg(shell.plan.back, legPools(p, shell.plan).away, 28) };
   return out;
 }
 

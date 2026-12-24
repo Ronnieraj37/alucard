@@ -52,6 +52,7 @@ export type Desk = {
   hidden: boolean; // its rule asks for the hidden level
   floor: number; // the public level under the hidden one
   keeper: `0x${string}` | null; // the only one who may ask, besides the owner
+  round: number; // counts new hidden levels
   yesAt: number; // what the answers so far have told
   noAt: number;
   down: Why;
@@ -86,6 +87,7 @@ export function deskOf(d: RawDesk): Desk {
     hidden: d.sealedLevel,
     floor: Number(d.floor) / 1e18,
     keeper: /^0x0{40}$/.test(d.keeper) ? null : d.keeper,
+    round: Number(d.round),
     yesAt: Number(d.yesAt) / 1e18,
     noAt: Number(d.noAt) / 1e18,
     down: why(d.whyLower),
@@ -210,7 +212,7 @@ export const priceOfTick = (pool: Pool, level: number) => priceAtTick(pool, leve
 // ------------------------------------------------------------------ hidden plans
 
 export type SideState = { at: bigint; yes: bigint; no: bigint; due: boolean; follows: boolean };
-export type PlanState = { owner: `0x${string}`; keeper: `0x${string}`; priced: boolean; lower: SideState; upper: SideState };
+export type PlanState = { owner: `0x${string}`; keeper: `0x${string}`; plan: bigint; priced: boolean; lower: SideState; upper: SideState };
 
 /** What everyone can read of a position's hidden plan. */
 export const readPlan = (client: PublicClient, id: bigint): Promise<PlanState> =>
