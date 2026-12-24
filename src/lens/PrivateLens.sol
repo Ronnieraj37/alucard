@@ -58,7 +58,7 @@ contract PrivateLens {
         uint32 noneAt; // the last price that added nothing
         uint32 market; // what the steps are compared with now
         uint8 status; // 0 open, 1 filled, 2 taken back
-        uint128 got;
+        uint256 got;
     }
 
     struct PlanView {

@@ -16,19 +16,20 @@ import { KEEPER_LOOKS, KEEPER_MARGIN_PCT } from "@/lib/facts";
 import { useReturning } from "@/lib/returning";
 import { fillOrder, protectDesk } from "@/lib/desk";
 import { type RawOrder, PRIVATE, orderOf } from "@/lib/private";
-import { hiddenOrdersAbi, loanDesksAbi, privateLensAbi } from "@/lib/generated/abis";
+import { hiddenOrdersAbi, loanDesksAbi, privateLensAbi, sealedPlansAbi } from "@/lib/generated/abis";
 import { type Step } from "@/lib/autopilot";
 
 type Item = { id: bigint; upper: boolean; text: string; label: string };
 const call = (functionName: string, args: readonly unknown[]) => ({ to: CORE.autopilot, data: encodeFunctionData({ abi: autopilotAbi as Abi, functionName, args }), value: 0n });
 
 type PrivateItem = { key: string; title: string; text: string; step: (me: `0x${string}`) => Step };
-/** Loans whose protection is due, and hidden orders whose price is known to be reached. */
+/** Loans whose protection is due, hidden orders that can trade, and hidden plans that only run through their own contract. */
 async function privateDue(client: PublicClient): Promise<{ items: PrivateItem[]; desks: Set<string>; watched: number }> {
   if (!PRIVATE) return { items: [], desks: new Set(), watched: 0 };
-  const [nDesks, nOrders] = await Promise.all([
+  const [nDesks, nOrders, nRules] = await Promise.all([
     client.readContract({ address: PRIVATE.desks, abi: loanDesksAbi, functionName: "count" }),
     client.readContract({ address: PRIVATE.orders, abi: hiddenOrdersAbi, functionName: "count" }),
+    client.readContract({ address: CORE.autopilot, abi: autopilotAbi, functionName: "count" }),
   ]);
   const items: PrivateItem[] = [];
   const desks = new Set<string>();
@@ -45,7 +46,15 @@ async function privateDue(client: PublicClient): Promise<{ items: PrivateItem[];
       const x = orderOf(o as RawOrder);
       if (x?.status !== "open") continue;
       watched++;
-      if (x.due) items.push({ key: `o${o.id}`, title: `Hidden order #${o.id}`, text: `${x.sell.symbol} to ${x.buy.symbol}: its price is reached`, step: (me) => fillOrder(o.id, me) });
+      if (x.due) items.push({ key: `o${o.id}`, title: `Hidden order #${o.id}`, text: `${x.sell.symbol} to ${x.buy.symbol}: ${Math.round(x.due * 100)}% of its deposit is due`, step: (me) => fillOrder(o.id, me) });
+    }
+  for (let i = 0n; i < nRules; i += 50n)
+    for (const p of await client.readContract({ address: PRIVATE.lens, abi: privateLensAbi, functionName: "plans", args: [PRIVATE.plans, i, 50n] })) {
+      // the others are ordinary rules once their condition is known to be true: the list above has them
+      const upper = p.upper.due && p.upper.follows;
+      if (!upper && !(p.lower.due && p.lower.follows)) continue;
+      const call = (me: `0x${string}`) => ({ to: PRIVATE!.plans, data: encodeFunctionData({ abi: sealedPlansAbi, functionName: "run", args: [p.id, upper, me] }), value: 0n });
+      items.push({ key: `p${p.id}`, title: `Position #${p.id}`, text: "Its hidden conditions are met: open the next range", step: (me) => ({ label: "Run the plan", call: call(me) }) });
     }
   return { items, desks, watched };
 }

@@ -26,7 +26,7 @@ export const HUMAN_ERRORS: Record<string, string> = {
   PoolNotAllowed: "This pool uses a hook that rules do not support yet.",
   TokenNotAllowed: "One of this pool's tokens has no Chainlink price on our list yet.",
   AlreadySubscribed: "Another app already follows this position. Reload and try again.",
-  // loans, hidden exits and hidden orders
+  // loans, hidden plans and hidden orders
   Venus: "The lending market refused. It may be out of BNB, or the loan would be too large for the collateral.",
   Unhealthy: "The price moved, so the loan would start less safe than you chose. Try again.",
   BadOpen: "This loan cannot be opened like that. Reload and try again.",
@@ -37,8 +37,10 @@ export const HUMAN_ERRORS: Record<string, string> = {
   AnswerKnown: "Nothing new to ask: the answer already follows from an earlier one.",
   BadRoom: "This order is too large for its slippage in this pool.",
   NotAsked: "Nobody asked this question yet.",
-  NotSealed: "There is no hidden price stored for this.",
-  NotMet: "The market is not at your price right now.",
+  NotSealed: "Nothing hidden is stored for this yet.",
+  NoPlan: "No hidden conditions are stored for this position yet.",
+  NotYourKeeper: "Its owner chose one keeper: only that keeper and the owner may ask.",
+  NotMet: "Nothing of this order is due at the price of now.",
   BadOrder: "This order is not valid. Check the amount, the slippage and the end date.",
   NoOrder: "This order was already filled or taken back.",
   InvalidKMSSignatures: "That answer is not signed by Zama's key holders.",

@@ -7,11 +7,13 @@ export const dynamic = "force-static";
 const SITE = "https://www.alucard.finance";
 const BNB = SUPPORTED.includes(97)
   ? `
-## Loans and hidden prices (BNB Chain's testnet)
+## Loans, hidden plans and hidden orders (BNB Chain's testnet)
 
 - Put in dollars, borrow BNB against them, and provide both as liquidity in one step. At a chosen loan health the position closes and all of it goes to the loan.
-- Hidden limit and stop orders, and hidden exits on a position. The price is encrypted on the owner's device (Zama FHE); the contract compares it with Chainlink's price and publishes only yes or no.
-- Public: who, how much, which side, and every answer. A "no" tells others that the level is further away. Answers take seconds or longer, so a short price spike can be missed.
+- Hidden plans: every condition of a plan (price, range, trailing, fees, fee rate, timer, time outside the range), its numbers, "and" or "or", and which side is used are encrypted on the owner's device (Zama FHE). What the plan does stays public.
+- Hidden limit and stop orders: a deposit and up to four steps with encrypted prices and sizes.
+- The contract compares them with public numbers without decrypting them, and gives one answer. By default anyone may ask and answers are public; an owner can name one keeper, and then only the one who asked reads a "not yet".
+- Answers take seconds or longer, so a short price spike can be missed.
 - The lender there is a labelled stand-in for Venus. Paying in Zcash through NEAR Intents is a price preview only.
 `
   : "";
@@ -57,7 +59,7 @@ ${BNB}
 
 - [Check a wallet](${SITE}): what the best plan would have made with a wallet's real positions
 - [New position](${SITE}/pool/new): open a position with a plan (wallet needed)
-${SUPPORTED.includes(97) ? `- [Borrow](${SITE}/borrow): loans with a position that defends them\n- [Hidden orders](${SITE}/orders): limit and stop orders whose price is encrypted\n` : ""}- [Docs](${SITE}/docs): how it works, costs, safety, contract addresses
+${SUPPORTED.includes(97) ? `- [Borrow](${SITE}/borrow): loans with a position that defends them\n- [Hidden orders](${SITE}/orders): limit and stop orders whose prices and sizes are encrypted\n` : ""}- [Docs](${SITE}/docs): how it works, costs, safety, contract addresses
 - [Keeper](${SITE}/keeper): run plans that are due
 - [Source code](https://github.com/Ronnieraj37/alucard)
 `;

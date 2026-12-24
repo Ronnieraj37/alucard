@@ -254,6 +254,15 @@ contract SealedPlansTest is AutopilotFixture, TestFhevm {
         assertFalse(yes);
         assertTrue(_answer(id, false));
         assertTrue(_due(id, false));
+
+        // just under the rate of now is a no, just over it a yes: without room, nothing is added
+        uint32 slow = uint32(plans.stateOf(id, false).at >> (32 * SLOW));
+        v[LOWER_A + SLOW] = slow + 1;
+        _seal(alice, id, v);
+        assertFalse(_answer(id, false));
+        v[LOWER_A + SLOW] = slow;
+        _seal(alice, id, v);
+        assertTrue(_answer(id, false));
     }
 
     /// @dev Out of its range for an hour, not only for a moment: someone who sees it come back can say so.

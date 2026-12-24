@@ -78,7 +78,7 @@ contract HiddenOrders is IUnlockCallback, ReentrancyLock, ZamaBscConfig {
         uint32 expiry; // not filled after this (0 = none); the owner can take the money back any time
         Status status;
         uint32 filled; // of PARTS
-        uint128 got; // what the owner received for it so far
+        uint256 got; // what the owner received for it so far
     }
 
     struct Ladder {
@@ -222,11 +222,14 @@ contract HiddenOrders is IUnlockCallback, ReentrancyLock, ZamaBscConfig {
         Ladder storage s = _steps[id];
         if (parts <= o.filled) {
             if (s.noneAt == 0 || _reached(at, s.noneAt, o.rising)) s.noneAt = at;
-        } else if (
-            parts > s.due || (parts == s.due && _reached(s.dueAt, at, o.rising))
-                || !_reached(_now(o.pool), s.dueAt, o.rising)
-        ) {
-            (s.dueAt, s.due) = (at, parts); // more, or the same at a price that is easier to trade at
+        } else {
+            // one of use at the market's price comes before one that is not; then more, or as much at an easier price
+            uint32 market = _now(o.pool);
+            bool now_ = _reached(market, at, o.rising);
+            bool old = s.due > o.filled && _reached(market, s.dueAt, o.rising);
+            if (now_ == old ? parts > s.due || (parts == s.due && _reached(s.dueAt, at, o.rising)) : now_) {
+                (s.dueAt, s.due) = (at, parts);
+            }
         }
         proven[id][at] = parts + 1;
         emit Answered(id, at, parts);
@@ -247,7 +250,8 @@ contract HiddenOrders is IUnlockCallback, ReentrancyLock, ZamaBscConfig {
         if (due <= o.filled + 1 || !_reached(_now(o.pool), at, o.rising)) revert NotMet();
         --due;
         uint256 part = _upTo(o, due) - _upTo(o, o.filled);
-        uint256 tip = part * o.tip / o.amount;
+        // as a difference of totals: in however many fills, the tip adds up to the same
+        uint256 tip = uint256(o.tip) * due / PARTS - uint256(o.tip) * o.filled / PARTS;
         if (part == tip) revert NotMet(); // a share too small to trade
         orders[id].filled = due;
         if (due == PARTS) orders[id].status = Status.Filled;
@@ -257,7 +261,7 @@ contract HiddenOrders is IUnlockCallback, ReentrancyLock, ZamaBscConfig {
 
         PoolKey memory key = book.poolKeyAt(o.pool);
         got = abi.decode(poolManager.unlock(abi.encode(key, o, part - tip, at)), (uint256));
-        orders[id].got += uint128(got);
+        orders[id].got += got;
         (Currency sold, Currency bought) =
             o.zeroForOne ? (key.currency0, key.currency1) : (key.currency1, key.currency0);
         _pay(bought, o.owner, got);

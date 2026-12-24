@@ -39,6 +39,7 @@ type Question = {
   what: string;
   handle: Hex;
   contract: Hex;
+  rising: boolean | null; // which way more is nearer; null: a plan, which has its own memory (#peak)
   quiet: boolean; // only we can read the answer, until `show`
   positive: (value: bigint) => boolean;
   show: () => Promise<TransactionReceipt | null>;
@@ -118,7 +119,7 @@ export class PrivateKeeper {
       for (const until = Date.now() + wait; Date.now() < until && this.#questions.size; ) {
         await new Promise((ok) => setTimeout(ok, 2_000));
         this.#fetch();
-        if ([...this.#questions.values()].some((q) => q.got)) {
+        if ([...this.#questions.values()].some((q) => q.got && Date.now() >= q.next)) {
           await this.#bringBack(r, dry);
           await part("desks", () => this.#desks(r, dry));
           await part("orders", () => this.#orders(r, dry));
@@ -158,7 +159,7 @@ export class PrivateKeeper {
         const level = `${name}, level ${d.round}`; // what is known of an older one says nothing about this
         if (ask && d.sealedLevel && d.priced && d.id !== 0n && h < 18 && d.health > d.floor && (d.yesAt === 0n || d.health > d.yesAt) && this.#worth(level, d.health, d.noAt, false, HEALTH_STEP)) {
           const upper = d.whyUpper !== SIDE_OFF; // the side that watches the loan
-          await this.#ask(r, dry, level, `${name}: is it at its hidden level?`, PRIVATE!.health, sealedHealthAbi, [d.desk], quiet, (at) => ({
+          await this.#ask(r, dry, level, `${name}: is it at its hidden level?`, PRIVATE!.health, sealedHealthAbi, [d.desk], false, quiet, (at) => ({
             positive: (v) => v === 1n,
             show: () => this.#send(this.#now, `${name}: make the yes public`, PRIVATE!.health, sealedHealthAbi, "show", [d.desk, at]),
             act: async (a) => {
@@ -230,7 +231,7 @@ export class PrivateKeeper {
     const { ask, quiet } = this.#may(o.owner, o.keeper);
     if (!ask || !(o.due || this.#worth(name, BigInt(at), BigInt(o.noneAt), o.rising, TICK_STEP))) return;
     if (o.due && [...this.#questions.values()].some((q) => q.subject === name)) return; // the easier question is open already
-    await this.#ask(r, dry, name, `${name}: is the market there?`, PRIVATE!.orders, hiddenOrdersAbi, [o.id, room], quiet, (asked) => ({
+    await this.#ask(r, dry, name, `${name}: is the market there?`, PRIVATE!.orders, hiddenOrdersAbi, [o.id, room], o.rising, quiet, (asked) => ({
       positive: (v) => v > BigInt(o.filled),
       show: () => this.#send(this.#now, `${name}: make the answer public`, PRIVATE!.orders, hiddenOrdersAbi, "show", [o.id, Number(asked)]),
       act: async (x) => {
@@ -273,9 +274,10 @@ export class PrivateKeeper {
     if (!dry && (had.since !== has.since || !had.awaySince !== !has.awaySince || Math.abs(had.best - has.best) >= NOTE_STEP)) await plans("note the price", "note", [p.id, upper]);
 
     const { ask, quiet } = this.#may(p.owner, p.keeper);
-    if (!ask || !this.#worthPlan(subject, s.at)) return false;
-    const rate = !this.#noRate.delete(subject);
-    await this.#ask(r, dry, subject, `${name}: are its hidden conditions met?`, PRIVATE!.plans, sealedPlansAbi, [p.id, upper, PLAN_ROOM, rate], quiet, (at) => ({
+    const peak = ask && this.#worthPlan(subject, s.at);
+    if (!peak) return false;
+    const rate = !this.#noRate.has(subject);
+    const asked = await this.#ask(r, dry, subject, `${name}: are its hidden conditions met?`, PRIVATE!.plans, sealedPlansAbi, [p.id, upper, PLAN_ROOM, rate], null, quiet, (at) => ({
       positive: (v) => v === 1n,
       show: () => plans("make the yes public", "show", [p.id, upper, at]),
       act: async (a) => {
@@ -285,11 +287,12 @@ export class PrivateKeeper {
       },
       prove: (a) => plans("bring the answer back", "prove", [p.id, upper, at, a.value === 1n, a.proof]),
     }));
+    if (asked) (this.#peak.set(subject, peak), this.#noRate.delete(subject));
     return false;
   }
 
-  /** Whether a plan's meters came near enough to something new, or it has not been asked for a while. */
-  #worthPlan(name: string, v: bigint): boolean {
+  /** The nearest meters asked about once this question is, or null: nothing came nearer, and it was asked not long ago. */
+  #worthPlan(name: string, v: bigint): { at: number[]; since: number } | null {
     const now = Array.from({ length: METERS }, (_, i) => meter(v, i));
     const open = [...this.#questions.values()].filter((q) => q.subject === name).length;
     let peak = this.#peak.get(name);
@@ -297,9 +300,8 @@ export class PrivateKeeper {
     const rested = Date.now() - (this.#askedLast.get(name) ?? 0) > PATIENT;
     const step = rested ? 1 : Number(TICK_STEP);
     const nearer = !peak || [PRICE, PAST, TRAIL].some((m) => now[m] >= peak.at[m] + step) || now[FEES] > peak.at[FEES] * 1.05 + 10;
-    if (!nearer || open >= OPEN_EACH) return false;
-    this.#peak.set(name, peak ? { ...peak, at: peak.at.map((x, i) => Math.max(x, now[i])) } : { at: now, since: Date.now() });
-    return true;
+    if (!nearer || open >= OPEN_EACH) return null;
+    return peak ? { ...peak, at: peak.at.map((x, i) => Math.max(x, now[i])) } : { at: now, since: Date.now() };
   }
 
   // ---------------------------------------------------------------- questions
@@ -317,18 +319,19 @@ export class PrivateKeeper {
     return no === 0n || nearer(no, rested ? 1n : step);
   }
 
-  async #ask(r: PrivateRound, dry: boolean, subject: string, what: string, address: Hex, abi: unknown, args: readonly unknown[], quiet: boolean, ways: (at: bigint) => Ways) {
-    if (dry) return this.#say(`${what} (not asked)`);
+  async #ask(r: PrivateRound, dry: boolean, subject: string, what: string, address: Hex, abi: unknown, args: readonly unknown[], rising: boolean | null, quiet: boolean, ways: (at: bigint) => Ways): Promise<boolean> {
+    if (dry) return !!this.#say(`${what} (not asked)`);
     const receipt = await this.#send(r, what, address, abi, "ask", args);
-    if (!receipt) return;
+    if (!receipt) return false;
     const log = receipt.logs.filter((l) => l.address.toLowerCase() === address.toLowerCase()).at(-1);
-    if (!log) return;
+    if (!log) return false;
     const words = log.data.slice(2).match(/.{64}/g) ?? []; // (at, bytes32 handle), whatever is indexed before
-    if (words.length < 2) return;
+    if (words.length < 2) return false;
     const [at, handle] = [BigInt(`0x${words[words.length - 2]}`), `0x${words[words.length - 1]}` as Hex];
     this.#askedLast.set(subject, Date.now());
-    this.#questions.set(handle, { subject, at, what, handle, contract: address, quiet, ...ways(at), tries: 0, since: Date.now(), next: 0, busy: false, got: null });
+    this.#questions.set(handle, { subject, at, what, handle, contract: address, rising, quiet, ...ways(at), tries: 0, since: Date.now(), next: 0, busy: false, got: null });
     r.asked++;
+    return true;
   }
 
   /** Get the answers that are not there yet, without waiting for them. */
@@ -355,7 +358,8 @@ export class PrivateKeeper {
         const yes = q.positive(q.got.value);
         if (q.quiet && !yes) {
           // it stays with us: nobody else learns even that there was a no
-          this.#quietNo.set(q.subject, q.at);
+          const no = this.#quietNo.get(q.subject);
+          if (q.rising !== null && (no === undefined || (q.rising ? q.at > no : q.at < no))) this.#quietNo.set(q.subject, q.at); // they come in any order
           this.#questions.delete(q.handle);
           r.answered++;
         } else if (q.quiet) {
@@ -369,7 +373,7 @@ export class PrivateKeeper {
           r.answered++;
         } else if (++q.tries >= TRIES) this.#questions.delete(q.handle); // filled, closed or changed meanwhile, most likely
         else q.next = Date.now() + RETRY;
-      } else if (Date.now() - q.since > GIVE_UP) {
+      } else if (!dry && Date.now() - q.since > GIVE_UP) {
         r.waits.push(`${q.what} no answer came`);
         this.#questions.delete(q.handle);
       }

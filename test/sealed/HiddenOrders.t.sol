@@ -117,7 +117,7 @@ contract HiddenOrdersTest is AutopilotFixture, TestFhevm {
         assertGt(got, _at(level, 1 ether) * 997 / 1000, "the level, less the pool's 0.3%");
         assertEq(runner.balance - tip, 0.01 ether);
         assertEq(address(orders).balance, 0);
-        (,,,,,,,, HiddenOrders.Status status,, uint128 noted) = orders.orders(id);
+        (,,,,,,,, HiddenOrders.Status status,, uint256 noted) = orders.orders(id);
         assertTrue(status == HiddenOrders.Status.Filled);
         assertEq(noted, got);
         vm.expectRevert(HiddenOrders.NoOrder.selector);
@@ -436,6 +436,40 @@ contract HiddenOrdersTest is AutopilotFixture, TestFhevm {
         assertEq(_filled(id), 500_000);
         vm.expectRevert(HiddenOrders.NotMet.selector); // not twice
         orders.fillAt(id, at, runner);
+    }
+
+    /// @dev The market was higher for a while. Someone brings that old answer back again and again: what can trade now stays.
+    function test_anOldAnswer_doesNotHideOneOfUse() public {
+        uint256 id = _place(
+            true, true, [START + 100, START + 600, 0, 0], [uint32(300_000), 400_000, 0, 0], 1 ether, 0, 0
+        );
+        _go(eth, START + 700);
+        (uint32 high, bytes32 h) = orders.ask(id, ROOM);
+        (uint32 parts, bytes memory proof) = decryptPublicWithSignatures(euint32.wrap(h));
+        orders.prove(id, high, parts, proof);
+        _go(eth, START + 200);
+        (uint32 due,,,) = orders.stateOf(id);
+        assertEq(due, 0);
+        assertEq(_parts(id, ROOM), 300_000);
+        orders.prove(id, high, parts, proof);
+        (due,,,) = orders.stateOf(id);
+        assertEq(due, 300_000);
+        orders.fill(id, runner);
+        assertEq(_filled(id), 300_000);
+    }
+
+    /// @dev 3 wei of tip over four fills: still 3, whoever splits it.
+    function test_theTip_addsUp() public {
+        uint256 id = _place(
+            true, true, [START + 100, START + 200, START + 300, START + 400], [uint32(250_000), 250_000, 250_000, 250_000], 1 ether, 3, 0
+        );
+        for (uint256 i = 1; i <= 4; ++i) {
+            _go(eth, START + 100 * int24(int256(i)) + 30);
+            assertTrue(_answer(id));
+            orders.fill(id, runner);
+        }
+        assertEq(runner.balance, 3);
+        assertEq(address(orders).balance, 0);
     }
 
     function test_anUnusedStep_atPriceZero_countsNothing() public {

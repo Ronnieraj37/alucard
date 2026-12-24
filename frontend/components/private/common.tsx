@@ -55,7 +55,7 @@ export function SeenByOthers({ hidden, seen, stored }: { hidden: string[]; seen:
       </div>
       {!!raw?.length && (
         <p className="mt-3 border-t border-[var(--line2)] pt-3 text-[12px] leading-relaxed text-[var(--muted)]">
-          All that <a className="underline" href={explorerAddress(stored!.contract)} target="_blank" rel="noreferrer">the contract</a> stores of it: {raw.map((h) => <code key={h} className="block break-all text-[11.5px]">{h}</code>)}
+          What <a className="underline" href={explorerAddress(stored!.contract)} target="_blank" rel="noreferrer">the contract</a> stores of it: {raw.length} encrypted {raw.length === 1 ? "number" : `numbers, always ${raw.length} of them`}{raw.length > 3 && ". The first three"}: {raw.slice(0, 3).map((h) => <code key={h} className="block break-all text-[11.5px]">{h}</code>)}
         </p>
       )}
     </details>

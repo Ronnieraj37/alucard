@@ -13,7 +13,7 @@ import { PARTS, PRIVATE, type Order, roomFor } from "./private";
 import { type useTx } from "./tx";
 import { type Answer, answer, peek } from "./zama";
 
-export type Target = { kind: "desk"; desk: Hex } | { kind: "plan"; id: bigint; upper: boolean } | { kind: "order"; order: Order };
+export type Target = { kind: "desk"; desk: Hex; upper: boolean } | { kind: "plan"; id: bigint; upper: boolean } | { kind: "order"; order: Order };
 
 const PATIENCE = 120_000;
 /** How far behind the market a plan is asked, in ticks (0.1%): what the price may come back while the answer is on its way. */
@@ -21,7 +21,7 @@ export const PLAN_ROOM = 10;
 export const NO_ANSWER = "Zama has not answered yet. The question stays open: try again in a few minutes, or leave it to a keeper.";
 
 // a question that was asked and not answered yet, so that trying again does not ask (and pay) twice
-type Open = { at: string; handle: Hex; when: number };
+type Open = { at: string; handle: Hex; when: number; shown?: boolean };
 const KEY = "alucard.asked";
 const keyOf = (t: Target) => `${PRIVATE!.lens}:${t.kind}:${t.kind === "desk" ? t.desk : t.kind === "plan" ? `${t.id}:${t.upper}` : t.order.id}`;
 const read = (): Record<string, Open> => {
@@ -80,13 +80,14 @@ export async function checkNow(tx: ReturnType<typeof useTx>, client: PublicClien
     note(t, open);
   }
   const at = BigInt(open.at);
-  if (quiet) {
+  if (quiet && !open.shown) {
     tx.say("Reading the answer: only you can. Your wallet may ask you to sign…");
     if (!positive(t, await wait(() => peek(client, wallet, to, open.handle)))) {
       note(t, null);
       return false; // nobody else has to know
     }
     await tx.sendStep({ label: "Make the yes public", why: "Only a public answer can be proven.", call: call("show", [...id, at]) });
+    note(t, { ...open, shown: true });
   }
   tx.say("Waiting for Zama's key holders to sign the answer…");
   const a: Answer = await wait(() => answer(client, wallet, open.handle));
@@ -95,6 +96,7 @@ export async function checkNow(tx: ReturnType<typeof useTx>, client: PublicClien
   const bring = () => tx.sendStep({ label: "Bring the answer back", why: "Signed by Zama's key holders.", call: call("prove", [...id, at, said, a.proof]) });
   try {
     if (yes && t.kind === "order") await tx.sendStep({ label: "Fill the order", why: "", call: call("proveAndFill", [...id, at, said, a.proof, me]) });
+    else if (yes && t.kind === "desk") await tx.sendStep({ label: "Protect the loan", why: "", call: call("proveAndProtect", [...id, at, a.proof, t.upper, me]) });
     else if (yes && t.kind === "plan") {
       try {
         await tx.sendStep({ label: "Run the plan", why: "", call: call("proveAndRun", [...id, at, a.proof, me]) });

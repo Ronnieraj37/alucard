@@ -185,7 +185,7 @@ function NewOrder() {
       {now && price > 0 && !close && (
         <p className="px-1 text-[13px] leading-relaxed text-[var(--ink2)]">
           {limit
-            ? `A limit order: ${selling ? "sells at" : "buys at"} your price${several ? "s" : ""} or better, before the pool's ${pool.key.fee / 10_000}% fee${n > 0 && !large ? `. This size fills once the market is about ${Math.max(0.1, pctForTicks(room)).toFixed(1)}% past it` : ""}.`
+            ? `A limit order: ${selling ? "sells at" : "buys at"} your price${several ? "s" : ""} or better, before the pool's ${pool.key.fee / 10_000}% fee${n > 0 && !large ? `. ${several ? "Each step" : "This size"} fills once the market is about ${Math.max(0.1, pctForTicks(room)).toFixed(1)}% past ${several ? "its price" : "it"}` : ""}.`
             : `A stop: ${selling ? "sells" : "buys"} once the market is ${selling ? "down" : "up"} there, at the price of that moment, at most ${slippage}% off. It cannot promise your price.`}
         </p>
       )}

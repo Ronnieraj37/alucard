@@ -59,7 +59,7 @@ function Loan({ d }: { d: Desk }) {
       const [extra, mins] = [await closeExtra(client, d), await closeMins(client, d)];
       await tx.sendStep(closeDesk(d.address, me!, toRaw(extra, 18), mins));
     }, "Closed. Everything is in your wallet.");
-  const check = () => tx.run(async () => tx.say((await checkNow(tx, client, wallet!, { kind: "desk", desk: d.address }, !!d.keeper)) ? "Reached" : "Not reached"), "Answered. The page shows what it says.");
+  const check = () => tx.run(async () => tx.say((await checkNow(tx, client, wallet!, { kind: "desk", desk: d.address, upper: d.up !== "SideOff" }, !!d.keeper)) ? "Reached" : "Not reached"), "Answered. The page shows what it says.");
   const known = d.yesAt ? `your level is at or above ${d.yesAt.toFixed(3)}` : d.noAt ? `your level is under ${d.noAt.toFixed(3)}` : "nothing about your level yet";
 
   const levelHandle = async () => [(await client.readContract({ address: PRIVATE!.health, abi: sealedHealthAbi, functionName: "guardOf", args: [d.address] }))[0] as `0x${string}`];

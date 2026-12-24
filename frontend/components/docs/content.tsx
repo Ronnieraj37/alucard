@@ -356,11 +356,11 @@ export const SECTIONS: DocSection[] = [
     ? [
         {
           id: "private",
-          title: "Loans and hidden prices",
+          title: "Loans and hidden plans",
           group: "guide" as const,
           keywords: "borrow loan venus health liquidation hidden encrypted zama fhe order limit stop private zcash near bnb",
           render: () => (
-            <Section id="private" title="Loans and hidden prices" lead="On BNB Chain's testnet: borrow against dollars, and keep the prices you act at to yourself.">
+            <Section id="private" title="Loans and hidden plans" lead="On BNB Chain's testnet: borrow against dollars, and keep what you wait for to yourself.">
               <h3>A loan that defends itself</h3>
               <p>
                 Under <Link href="/borrow">Borrow</Link> you put in dollars, borrow BNB against them, and both go into a Uniswap position. If BNB rises, the loan gets heavier while the
@@ -370,10 +370,20 @@ export const SECTIONS: DocSection[] = [
                 <strong>Health</strong> is what backs the loan, as the lender counts it, over what you owe. At 1.00 it can be liquidated. A loan can still lose money: before fees and
                 interest it loses when BNB moves far either way.
               </p>
-              <h3>Hidden prices</h3>
+              <h3>Hide a plan</h3>
               <p>
-                Your protection level, a position&apos;s exit prices and an order&apos;s price are encrypted on your device with Zama&apos;s FHE and stored that way. The contract compares
-                them with Chainlink&apos;s price without decrypting them. Only the yes or no is published, signed by Zama&apos;s key holders. You can read your own with one signature, and share them.
+                On a public chain everyone can read when a plan will act, and trade against it. With <strong>Hide my conditions</strong> on, its conditions, their numbers, “and” or “or”, and
+                which side is used are encrypted on your device with Zama&apos;s FHE and stored that way. What it does stays public, and two plans that do the same look the same. The contract compares it with public
+                numbers without decrypting it and gives one answer: due, or not yet. You can read your own with one signature, change it, and share it.
+              </p>
+              <p>
+                Every condition about the position or its pair can be hidden, not one about another pool or your own contract. Prices are Chainlink&apos;s. A price level cannot move after each run, “only if it lasts” works for leaving the range,
+                and a repeating plan runs at most once an hour.
+              </p>
+              <h3>Hidden orders</h3>
+              <p>
+                Under <Link href="/orders">Orders</Link> you deposit a token and give up to four steps, each a price and a share. Others see the deposit, not the prices, the sizes, or whether all of it
+                is meant to trade. What no step uses can be taken back any time.
               </p>
               <table>
                 <thead>
@@ -383,15 +393,20 @@ export const SECTIONS: DocSection[] = [
                   </tr>
                 </thead>
                 <tbody>
+                  <tr><td>When a plan acts, and on what</td><td>The position, and what the plan does</td></tr>
+                  <tr><td>An order&apos;s prices and sizes</td><td>Who, the deposit, and whether it waits for a rise or a fall</td></tr>
                   <tr><td>The health at which a loan is protected</td><td>The loan, its health now, and a public level under the hidden one</td></tr>
-                  <tr><td>The prices at which a position leaves</td><td>The position, and that it leaves at some price</td></tr>
-                  <tr><td>The price of an order</td><td>Who, which token, how much, and whether it waits for a rise or a fall</td></tr>
                 </tbody>
               </table>
+              <h3>Who may check</h3>
+              <p>
+                By default anyone may ask, and each “not yet” is public: a small hint. You can name one keeper instead. Then only it and you may ask, and a “not yet” stays with whoever asked. That
+                keeper never sees your numbers and cannot move your money, but if it is off, only you can step in.
+              </p>
               <Callout kind="warn" title="What to know">
-                Every “no” tells others that the level is further away. An answer usually takes seconds, sometimes much longer; a price that comes and goes meanwhile is missed. If answers do
-                not come, a loan is still protected at its public level, but hidden exits and orders wait. A limit order fills at your price or better before the pool&apos;s fee, or not at all. A stop
-                cannot promise its price.
+                An answer usually takes seconds, sometimes much longer; a price that comes and goes meanwhile is missed. If answers do not come, a loan is still protected at its public level, but
+                hidden plans and orders wait. Once something is due, the yes is public for a few seconds before it runs: what that can cost you is limited by your slippage. A limit order fills
+                at your price or better before the pool&apos;s fee, or not at all. A stop cannot promise its price.
               </Callout>
               <h3>Backup money</h3>
               <p>

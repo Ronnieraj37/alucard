@@ -365,6 +365,7 @@ function statusLine(p: Position, inRange: boolean): string {
   const here = inRange ? "In range, earning fees." : "Out of range: not earning fees.";
   if (!r) return here;
   const lanes: { down: Lane; up: Lane } = liveLanes(r);
+  if (isShell(r.rules) && r.status === "home") return `${here} When its plan acts is hidden.`;
   const watch = LANES.filter((l) => lanes[l].trigger).map((l) => atPrices(p.pool, whenClause(p.pool, l, lanes[l]), priceRange(p.pool, p.tickLower, p.tickUpper)));
   const watching = watch.length ? ` Watching: ${[...new Set(watch)].join(", or ")}.` : "";
   if (r.ready.down || r.ready.up) return `A step is ready. Our testnet keeper looks ${KEEPER_LOOKS}; anyone can run it now.`;

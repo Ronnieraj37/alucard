@@ -397,7 +397,7 @@ contract SealedPlans is IAlucardCondition, ReentrancyLock, ZamaBscConfig {
         }
         uint256 slow = _get(v, SLOW);
         if (!rate || slow == 0) return to;
-        uint256 more = (SLOW_TOP - slow) / 20 + room; // the rate as if it were 5% higher, and `room` bps
+        uint256 more = room == 0 ? 0 : (SLOW_TOP - slow) / 20 + room; // with room: the rate as if 5% and `room` bps higher
         to |= (slow > more ? slow - more : 0) << (32 * SLOW);
     }
 

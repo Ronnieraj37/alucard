@@ -898,7 +898,7 @@ export function describeTrigger(p: Pool, id: LaneId, t: Trigger): string {
     case "timer":
       return `every ${every(t.hours ?? 24)}`;
     case "card":
-      if (CORE.sealedPlans && t.contract?.toLowerCase() === CORE.sealedPlans.toLowerCase()) return "my hidden conditions are met";
+      if (CORE.sealedPlans && t.contract?.toLowerCase() === CORE.sealedPlans.toLowerCase()) return "its hidden conditions are met";
       return t.contract ? `my contract ${t.contract.slice(0, 6)}…${t.contract.slice(-4)} says yes` : "my contract says yes";
   }
 }
