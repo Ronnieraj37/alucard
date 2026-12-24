@@ -86,6 +86,7 @@ contract DeployBnbTestnet is Script {
 
     error WrongChain();
     error NoFreshPrice(address token);
+    error NotEnoughBnb(address account, uint256 has, uint256 needsBesidesGas);
 
     /// @dev Uniswap returns unused BNB to who opened a position: in a test, that is this contract.
     receive() external payable {}
@@ -94,7 +95,10 @@ contract DeployBnbTestnet is Script {
         if (block.chainid != 97) revert WrongChain();
         vm.startBroadcast();
         (, address me,) = vm.readCallers();
-        d = deploy(me, vm.envOr("BNB_TO_LEND", uint256(0)), vm.envOr("BNB_IN_POOL", uint256(0)));
+        (uint256 toLend, uint256 inPool) = (vm.envOr("BNB_TO_LEND", uint256(0)), vm.envOr("BNB_IN_POOL", uint256(0)));
+        uint256 needs = toLend + inPool + inPool / 100;
+        if (me.balance < needs) revert NotEnoughBnb(me, me.balance, needs);
+        d = deploy(me, toLend, inPool);
         vm.stopBroadcast();
         // a rehearsal deploys nothing, so it must not leave addresses for the app to pick up
         if (!vm.isContext(VmSafe.ForgeContext.ScriptDryRun)) _write(d);
