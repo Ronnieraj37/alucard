@@ -176,6 +176,7 @@ def other_series(s: Series, req: dict) -> Series:
     return o
 
 
+NETWORKS = {1301: "Unichain Sepolia", 97: "BNB Chain testnet"}  # as a label says it; Sepolia otherwise
 CHAIN_PREFIX = "sepolia:"  # "sepolia:<pool index>": one of our pools, history from Chainlink (chain_series)
 def arb_swaps(ts, t1per0, L: float, fee_pips: int) -> dict:
     """The swaps that keep a pool on an outside price: after each new price an arbitrageur trades the pool to the edge
@@ -264,7 +265,7 @@ def chain_series(pool_index: int, since: float) -> Series:
         source="chainlink",
     )
     base, quote = (s0, s1) if s.base_is0 else (s1, s0)
-    s.label = f"{base}/{quote} {int(pk['fee']) / 1e4:g}% (our {'Unichain Sepolia' if dep.get('chainId') == 1301 else 'Sepolia'} pool, Chainlink prices)"
+    s.label = f"{base}/{quote} {int(pk['fee']) / 1e4:g}% (our {NETWORKS.get(dep.get('chainId'), 'Sepolia')} pool, Chainlink prices)"
     q_ts, q_p = (ts1, p1) if s.base_is0 else (ts0, p0)
     s.quote_usd = _ffill(q_ts, q_p, sts)
     return s
@@ -1401,7 +1402,7 @@ def run_series(s: Series, other: Series | None, req: dict) -> dict:
             "slippagePct": p.slippage_steps / 10,
         },
         "caveats": ([
-            "Prices: every round of the two tokens' Chainlink USD feeds on Sepolia, read from the chain.",
+            "Prices: every round of the two tokens' Chainlink USD feeds on the test network, read from the chain.",
             "Swaps: only the arbitrage trades that keep the pool on the Chainlink price (to the edge of its fee band). "
             "Real pools also have ordinary traders, so fees here are a lower bound.",
         ] if s.source == "chainlink" else []) + ([

@@ -1,9 +1,10 @@
-"""Reads the price history of our own testnet pools (Sepolia, Unichain Sepolia) from the chain: Chainlink rounds, the pool's liquidity, and the
+"""Reads the price history of our own testnet pools (Sepolia, Unichain Sepolia, BNB Chain's testnet) from the chain: Chainlink rounds, the pool's liquidity, and the
 token list (Prices). Standard library only; every read is an eth_call (batched through Multicall3), so it works
 with any RPC, including free plans that limit eth_getLogs.
 
 RPC: per chain. Sepolia: RPC_URL, else NEXT_PUBLIC_RPC_URL, else a public node. Unichain Sepolia: UNICHAIN_RPC_URL,
-else the Sepolia Alchemy URL with the network swapped (one Alchemy key serves both), else the public node.
+else the Sepolia Alchemy URL with the network swapped (one Alchemy key serves both), else the public node. BNB Chain:
+BNB_RPC_URL, else NEXT_PUBLIC_BNB_RPC_URL, else a public node.
 """
 from __future__ import annotations
 
@@ -22,7 +23,7 @@ SEL_ROUND = "9a6fc8f5"  # getRoundData(uint80)
 SEL_AGG3 = "82ad56cb"  # aggregate3((address,bool,bytes)[])
 SEL_FEEDS = "2fba4aa9"  # Prices.feeds(address)
 SEL_POOL_STATE = "26479bd6"  # RuleBook.poolState(uint24)
-PUBLIC = {11155111: "https://ethereum-sepolia-rpc.publicnode.com", 1301: "https://sepolia.unichain.org"}
+PUBLIC = {11155111: "https://ethereum-sepolia-rpc.publicnode.com", 1301: "https://sepolia.unichain.org", 97: "https://bsc-testnet-rpc.publicnode.com"}
 CHAIN = 11155111  # the chain this request reads (use())
 
 BATCH = 300  # rounds per eth_call
@@ -40,6 +41,8 @@ def use(chain_id: int | None) -> None:
 
 def rpc_url() -> str:
     sep = os.environ.get("RPC_URL") or os.environ.get("NEXT_PUBLIC_RPC_URL")
+    if CHAIN == 97:
+        return os.environ.get("BNB_RPC_URL") or os.environ.get("NEXT_PUBLIC_BNB_RPC_URL") or PUBLIC[97]
     if CHAIN == 1301:
         uni = os.environ.get("UNICHAIN_RPC_URL") or os.environ.get("NEXT_PUBLIC_UNICHAIN_RPC_URL")
         if uni:

@@ -1,6 +1,6 @@
 "use client";
 
-import { GAS_FAUCETS } from "@/lib/chain";
+import { SUPPORTED, GAS_FAUCETS } from "@/lib/chain";
 import { ArrowLeftRight, KeyRound, Layers, ShieldCheck } from "lucide-react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
@@ -64,7 +64,7 @@ export const SECTIONS: DocSection[] = [
           </tbody>
         </table>
         <Callout kind="warn" title="Testnet">
-          Plans run on Ethereum Sepolia, a test network, with tokens that have no value. The contracts have not been audited. Alucard does not pick plans or claim
+          Plans run on test networks, with tokens that have no value. The contracts have not been audited. Alucard does not pick plans or claim
           that one beats holding.
         </Callout>
       </Section>
@@ -80,7 +80,7 @@ export const SECTIONS: DocSection[] = [
         <Steps
           items={[
             <>
-              <strong>Connect a wallet</strong> with <Kbd>Connect</Kbd>. The app offers to switch it to Ethereum Sepolia.
+              <strong>Connect a wallet</strong> with <Kbd>Connect</Kbd>. The app offers to switch it to a test network it runs on.
             </>,
             <>
               <strong>Get test ETH</strong> for network fees. It is free: <a href={GAS_FAUCETS[11155111]} target="_blank" rel="noreferrer">ethereum.org lists the faucets</a>.
@@ -352,6 +352,58 @@ export const SECTIONS: DocSection[] = [
       </Section>
     ),
   },
+  ...(SUPPORTED.includes(97)
+    ? [
+        {
+          id: "private",
+          title: "Loans and hidden prices",
+          group: "guide" as const,
+          keywords: "borrow loan venus health liquidation hidden encrypted zama fhe order limit stop private zcash near bnb",
+          render: () => (
+            <Section id="private" title="Loans and hidden prices" lead="On BNB Chain's testnet: borrow against dollars, and keep the prices you act at to yourself.">
+              <h3>A loan that defends itself</h3>
+              <p>
+                Under <Link href="/borrow">Borrow</Link> you put in dollars, borrow BNB against them, and both go into a Uniswap position. If BNB rises, the loan gets heavier while the
+                position turns into dollars; at your level it closes and those dollars back the loan. If BNB falls, it turns into BNB, which pays the loan back. Neither needs a swap.
+              </p>
+              <p>
+                <strong>Health</strong> is what backs the loan, as the lender counts it, over what you owe. At 1.00 it can be liquidated. A loan can still lose money: before fees and
+                interest it loses when BNB moves far either way.
+              </p>
+              <h3>Hidden prices</h3>
+              <p>
+                Your protection level, a position&apos;s exit prices and an order&apos;s price are encrypted on your device with Zama&apos;s FHE and stored that way. The contract compares
+                them with Chainlink&apos;s price without decrypting them. Only the yes or no is published, signed by Zama&apos;s key holders. You can read your own with one signature, and share them.
+              </p>
+              <table>
+                <thead>
+                  <tr>
+                    <th>Hidden</th>
+                    <th>Public</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr><td>The health at which a loan is protected</td><td>The loan, its health now, and a public level under the hidden one</td></tr>
+                  <tr><td>The prices at which a position leaves</td><td>The position, and that it leaves at some price</td></tr>
+                  <tr><td>The price of an order</td><td>Who, which token, how much, and whether it waits for a rise or a fall</td></tr>
+                </tbody>
+              </table>
+              <Callout kind="warn" title="What to know">
+                Every “no” tells others that the level is further away. An answer usually takes seconds, sometimes much longer; a price that comes and goes meanwhile is missed. If answers do
+                not come, a loan is still protected at its public level, but hidden exits and orders wait. A limit order fills at your price or better before the pool&apos;s fee, or not at all. A stop
+                cannot promise its price.
+              </Callout>
+              <h3>Backup money</h3>
+              <p>
+                Any wallet can add dollars to a loan. They can only help it or go to its owner, so a wallet nobody connects with you can do it. Paying in Zcash through NEAR Intents is a
+                price preview here: it pays out on real networks only.
+              </p>
+              <p>The lender on this testnet is our stand-in for Venus, which has no working test market for it.</p>
+            </Section>
+          ),
+        },
+      ]
+    : []),
   {
     id: "assistant",
     title: "The assistant",

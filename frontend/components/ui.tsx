@@ -175,6 +175,8 @@ const TOKEN_COLORS: Record<string, string> = {
   USDT: "#26a17b",
   DAI: "#f5ac37",
   LINK: "#2a5ada",
+  BNB: "#f0b90b",
+  BTCB: "#f7931a",
 };
 
 export function TokenIcon({ symbol, size = 20 }: { symbol: string; size?: number }) {

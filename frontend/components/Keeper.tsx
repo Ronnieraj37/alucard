@@ -14,9 +14,41 @@ import { LANES, describeLane, describeWhen } from "@/lib/rules";
 import { useTx } from "@/lib/tx";
 import { KEEPER_LOOKS, KEEPER_MARGIN_PCT } from "@/lib/facts";
 import { useReturning } from "@/lib/returning";
+import { fillOrder, protectDesk } from "@/lib/desk";
+import { type RawOrder, PRIVATE, orderOf } from "@/lib/private";
+import { hiddenOrdersAbi, loanDesksAbi, privateLensAbi } from "@/lib/generated/abis";
+import { type Step } from "@/lib/autopilot";
 
 type Item = { id: bigint; upper: boolean; text: string; label: string };
 const call = (functionName: string, args: readonly unknown[]) => ({ to: CORE.autopilot, data: encodeFunctionData({ abi: autopilotAbi as Abi, functionName, args }), value: 0n });
+
+type PrivateItem = { key: string; title: string; text: string; step: (me: `0x${string}`) => Step };
+/** Loans whose protection is due, and hidden orders whose price is known to be reached. */
+async function privateDue(client: PublicClient): Promise<{ items: PrivateItem[]; desks: Set<string>; watched: number }> {
+  if (!PRIVATE) return { items: [], desks: new Set(), watched: 0 };
+  const [nDesks, nOrders] = await Promise.all([
+    client.readContract({ address: PRIVATE.desks, abi: loanDesksAbi, functionName: "count" }),
+    client.readContract({ address: PRIVATE.orders, abi: hiddenOrdersAbi, functionName: "count" }),
+  ]);
+  const items: PrivateItem[] = [];
+  const desks = new Set<string>();
+  let watched = 0;
+  for (let i = 0n; i < nDesks; i += 50n)
+    for (const d of await client.readContract({ address: PRIVATE.lens, abi: privateLensAbi, functionName: "desks", args: [PRIVATE.desks, PRIVATE.health, i, 50n] })) {
+      desks.add(d.desk.toLowerCase());
+      if (d.id === 0n || d.liquidity === 0n) continue;
+      const upper = d.whyUpper === "0x00000000";
+      if (upper || d.whyLower === "0x00000000") items.push({ key: d.desk, title: `Loan ${d.desk.slice(0, 6)}…${d.desk.slice(-4)}`, text: "Close its position and use the money for the loan", step: (me) => protectDesk(d.desk, upper, me) });
+    }
+  for (let i = 1n; i <= nOrders; i += 50n)
+    for (const o of await client.readContract({ address: PRIVATE.lens, abi: privateLensAbi, functionName: "orders", args: [PRIVATE.orders, i, 50n] })) {
+      const x = orderOf(o as RawOrder);
+      if (x?.status !== "open") continue;
+      watched++;
+      if (x.due) items.push({ key: `o${o.id}`, title: `Hidden order #${o.id}`, text: `${x.sell.symbol} to ${x.buy.symbol}: its price is reached`, step: (me) => fillOrder(o.id, me) });
+    }
+  return { items, desks, watched };
+}
 
 /** Anyone can run a rule once its condition is true, and is paid the gas and a margin by its owner. */
 export default function Keeper() {
@@ -29,6 +61,7 @@ export default function Keeper() {
     enabled: !!client,
     refetchInterval: 15_000,
     queryFn: async () => {
+      const priv = await privateDue(client);
       const open = Number(await client.readContract({ address: CORE.autopilot, abi: autopilotAbi, functionName: "count" }));
       const ready: Item[] = [];
       const pokes: Item[] = [];
@@ -37,7 +70,7 @@ export default function Keeper() {
         for (const d of due) {
           if (!(d.runLower || d.runUpper || d.pokeLower || d.pokeUpper)) continue;
           const p = await loadPosition(client, d.id);
-          if (!p || !("pool" in p) || !p.rule) continue;
+          if (!p || !("pool" in p) || !p.rule || priv.desks.has(p.owner.toLowerCase())) continue; // a loan's position runs through its loan
           const lanes = liveLanes(p.rule);
           for (const lane of LANES) {
             if (!lanes[lane].trigger) continue;
@@ -49,14 +82,16 @@ export default function Keeper() {
           }
         }
       }
-      return { open, ready, pokes };
+      return { open: open + priv.watched, ready, pokes, priv: priv.items };
     },
   });
 
+  const count = (q.data?.ready.length ?? 0) + (q.data?.priv.length ?? 0);
   // one transaction each: each pays its gas and a margin to you
   const runAll = () =>
     tx.run(async () => {
       for (const r of q.data?.ready ?? []) await tx.sendStep({ label: `Run #${r.id}`, call: call("run", [r.id, r.upper, address]) });
+      for (const x of q.data?.priv ?? []) await tx.sendStep(x.step(address!));
     }, "All ready steps ran. Their payments are in your wallet.");
 
   // pokes move a trailing stop's best price and start holds; they are not paid
@@ -77,15 +112,25 @@ export default function Keeper() {
         </button>
       </div>
       {q.data ? (
-        <div className="text-[12.5px] font-medium text-[var(--muted)]">{`${q.data.ready.length} ready to run · ${q.data.open} watched`}</div>
+        <div className="text-[12.5px] font-medium text-[var(--muted)]">{`${count} ready to run · ${q.data.open} watched`}</div>
       ) : q.isError ? (
         <Failed text="The network did not answer." retry={() => q.refetch()} busy={q.isFetching} />
       ) : (
         <Loading text="Checking every plan…" />
       )}
-      {q.data && q.data.ready.length === 0 && <Empty text="Nothing to run right now." />}
-      {!!q.data?.ready.length && (
+      {q.data && !count && <Empty text="Nothing to run right now." />}
+      {!!count && q.data && (
         <div className="list">
+          {q.data.priv.map((x) => (
+            <div key={x.key} className="row">
+              <Bot className="h-4 w-4 shrink-0 text-[var(--glow)]" />
+              <div className="min-w-0 flex-1">
+                <div className="text-[14px] font-medium text-[var(--ink)]">{x.title}</div>
+                <div className="truncate text-[12.5px] text-[var(--muted)]">{x.text}</div>
+              </div>
+              <span className="pill accent">Ready</span>
+            </div>
+          ))}
           {q.data.ready.map((r) => (
             <div key={`${r.id}-${r.upper}`} className="row">
               <Bot className="h-4 w-4 shrink-0 text-[var(--glow)]" />
@@ -100,7 +145,7 @@ export default function Keeper() {
           ))}
         </div>
       )}
-      {!!q.data?.ready.length && (
+      {!!count && (
         <button className="btn btn-dark !rounded-[14px] !py-3" disabled={!address || tx.state.busy} onClick={runAll}>
           <Play className="h-4 w-4" /> {address ? "Run all ready steps" : returning ? "Finding your wallet…" : "Connect a wallet to run them"}
         </button>

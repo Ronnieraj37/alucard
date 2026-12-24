@@ -12,9 +12,11 @@ import { useAccount, useDisconnect, useSwitchChain } from "wagmi";
 import { CHAIN_ID, CHAINS, type ChainId, SUPPORTED, setChain } from "@/lib/chain";
 import { useTx } from "@/lib/tx";
 
-const NAV = [
-  { href: "/wallet", label: "Check" },
+// `wide`: not on a phone, where the logo leads to the same
+const NAV: { href: string; label: string; wide?: boolean }[] = [
+  { href: "/wallet", label: "Check", wide: true },
   { href: "/pool", label: "Pool" },
+  ...(SUPPORTED.includes(97) ? [{ href: "/borrow", label: "Borrow" }, { href: "/orders", label: "Orders" }] : []),
   { href: "/docs", label: "Docs" },
 ];
 
@@ -51,7 +53,7 @@ export default function Header() {
               key={n.href}
               href={n.href}
               aria-current={path.startsWith(n.href) ? "page" : undefined}
-              className={`rounded-full px-1.5 py-1.5 text-[13px] transition-colors md:px-3.5 md:py-2 md:text-sm ${path.startsWith(n.href) ? "bg-white/10 text-white" : "text-[var(--muted)] hover:bg-white/5 hover:text-white"}`}
+              className={`${n.wide ? "max-sm:hidden " : ""}rounded-full px-1.5 py-1.5 text-[13px] transition-colors md:px-3.5 md:py-2 md:text-sm ${path.startsWith(n.href) ? "bg-white/10 text-white" : "text-[var(--muted)] hover:bg-white/5 hover:text-white"}`}
             >
               {n.label}
             </Link>
@@ -160,5 +162,5 @@ function NetworkMenu({ onPick }: { onPick: (id: ChainId) => void }) {
 }
 
 function NetDot({ id }: { id: ChainId }) {
-  return <span className="net-dot" style={{ background: id === 1301 ? "#f50db4" : "#627eea" }} aria-hidden="true" />;
+  return <span className="net-dot" style={{ background: id === 1301 ? "#f50db4" : id === 97 ? "#f0b90b" : "#627eea" }} aria-hidden="true" />;
 }

@@ -3,6 +3,7 @@
 // Home: check a wallet, see a plan at work, what it costs, leave an email. Everything else is in the docs.
 import { ArrowRight, Loader2, Pause, Play } from "lucide-react";
 import Link from "next/link";
+import { SUPPORTED } from "@/lib/chain";
 import { useRouter } from "next/navigation";
 import { useRef, useState, useTransition } from "react";
 import { Mark } from "@/components/Mark";
@@ -29,6 +30,11 @@ function Nav() {
           <Link href="/pool" className="lo-navlink">
             Pool
           </Link>
+          {SUPPORTED.includes(97) && (
+            <Link href="/borrow" className="lo-navlink">
+              Borrow
+            </Link>
+          )}
           <Link href="/docs" className="lo-navlink">
             Docs
           </Link>

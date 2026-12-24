@@ -1,9 +1,20 @@
+import { SUPPORTED } from "@/lib/chain";
 import { FEE, KEEPER_LOOKS, KEEPER_MARGIN_PCT, MIN_POSITION_USD } from "@/lib/facts";
 
 // What Alucard is, for readers that are programs (llmstxt.org). Say the limits as plainly as the features.
 export const dynamic = "force-static";
 
 const SITE = "https://www.alucard.finance";
+const BNB = SUPPORTED.includes(97)
+  ? `
+## Loans and hidden prices (BNB Chain's testnet)
+
+- Put in dollars, borrow BNB against them, and provide both as liquidity in one step. At a chosen loan health the position closes and all of it goes to the loan.
+- Hidden limit and stop orders, and hidden exits on a position. The price is encrypted on the owner's device (Zama FHE); the contract compares it with Chainlink's price and publishes only yes or no.
+- Public: who, how much, which side, and every answer. A "no" tells others that the level is further away. Answers take seconds or longer, so a short price spike can be missed.
+- The lender there is a labelled stand-in for Venus. Paying in Zcash through NEAR Intents is a price preview only.
+`
+  : "";
 const TEXT = `# Alucard
 
 > Give a Uniswap v4 position a plan: when to act, what to do, where the money goes, and what brings it back. Replay that plan on real swaps before signing it. Testnet only, not audited.
@@ -22,7 +33,7 @@ Example of one plan: when ETH drops below 2,180 and stays there for 30 minutes, 
 ## What it costs
 
 Alucard charges nothing until something runs. Then the gas, and ${FEE.exitPct}% of an exit, ${FEE.movePct}% of what goes into another range or pool, or ${FEE.feesPct}% of fees put back, never more than $${FEE.capUsd} a run. Positions from $${MIN_POSITION_USD}.
-
+${BNB}
 ## Checking a wallet
 
 - ${SITE} takes a wallet address or ENS name and lists its newest Uniswap v3 and v4 positions on Ethereum, Base and Arbitrum (up to 40 on each), open and closed. For each it shows what the position really made (read from the chain), and what each of 12 ready-made plans would have made with the same money, range and dates on the position's own pool history. The best plan is picked after the fact; no wallet is needed. ${SITE}/wallet/<address> opens a wallet directly.
@@ -37,7 +48,7 @@ Alucard charges nothing until something runs. Then the gas, and ${FEE.exitPct}% 
 
 ## Limits today
 
-- Plans run only on Ethereum Sepolia, with test tokens. Not audited. Not for real money.
+- Plans run only on test networks, with test tokens. Not audited. Not for real money.
 - Our own keeper there looks ${KEEPER_LOOKS}, so a step that is due can wait that long unless someone else runs it.
 - Uniswap v4 only, in pools of listed tokens with a Chainlink price. Two sides for each plan, two conditions for each side.
 - A stop is not a guaranteed price. A sale that does not fit the owner's slippage waits. A small push inside the allowed band around Chainlink can trigger an exit early.
@@ -46,7 +57,7 @@ Alucard charges nothing until something runs. Then the gas, and ${FEE.exitPct}% 
 
 - [Check a wallet](${SITE}): what the best plan would have made with a wallet's real positions
 - [New position](${SITE}/pool/new): open a position with a plan (wallet needed)
-- [Docs](${SITE}/docs): how it works, costs, safety, contract addresses
+${SUPPORTED.includes(97) ? `- [Borrow](${SITE}/borrow): loans with a position that defends them\n- [Hidden orders](${SITE}/orders): limit and stop orders whose price is encrypted\n` : ""}- [Docs](${SITE}/docs): how it works, costs, safety, contract addresses
 - [Keeper](${SITE}/keeper): run plans that are due
 - [Source code](https://github.com/Ronnieraj37/alucard)
 `;
