@@ -8,6 +8,7 @@ import {PoolKey} from "@uniswap/v4-core/src/types/PoolKey.sol";
 import {PoolIdLibrary} from "@uniswap/v4-core/src/types/PoolId.sol";
 import {Currency, CurrencyLibrary} from "@uniswap/v4-core/src/types/Currency.sol";
 import {StateLibrary} from "@uniswap/v4-core/src/libraries/StateLibrary.sol";
+import {FixedPointMathLib} from "solmate/src/utils/FixedPointMathLib.sol";
 import {TickMath} from "@uniswap/v4-core/src/libraries/TickMath.sol";
 import {IPositionManager} from "@uniswap/v4-periphery/src/interfaces/IPositionManager.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
@@ -148,10 +149,18 @@ contract LoanDeskOnBnbChain is Test {
         assertEq(IERC20(USDT).balanceOf(address(desk)) + address(desk).balance, 0);
     }
 
-    function test_bnbUp14Percent_theLpBacksTheLoan() public {
+    /// @dev The loan starts at the real price of the day, so how far BNB has to rise to reach the level differs a little.
+    function test_bnbUpToTheLevel_theLpBacksTheLoan() public {
         if (!live) return vm.skip(true);
-        _market(1_300);
-        _say("BNB up 14%");
+        // the debt is worth more as BNB rises, what backs it stays: the rise that takes health to the level
+        uint256 ratio = FixedPointMathLib.sqrt(desk.health() * 1e18 / desk.protectBelow() * 1e18); // 18 decimals
+        int24 up = TickMath.getTickAtSqrtPrice(uint160((1 << 96) * ratio / 1e18));
+        _market(up - 30);
+        vm.expectRevert(IAutopilot.ConditionNotMet.selector);
+        desk.protect(true, runner);
+        _market(up + 30);
+        emit log_named_int("BNB up, in ticks", up);
+        _say("at the level");
         desk.protect(true, runner);
         emit log_named_uint("gas of protect", vm.lastCallGas().gasTotalUsed);
         _say("protected");
