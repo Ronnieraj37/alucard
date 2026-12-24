@@ -6,7 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import { type PublicClient, toFunctionSelector } from "viem";
 import { usePublicClient } from "wagmi";
 import { CHAIN_ID } from "./chain";
-import { autopilotAbi, hiddenOrdersAbi, loanDesksAbi, privateLensAbi, sealedPlansAbi } from "./generated/abis";
+import { autopilotAbi, hiddenOrdersAbi, keepersAbi, loanDesksAbi, privateLensAbi, sealedPlansAbi } from "./generated/abis";
 import { CORE, POOLS, type Pool, type Token, poolByIndex, priceAtTick, tickAtPrice, tokenByAddress } from "./pools";
 
 export const PRIVATE = CORE.privateLens
@@ -16,6 +16,8 @@ export const PRIVATE = CORE.privateLens
       health: CORE.sealedHealth!,
       plans: CORE.sealedPlans!,
       orders: CORE.hiddenOrders!,
+      keepers: CORE.keepers!,
+      bot: CORE.keeperBot, // our keeper's account, when the deployment names one
     }
   : null;
 /** Loans on this chain use our labelled stand-in, not Venus itself. */
@@ -23,7 +25,6 @@ export const TEST_LENDER = !!CORE.testVenus;
 
 /** Added to a tick, so a level is never 0 or negative (HiddenOrders.TICK_BASE). */
 export const TICK_BASE = 887_273;
-const NO_LEVEL = [1n, (1n << 64n) - 1n] as const; // a side that is not used: a level that is never reached
 export const HEALTH_ONE = 10n ** 18n;
 /** Above this a health says nothing more: the loan is tiny, or gone. */
 const HEALTH_MAX = 1e6;
@@ -50,6 +51,7 @@ export type Desk = {
   protectBelow: number; // the public level (0 = none)
   hidden: boolean; // its rule asks for the hidden level
   floor: number; // the public level under the hidden one
+  keeper: `0x${string}` | null; // the only one who may ask, besides the owner
   yesAt: number; // what the answers so far have told
   noAt: number;
   down: Why;
@@ -83,6 +85,7 @@ export function deskOf(d: RawDesk): Desk {
     protectBelow: Number(d.protectBelow) / 1e18,
     hidden: d.sealedLevel,
     floor: Number(d.floor) / 1e18,
+    keeper: /^0x0{40}$/.test(d.keeper) ? null : d.keeper,
     yesAt: Number(d.yesAt) / 1e18,
     noAt: Number(d.noAt) / 1e18,
     down: why(d.whyLower),
@@ -113,6 +116,10 @@ export function useDesk(address?: `0x${string}`) {
 
 // ------------------------------------------------------------------ hidden orders
 
+/** All of an order's deposit, and how many hidden steps it has (HiddenOrders.PARTS, STEPS). */
+export const PARTS = 1_000_000;
+export const STEPS = 4;
+
 export type Order = {
   id: bigint;
   owner: `0x${string}`;
@@ -125,13 +132,14 @@ export type Order = {
   tip: number;
   slippagePct: number;
   expiry: number;
-  due: boolean;
+  filled: number; // the share of the deposit that has traded, 0 to 1
+  due: number; // and what can trade now
   status: "open" | "filled" | "cancelled" | "expired";
   got: number; // what its owner received
   raw: RawOrder;
 };
 
-export type RawOrder = { id: bigint; owner: `0x${string}`; pool: number; zeroForOne: boolean; rising: boolean; slippage: number; amount: bigint; tip: bigint; expiry: number; due: boolean; yesAt: bigint; noAt: bigint; market: bigint; status: number; got: bigint };
+export type RawOrder = { id: bigint; owner: `0x${string}`; pool: number; zeroForOne: boolean; rising: boolean; slippage: number; amount: bigint; tip: bigint; expiry: number; filled: number; due: number; dueAt: number; noneAt: number; market: number; status: number; got: bigint; keeper?: `0x${string}` };
 
 export function orderOf(o: RawOrder): Order | null {
   const pool = poolByIndex(o.pool);
@@ -148,7 +156,8 @@ export function orderOf(o: RawOrder): Order | null {
     tip: units(o.tip, sell),
     slippagePct: o.slippage / 10,
     expiry: o.expiry,
-    due: o.due,
+    filled: o.filled / PARTS,
+    due: o.due / PARTS,
     status: o.status === 1 ? "filled" : o.status === 2 ? "cancelled" : o.expiry && o.expiry * 1000 < Date.now() ? "expired" : "open",
     got: units(o.got, buy),
     raw: o,
@@ -169,10 +178,10 @@ export function useOrders(owner?: `0x${string}`) {
 
 /** How far past its level the market must be for a limit order to fill no worse than the level, in ticks: what is left
  * between the pool and Chainlink, what the order itself moves the pool, and a little more. A stop needs none. */
-export function roomFor(o: Pick<RawOrder, "zeroForOne" | "rising" | "amount" | "tip" | "market">, pool: Pool, at: { sp: number; L: number }): number {
+export function roomFor(o: Pick<RawOrder, "zeroForOne" | "rising" | "market"> & { sell: bigint }, pool: Pool, at: { sp: number; L: number }): number {
   if (o.rising !== o.zeroForOne) return 0;
   if (!(at.L > 0) || !(at.sp > 0)) return Infinity; // nothing there to trade with
-  const sold = Number(o.amount - o.tip) * (1 - pool.key.fee / 1e6);
+  const sold = Number(o.sell) * (1 - pool.key.fee / 1e6);
   const end = o.zeroForOne ? (at.L * at.sp) / (at.L + sold * at.sp) : at.sp + sold / at.L;
   const tick = (2 * Math.log(end)) / Math.log(1.0001) + TICK_BASE;
   const market = Number(o.market);
@@ -182,29 +191,48 @@ export function roomFor(o: Pick<RawOrder, "zeroForOne" | "rising" | "amount" | "
 
 // ------------------------------------------------------------------ prices as levels
 
-/** The level for a price of the pool's base token: rounded to the side that is no worse for the owner. */
-export function levelAt(pool: Pool, price: number, rising: boolean): bigint {
-  const t = tickAtPrice(pool, price);
-  return BigInt((rising ? Math.ceil(t) : Math.floor(t)) + TICK_BASE);
+/** One hidden step: at this price of the pool's base token, this share (0 to 1) of the deposit. */
+export type OrderStep = { price: number; share: number };
+
+/** An order's steps as HiddenOrders takes them: four prices, then four shares. Prices are rounded to the side that is no
+ * worse for the owner. */
+export function orderLevels(pool: Pool, steps: OrderStep[], rising: boolean): bigint[] {
+  const all = Array.from({ length: STEPS }, (_, i) => steps[i]);
+  const tick = (x: OrderStep) => (rising ? Math.ceil : Math.floor)(tickAtPrice(pool, x.price)) + TICK_BASE;
+  return [...all.map((x) => BigInt(x ? tick(x) : 0)), ...all.map((x) => BigInt(x ? Math.round(x.share * PARTS) : 0))];
 }
-/** The same, back to a price. Null for a side that is not used. */
-export function priceOfLevel(pool: Pool, level: bigint): number | null {
-  if (level === NO_LEVEL[0] || level === NO_LEVEL[1]) return null;
-  return priceAtTick(pool, Number(level) - TICK_BASE);
+/** The same, back. */
+export const orderSteps = (pool: Pool, v: bigint[]): OrderStep[] =>
+  v.slice(0, STEPS).flatMap((l, i) => (v[STEPS + i] ? [{ price: priceOfTick(pool, Number(l)), share: Number(v[STEPS + i]) / PARTS }] : []));
+/** A price as the contracts keep it (a tick plus TICK_BASE), back to one of the base token. */
+export const priceOfTick = (pool: Pool, level: number) => priceAtTick(pool, level - TICK_BASE);
+
+// ------------------------------------------------------------------ hidden plans
+
+export type SideState = { at: bigint; yes: bigint; no: bigint; due: boolean; follows: boolean };
+export type PlanState = { owner: `0x${string}`; keeper: `0x${string}`; priced: boolean; lower: SideState; upper: SideState };
+
+/** What everyone can read of a position's hidden plan. */
+export const readPlan = (client: PublicClient, id: bigint): Promise<PlanState> =>
+  client.readContract({ address: PRIVATE!.lens, abi: privateLensAbi, functionName: "plan", args: [PRIVATE!.plans, id] });
+
+/** The handles of its levels: only its owner can decrypt them, and whom they shared them with. */
+export const planHandles = async (client: PublicClient, owner: `0x${string}`, id: bigint) =>
+  [...(await client.readContract({ address: PRIVATE!.plans, abi: sealedPlansAbi, functionName: "levelsOf", args: [owner, id] }))] as `0x${string}`[];
+
+/** Who may ask about an owner's hidden levels (null = anyone, and every answer is public). */
+export function useKeeper(owner?: `0x${string}`) {
+  const client = usePublicClient({ chainId: CHAIN_ID });
+  return useQuery({
+    queryKey: ["keeper", owner],
+    enabled: !!owner && !!client && !!PRIVATE,
+    queryFn: async () => {
+      const k = await client!.readContract({ address: PRIVATE!.keepers, abi: keepersAbi, functionName: "keeperOf", args: [owner!] });
+      return /^0x0{40}$/.test(k) ? null : k;
+    },
+  });
 }
 
-/** The two levels of a hidden exit, contract side by contract side. `below`/`above`: prices of the base token. */
-export function planLevels(pool: Pool, below: number | null, above: number | null): [bigint, bigint] {
-  const [low, high] = pool.baseIs0 ? [below, above] : [above, below]; // a base that is token1 rises as ticks fall
-  return [low === null ? NO_LEVEL[0] : levelAt(pool, low, false), high === null ? NO_LEVEL[1] : levelAt(pool, high, true)];
-}
-
-/** What a position's hidden levels look like from outside, and their handles for the owner. */
-export async function readPlan(client: PublicClient, id: bigint) {
-  const side = (upper: boolean) => client.readContract({ address: PRIVATE!.plans, abi: sealedPlansAbi, functionName: "stateOf", args: [id, upper] });
-  const [lower, upper] = await Promise.all([side(false), side(true)]);
-  return { handles: [lower[0], upper[0]] as [`0x${string}`, `0x${string}`], due: lower[4] || upper[4], sealed: BigInt(lower[0]) !== 0n };
-}
-
-export const orderHandle = (client: PublicClient, id: bigint) => client.readContract({ address: PRIVATE!.orders, abi: hiddenOrdersAbi, functionName: "levelOf", args: [id] });
+export const orderHandles = async (client: PublicClient, id: bigint) =>
+  [...(await client.readContract({ address: PRIVATE!.orders, abi: hiddenOrdersAbi, functionName: "stepsOf", args: [id] }))] as `0x${string}`[];
 export { tokenByAddress };

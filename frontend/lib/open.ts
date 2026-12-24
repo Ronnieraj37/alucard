@@ -3,14 +3,18 @@
 // Opening a position, start to end: one confirmation where the wallet can batch, otherwise as few as Uniswap allows.
 import { useCallback } from "react";
 import { type Log, type PublicClient, erc20Abi, parseEventLogs } from "viem";
-import { useAccount, usePublicClient, useSignTypedData } from "wagmi";
+import { useAccount, usePublicClient, useSignTypedData, useWalletClient } from "wagmi";
 import { HAS_ROUTER, positionManagerAbi } from "./abis-extra";
 import { ASK, type Sign, attachCalls, beforeOpen, openAsks, openCalls, remix, runCostNow, suggestMaxCost, swapOpenCall, swapOpenNeeds } from "./autopilot";
 import { CHAIN_ID } from "./chain";
+import { SEAL_PLAN, sealPlan } from "./desk";
+import { hide } from "./hidden";
 import { planMix } from "./mix";
 import { CORE, type Pool, ZERO } from "./pools";
 import { type Advanced, type Rules } from "./rules";
+import { PRIVATE } from "./private";
 import { useTx } from "./tx";
+import { type Sealed, seal } from "./zama";
 
 /** Settings with a gas limit in them: the owner's, or one with room over today's price. */
 export async function withMaxCost(client: PublicClient, adv: Advanced, rules: Rules): Promise<Advanced> {
@@ -48,26 +52,57 @@ export function useOpenPosition(tx: ReturnType<typeof useTx>) {
   const client = usePublicClient({ chainId: CHAIN_ID }) as PublicClient;
   const { address } = useAccount();
   const signData = useSign();
+  const { data: wallet } = useWalletClient({ chainId: CHAIN_ID as never });
   const { signing } = tx;
   const sign: Sign = useCallback((t) => signing(t.primaryType === "Permit" ? ASK.signNft : ASK.sign, () => signData(t)), [signing, signData]);
 
+  /** A hidden plan as two: what everyone sees, and the levels, encrypted here before any money moves. */
+  const hiding = useCallback(
+    async <T extends Target>(o: T): Promise<{ o: T; sealed: Sealed | null }> => {
+      if (!o.rules?.hidden) return { o, sealed: null };
+      const { shell, levels } = hide(o.pool, o.rules, o.range);
+      tx.say("Encrypting your conditions on this device…");
+      return { o: { ...o, rules: shell }, sealed: await seal(client, wallet!, PRIVATE!.plans, levels, "euint32") };
+    },
+    [client, tx, wallet],
+  );
+
   /** The strategy, on a position that was just opened. */
-  const attach = useCallback(
-    async (id: bigint, o: Target) => {
+  const attachShown = useCallback(
+    async (id: bigint, o: Target, sealed: Sealed | null) => {
       const owner = address!;
       // the node that answers may be a block behind the one that confirmed the position
       for (let i = 0; i < 10; i++) {
         if (await client.readContract({ address: CORE.positionManager, abi: positionManagerAbi, functionName: "ownerOf", args: [id] }).then(() => true, () => false)) break;
         await new Promise((r) => setTimeout(r, 1000));
       }
+      if (sealed) await tx.sendStep(sealPlan(id, sealed));
+      // it can be on already: opened with its plan, and only the hidden part was missing
+      const subscriber = await client.readContract({ address: CORE.positionManager, abi: positionManagerAbi, functionName: "subscriber", args: [id] });
+      if (sealed && subscriber.toLowerCase() === CORE.autopilot.toLowerCase()) return;
       const adv = await withMaxCost(client, o.adv, o.rules!);
-      for (const s of await attachCalls(client, { id, pool: o.pool, range: o.range, rules: o.rules!, adv, owner, chainId: CHAIN_ID, subscriber: ZERO }, await deadline(client), sign)) await tx.sendStep(s);
+      for (const s of await attachCalls(client, { id, pool: o.pool, range: o.range, rules: o.rules!, adv, owner, chainId: CHAIN_ID, subscriber }, await deadline(client), sign)) await tx.sendStep(s);
     },
     [address, client, sign, tx],
   );
+  const attach = useCallback(
+    async (id: bigint, target: Target) => {
+      const { o, sealed } = await hiding(target);
+      await attachShown(id, o, sealed);
+    },
+    [attachShown, hiding],
+  );
 
   const open = useCallback(
-    async (o: OpenOrder): Promise<bigint> => {
+    async (order: OpenOrder): Promise<bigint> => {
+      const { o, sealed } = await hiding(order);
+      /** The hidden part of the plan, once the position has a number. Trying again after a failure must not open another one. */
+      const finish = async (id: bigint) => {
+        if (!sealed) return id;
+        o.onOpened?.(id);
+        await tx.sendStep(sealPlan(id, sealed));
+        return id;
+      };
       const owner = address!;
       const { pool, range } = o;
       tx.say("Finding the best way in…");
@@ -78,11 +113,11 @@ export function useOpenPosition(tx: ReturnType<typeof useTx>) {
       const input = { pool, range, mix, rules: o.rules, adv, owner, chainId: CHAIN_ID, have0: o.have0, have1: o.have1 };
 
       const batch = await tx.canBatch();
-      tx.plan(await openAsks(client, input, batch));
+      tx.plan([...(await openAsks(client, input, batch)), ...(sealed ? [SEAL_PLAN] : [])]);
       if (batch) {
         const steps = [...(await beforeOpen(client, input, await deadline(client), true)), ...(await openCalls(client, input, await deadline(client), sign, true))];
         const receipts = await tx.sendBatch(o.rules ? ASK.openWithStrategy.label : ASK.open.label, steps);
-        return mintedId(receipts.flatMap((r) => r.logs as unknown as Log[]), owner);
+        return await finish(mintedId(receipts.flatMap((r) => r.logs as unknown as Log[]), owner));
       }
 
       if (mix.swap && HAS_ROUTER) {
@@ -91,7 +126,7 @@ export function useOpenPosition(tx: ReturnType<typeof useTx>) {
         const id = mintedId(logs, owner);
         if (o.rules) {
           o.onOpened?.(id); // trying again after a failure below must not open another one
-          await attach(id, { ...o, adv });
+          await attachShown(id, { ...o, adv }, sealed);
         }
         return id;
       }
@@ -107,9 +142,9 @@ export function useOpenPosition(tx: ReturnType<typeof useTx>) {
       }
       const logs: Log[] = [];
       for (const s of await openCalls(client, input, await deadline(client), sign)) logs.push(...(await tx.sendStep(s)).logs);
-      return mintedId(logs, owner);
+      return await finish(mintedId(logs, owner));
     },
-    [address, attach, client, sign, tx],
+    [address, attachShown, client, hiding, sign, tx],
   );
 
   return { open, attach };

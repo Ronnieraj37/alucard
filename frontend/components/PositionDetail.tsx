@@ -1,6 +1,6 @@
 "use client";
 
-import { CircleCheck, ArrowLeft, Clock, Fuel, Lock, Pencil, Play, RefreshCw, ShieldAlert, Sparkles, Waypoints } from "lucide-react";
+import { CircleCheck, ArrowLeft, Clock, Fuel, Pencil, Play, RefreshCw, ShieldAlert, Sparkles, Waypoints } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
@@ -8,8 +8,12 @@ import { type Abi, type PublicClient, encodeFunctionData } from "viem";
 import { useAccount, usePublicClient } from "wagmi";
 import ClosedPosition from "@/components/ClosedPosition";
 import StrategyEditor from "@/components/StrategyEditor";
-import { HiddenPlan, NewHiddenExit, isHiddenPlan } from "@/components/private/HiddenExit";
+import { HiddenPlan } from "@/components/private/HiddenPlan";
+import { useZama } from "@/components/private/common";
+import { sealPlan } from "@/lib/desk";
+import { hide, isShell } from "@/lib/hidden";
 import { PRIVATE } from "@/lib/private";
+import { seal } from "@/lib/zama";
 import { BandNote, Empty, Failed, Loading, PoolIcons, TxLine } from "@/components/ui";
 import { type Step, attachCalls, burnMins, closeCall, endCall } from "@/lib/autopilot";
 import { CHAIN_ID } from "@/lib/chain";
@@ -32,8 +36,9 @@ export default function PositionDetail({ id }: { id: bigint }) {
   const sign = useSign();
   const q = usePosition(id);
   const tx = useTx();
+  const { wallet } = useZama();
   const [editor, setEditor] = useState(false);
-  const [hiding, setHiding] = useState(false);
+  const [mineOnly, setMineOnly] = useState<Rules | null>(null); // a hidden plan as its owner decrypted it, to change it
   const [tried, setTried] = useState(false); // the editor shows how saving went, not an older error of this page
   const [lastTested, setLastTested] = useState<{ hash: string; approx: boolean } | null>(null);
   const p = q.data;
@@ -52,7 +57,7 @@ export default function PositionDetail({ id }: { id: bigint }) {
   const inRange = p.tick >= p.tickLower && p.tick < p.tickUpper;
   const rangeLabel = full ? "Full range" : `${fmt(lo)} – ${fmt(hi)} ${p.pool.quote.symbol}`;
   const mine = !!address && address.toLowerCase() === p.owner.toLowerCase();
-  const hidden = isHiddenPlan(r?.rules);
+  const hidden = isShell(r?.rules);
   const small = p.usd !== null && p.usd < MIN_POSITION_USD;
 
   /** All of them in one confirmation where the wallet can, one after the other otherwise. */
@@ -71,9 +76,17 @@ export default function PositionDetail({ id }: { id: bigint }) {
     tx.run(async () => {
       // a second position that still fits is used again
       const same = r?.rules.plan?.where === "park" && rules.plan?.where === "park" && r.rules.plan.parkPool === rules.plan.parkPool && r.rules.plan.parkWidthPct === rules.plan.parkWidthPct;
-      const input = { id: p.id, pool: p.pool, range: [p.tickLower, p.tickUpper] as [number, number], rules, adv: await withMaxCost(client, adv, rules), owner: address!, chainId: CHAIN_ID, subscriber: p.subscriber, parkId: same ? r!.parkId : undefined };
+      const range: [number, number] = [p.tickLower, p.tickUpper];
+      const h = rules.hidden ? hide(p.pool, rules, range) : null;
+      if (h) tx.say("Encrypting your conditions on this device…");
+      const sealed = h && sealPlan(p.id, await seal(client, wallet!, PRIVATE!.plans, h.levels, "euint32"));
+      const attached = h?.shell ?? rules;
+      const input = { id: p.id, pool: p.pool, range, rules: attached, adv: await withMaxCost(client, adv, attached), owner: address!, chainId: CHAIN_ID, subscriber: p.subscriber, parkId: same ? r!.parkId : undefined };
       const batch = await tx.canBatch();
-      const steps = await attachCalls(client, input, await deadline(client), sign, batch);
+      // the conditions first: a plan that is on without them would only wait
+      // (and only them, when what everyone sees of it stays the same)
+      const stays = hidden && !!h && !r?.broken && planFingerprint(p.pool, h.shell, adv, range) === planFingerprint(p.pool, r!.rules, r!.advanced, range);
+      const steps = [...(sealed ? [sealed] : []), ...(stays ? [] : await attachCalls(client, input, await deadline(client), sign, batch))];
       await sendAll(r ? "Change the plan" : "Add the plan", steps);
       setEditor(false);
     }, "Plan saved");
@@ -168,22 +181,14 @@ export default function PositionDetail({ id }: { id: bigint }) {
             {small ? (
               <p className="text-[12.5px] text-[var(--amber)]">Plans need a position of ${MIN_POSITION_USD} or more.</p>
             ) : (
-              <div className="flex flex-wrap gap-2">
-                <button className="btn btn-dark" disabled={!mine} onClick={() => (setEditor(true), setTried(false))}>
-                  <Sparkles className="h-3.5 w-3.5" /> Add a plan
-                </button>
-                {PRIVATE && mine && !hiding && (
-                  <button className="btn btn-light" onClick={() => setHiding(true)}>
-                    <Lock className="h-3.5 w-3.5" /> Leave at a hidden price
-                  </button>
-                )}
-              </div>
+              <button className="btn btn-dark" disabled={!mine} onClick={() => (setEditor(true), setTried(false))}>
+                <Sparkles className="h-3.5 w-3.5" /> Add a plan
+              </button>
             )}
-            {hiding && mine && <div className="w-full"><NewHiddenExit p={p} onDone={() => setHiding(false)} onCancel={() => setHiding(false)} /></div>}
           </div>
         )}
         {r && <Sides p={p} r={r} busy={tx.state.busy} can={!!address} onRun={run} onPoke={poke} />}
-        {r && hidden && <HiddenPlan p={p} mine={mine} />}
+        {r && hidden && <HiddenPlan p={p} mine={mine} onEdit={(x) => (setMineOnly(x), setEditor(true), setTried(false))} />}
         {r && (
           <>
             {lastTested && lastTested.hash === planFingerprint(p.pool, r.rules, r.advanced, [p.tickLower, p.tickUpper]) && (
@@ -220,7 +225,7 @@ export default function PositionDetail({ id }: { id: bigint }) {
           price={price}
           rangeLabel={rangeLabel}
           amountsLabel={`${fmt(p.amount0)} ${live.token0.symbol} + ${fmt(p.amount1)} ${live.token1.symbol}`}
-          initialRules={r?.rules ?? emptyRules()}
+          initialRules={(hidden ? mineOnly : r?.rules) ?? emptyRules()}
           initialAdvanced={r?.advanced ?? DEFAULT_ADVANCED}
           initialTested={lastTested}
           ticks={[p.tickLower, p.tickUpper]}
@@ -240,17 +245,17 @@ export default function PositionDetail({ id }: { id: bigint }) {
 /** The live sides of the rule: what they do, whether they can run now, and why not. */
 function Sides({ p, r, busy, can, onRun, onPoke }: { p: Position; r: RuleInfo; busy: boolean; can: boolean; onRun: (l: LaneId) => void; onPoke: (l: LaneId) => void }) {
   const lanes = liveLanes(r);
-  const hidden = isHiddenPlan(r.rules); // both sides say the same, and which of them is used is not public
+  if (isShell(r.rules)) return <HiddenSides p={p} r={r} />;
   return (
     <div className="flex flex-col divide-y divide-[var(--line2)]">
       {LANES.map((lane) => {
         const L = lanes[lane];
         const text = r.status === "home" ? describeLane(p.pool, lane, L, r.rules.plan) : L.trigger ? `${describeWhen(p.pool, lane, L)}: come back into the same range.` : null;
-        if (!text || (hidden && lane === "up" && !r.ready.up)) return null;
+        if (!text) return null;
         return (
           <div key={lane} className="flex items-center gap-3 py-2.5 text-[13px] first:pt-0">
             <div className="flex-1">
-              <span className={`mb-1 inline-block rounded-full px-2 py-0.5 text-[12px] font-semibold ${lane === "up" ? "bg-[var(--sage-lt)] text-[var(--sage)]" : "bg-[var(--rose-lt)] text-[var(--rose)]"}`}>{hidden ? "At a hidden price" : laneTitle(p.pool, lane, L)}</span>
+              <span className={`mb-1 inline-block rounded-full px-2 py-0.5 text-[12px] font-semibold ${lane === "up" ? "bg-[var(--sage-lt)] text-[var(--sage)]" : "bg-[var(--rose-lt)] text-[var(--rose)]"}`}>{laneTitle(p.pool, lane, L)}</span>
               <div />
               {atPrices(p.pool, text, priceRange(p.pool, p.tickLower, p.tickUpper))}
               {r.memo[lane] && <MemoLine m={r.memo[lane]!} pool={p.pool} lane={lane} />}
@@ -275,6 +280,23 @@ function Sides({ p, r, busy, can, onRun, onPoke }: { p: Position; r: RuleInfo; b
         );
       })}
       {r.rules.plan && <PlanLines p={p} r={r} />}
+    </div>
+  );
+}
+
+/** What everybody sees of a hidden plan: the steps. Two sides that do the same are one line. */
+function HiddenSides({ p, r }: { p: Position; r: RuleInfo }) {
+  const lanes = liveLanes(r);
+  const texts = [...new Set(LANES.map((l) => (r.status === "home" ? describeLane(p.pool, l, lanes[l], r.rules.plan) : lanes[l].trigger ? `${describeWhen(p.pool, l, lanes[l])}: come back into the same range.` : null)))].filter((t): t is string => !!t);
+  return (
+    <div className="flex flex-col gap-2 text-[13px]">
+      {texts.map((t) => (
+        <div key={t}>
+          <span className="mb-1 inline-block rounded-full bg-[var(--line2)] px-2 py-0.5 text-[12px] font-semibold text-[var(--ink)]">Hidden conditions</span>
+          <div />
+          {t}
+        </div>
+      ))}
     </div>
   );
 }

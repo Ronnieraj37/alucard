@@ -1,19 +1,22 @@
-// Loans, hidden exits and hidden orders on a LOCAL fork of BNB Chain's testnet (script/rehearse-bnb.sh): the app's own
+// Loans, hidden plans and hidden orders on a LOCAL fork of BNB Chain's testnet (script/rehearse-bnb.sh): the app's own
 // code and the bot, against our contracts, Uniswap's, Permit2 and Zama's. Encryption is real: Zama's service makes every
 // input. Decryption cannot be (its key holders do not know our fork), so the answers are worked out here from the levels we
-// chose, and the one contract that checks their signatures is replaced on the fork.
-// It refuses any RPC that is not on this machine.
+// chose, and the one contract that checks their signatures is replaced on the fork. Who may read an answer is asked of Zama's
+// own access list on the fork, so an answer that should be private is one here too.
+// It refuses any RPC that is not on this machine. PARTS=loans,orders,plans runs only some of it.
 import { type Hex, createPublicClient, createWalletClient, erc20Abi, http, parseAbi, parseEther } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { positionManagerAbi } from "../../lib/abis-extra";
 import { type Step, attachCalls, beforeOpen, openCalls, remix, suggestMaxCost, runCostNow } from "../../lib/autopilot";
 import { CHAIN, CHAIN_ID } from "../../lib/chain";
-import { type Plan, USUAL, allow, cancelOrder, closeDesk, closeExtra, closeMins, deskMaxCost, healthLevel, makeDesk, nextDesk, openDesk, outcomes, placeOrder, sealDesk, sealPlan, sendStable, split } from "../../lib/desk";
+import { type Plan, USUAL, allow, cancelOrder, chooseKeeper, closeDesk, closeExtra, closeMins, deskMaxCost, healthLevel, makeDesk, nextDesk, openDesk, outcomes, placeOrder, sealDesk, sealPlan, sendStable, split } from "../../lib/desk";
 import { autopilotAbi, faucetAbi, loanDeskAbi, mockAggregatorAbi, pricesAbi, privateLensAbi } from "../../lib/generated/abis";
 import { planMix, poolState } from "../../lib/mix";
 import { CORE, type Pool, type Token, ZERO, priceAtTick, rangeAround, toRaw } from "../../lib/pools";
-import { LOAN_POOL, PRIVATE, deskOf, levelAt, orderOf, planLevels, type RawOrder } from "../../lib/private";
-import { DEFAULT_ADVANCED, type Rules, slotsOf } from "../../lib/rules";
+import { METERS, hide, isShell, unhide } from "../../lib/hidden";
+import { loadPosition } from "../../lib/positions";
+import { LOAN_POOL, type OrderStep, PRIVATE, deskOf, orderHandles, orderLevels, orderOf, planHandles, readPlan, type RawOrder } from "../../lib/private";
+import { DEFAULT_ADVANCED, type Rules, describeLane } from "../../lib/rules";
 import { type Answer, seal } from "../../lib/zama";
 import { arbitrage } from "./arb";
 import { type Env, env, reason } from "./env";
@@ -28,6 +31,7 @@ const rpc = (method: string, params: unknown[]) => client.request({ method: meth
 const pool: Pool = LOAN_POOL;
 const [bnb, usdt] = [pool.token0, pool.token1];
 
+const PARTS = (process.env.PARTS ?? "loans,orders,plans").split(",");
 let failures = 0;
 const check = (ok: boolean, what: string) => {
   console.log(`${ok ? "  ok  " : "  FAIL"} ${what}`);
@@ -69,14 +73,30 @@ async function mockFeed(token: Token) {
 }
 
 // ---- Zama's key holders, on the fork
-const secrets: { level: bigint; rising: boolean; who: string }[] = [];
-const answers = new Map<Hex, boolean>();
-/** Every question the contracts asked, answered from the levels above. */
+const secrets = new Map<string, (at: bigint) => bigint>(); // "contract:topics" of a question -> its answer
+const answers = new Map<Hex, bigint>();
+const ACL = "0x9Adac873Ae2f737AF011f0778305Cff0B220ac36" as Hex; // Zama's, on BNB Chain's testnet (ZamaConfig.sol)
+const aclAbi = parseAbi(["function isAllowedForDecryption(bytes32) view returns (bool)", "function persistAllowed(bytes32, address) view returns (bool)"]);
+let peeked = 0;
+/** What the key holders would sign for everybody: only an answer that was made public. */
 async function answerer(handle: Hex): Promise<Answer> {
-  const yes = answers.get(handle);
-  if (yes === undefined) throw new Error("not ready");
-  return { yes, proof: "0x00" };
+  const value = answers.get(handle);
+  if (value === undefined) throw new Error("not ready");
+  if (!(await client.readContract({ address: ACL, abi: aclAbi, functionName: "isAllowedForDecryption", args: [handle] }))) throw new Error("not public");
+  return { value, proof: "0x00" };
 }
+/** What they would tell one wallet alone. */
+const peeker = (who: Hex) => async (_: Hex, handle: Hex) => {
+  const value = answers.get(handle);
+  if (value === undefined) throw new Error("not ready");
+  if (!(await client.readContract({ address: ACL, abi: aclAbi, functionName: "persistAllowed", args: [handle, who] }))) throw new Error("not allowed");
+  peeked++;
+  return value;
+};
+const met = (levels: number[], at: bigint) => {
+  const m = Array.from({ length: METERS }, (_, i) => Number((at >> BigInt(32 * i)) & 0xffffffffn));
+  return [0, METERS].some((g) => m.every((x, i) => x >= levels[g + i])) ? 1n : 0n;
+};
 async function fakeKeyHolders() {
   const { bytecode } = await import("node:fs").then((fs) => ({ bytecode: JSON.parse(fs.readFileSync("../out/AnyAnswer.sol/AnyAnswer.json", "utf8")).bytecode.object as Hex }));
   const { contractAddress } = await client.waitForTransactionReceipt({ hash: await deployer.wallet.deployContract({ abi: [], bytecode }) });
@@ -100,7 +120,7 @@ async function main() {
     await arbitrage(bots, 5, () => {});
   };
   const said: string[] = [];
-  const keeper = new PrivateKeeper(bots, (l) => said.push(l), { answer: answerer });
+  const keeper = new PrivateKeeper(bots, (l) => said.push(l), { answer: answerer, peek: peeker(bots.account!.address) });
   /** One round of the whole bot, with the answers there by the time the next one starts. */
   const round = async () => {
     const before = await client.getBlockNumber();
@@ -108,17 +128,16 @@ async function main() {
     // answer what was just asked, from the secrets
     const logs = (await client.getBlockNumber()) > before ? await client.getLogs({ fromBlock: before + 1n }) : [];
     for (const log of logs) {
-      const secret = secrets.find((s) => s.who === `${log.address.toLowerCase()}:${log.topics.slice(1).join(":")}`);
+      const secret = secrets.get(`${log.address.toLowerCase()}:${log.topics.slice(1).join(":")}`);
       if (!secret) continue;
       const words = log.data.slice(2).match(/.{64}/g) ?? [];
       if (words.length !== 2) continue;
-      const at = BigInt(`0x${words[0]}`);
-      answers.set(`0x${words[1]}`, secret.rising ? secret.level <= at : secret.level >= at);
+      answers.set(`0x${words[1]}`, secret(BigInt(`0x${words[0]}`)));
     }
     await new Promise((r) => setTimeout(r, 50));
     const k = await keep(bots, (l) => said.push(l), false, await keeper.owners());
     for (const w of [...p.waits, ...k.waits]) said.push(`  waits: ${w}`);
-    return { ...p, ran: k.ran };
+    return { ...p, ran: p.ran + k.ran };
   };
   const rounds = async (n: number) => {
     const all = [];
@@ -136,6 +155,7 @@ async function main() {
   const price = await priceNow();
   console.log(`\nBNB at $${price.toFixed(2)}, everything deployed`);
 
+  if (PARTS.includes("loans")) {
   // ------------------------------------------------------------------ loans
   console.log("\na loan with a hidden level, as the app opens it");
   const alice = await person();
@@ -148,7 +168,7 @@ async function main() {
   const sealed = await seal(client as never, alice.wallet, PRIVATE!.health, [healthLevel(plan.protectAt)]);
   console.log(`       encrypted by Zama's service in ${((Date.now() - t) / 1000).toFixed(1)} s`);
   await send(alice, sealDesk(at.address, sealed));
-  secrets.push({ level: healthLevel(plan.protectAt), rising: false, who: `${PRIVATE!.health.toLowerCase()}:${topic(at.address)}` });
+  secrets.set(`${PRIVATE!.health.toLowerCase()}:${topic(at.address)}`, (h) => (h <= healthLevel(plan.protectAt) ? 1n : 0n));
   const cost = await deskMaxCost(client as never);
   const opened = await send(alice, await openDesk(client as never, at.address, plan, cost, await deadline()));
   const read = async (a: Hex) => deskOf(await client.readContract({ address: PRIVATE!.lens, abi: privateLensAbi, functionName: "desk", args: [a, PRIVATE!.health] }));
@@ -215,26 +235,29 @@ async function main() {
   const steal = await client.simulateContract({ address: carols, abi: loanDeskAbi, functionName: "withdrawCollateral", args: [1n, bob.account.address], account: bob.account }).then(() => "went through", reason);
   check(steal === "NotOwner", `a stranger taking it out again: ${steal}`);
 
+  }
+  if (PARTS.includes("orders")) {
   // ------------------------------------------------------------------ hidden orders
   console.log("\nhidden orders");
   const dave = await person();
   await drip(dave);
-  const place = async (sell: Token, limit: boolean, at_: number, amount: number, tip: number) => {
+  const place = async (who: Person, sell: Token, limit: boolean, steps: OrderStep[], amount: number, tip: number) => {
     const zeroForOne = sell.address === pool.token0.address;
     const rising = limit === zeroForOne;
-    const level = levelAt(pool, at_, rising);
-    for (const x of await allow(client, dave.account.address, sell, PRIVATE!.orders, toRaw(amount, 18))) await send(dave, x);
-    const enc = await seal(client as never, dave.wallet, PRIVATE!.orders, [level]);
-    await send(dave, placeOrder({ pool, sell, limit, amount: toRaw(amount, 18), tip: toRaw(tip, 18), slippagePct: 1, expiry: 0 }, enc));
-    const all = await client.readContract({ address: PRIVATE!.lens, abi: privateLensAbi, functionName: "ordersOf", args: [PRIVATE!.orders, dave.account.address] });
+    const levels = orderLevels(pool, steps, rising);
+    for (const x of await allow(client, who.account.address, sell, PRIVATE!.orders, toRaw(amount, 18))) await send(who, x);
+    const enc = await seal(client as never, who.wallet, PRIVATE!.orders, levels, "euint32");
+    await send(who, placeOrder({ pool, sell, limit, amount: toRaw(amount, 18), tip: toRaw(tip, 18), slippagePct: 1, expiry: 0 }, enc));
+    const all = await client.readContract({ address: PRIVATE!.lens, abi: privateLensAbi, functionName: "ordersOf", args: [PRIVATE!.orders, who.account.address] });
     const id = all[all.length - 1].id;
-    secrets.push({ level, rising, who: `${PRIVATE!.orders.toLowerCase()}:${topic(id)}` });
+    secrets.set(`${PRIVATE!.orders.toLowerCase()}:${topic(id)}`, (at) => levels.slice(0, 4).reduce((t, l, i) => t + ((rising ? l <= at : l >= at) ? levels[4 + i] : 0n), 0n));
     return id;
   };
+  const all = (price: number): OrderStep[] => [{ price, share: 1 }];
   const p0 = await priceNow();
   const sellAt = p0 * 1.05;
-  void [await place(bnb, true, sellAt, 2, 0.001), await place(usdt, true, p0 * 0.95, 1_000, 0), await place(bnb, false, p0 * 0.93, 1, 0.001)];
-  const orders = async () => (await client.readContract({ address: PRIVATE!.lens, abi: privateLensAbi, functionName: "ordersOf", args: [PRIVATE!.orders, dave.account.address] })).map((o) => orderOf(o as RawOrder)!);
+  void [await place(dave, bnb, true, all(sellAt), 2, 0.001), await place(dave, usdt, true, all(p0 * 0.95), 1_000, 0), await place(dave, bnb, false, all(p0 * 0.93), 1, 0.001)];
+  const orders = async (who = dave) => (await client.readContract({ address: PRIVATE!.lens, abi: privateLensAbi, functionName: "ordersOf", args: [PRIVATE!.orders, who.account.address] })).map((o) => orderOf(o as RawOrder)!);
   check((await orders()).map((o) => `${o.limit ? "limit" : "stop"} ${o.sell.symbol}`).join() === "limit BNB,limit USDT,stop BNB", "sell 2 BNB on a rise, buy with 1,000 USDT on a fall, stop 1 BNB");
   await rounds(2);
   check((await orders()).every((o) => o.status === "open"), "at today's price nothing fills");
@@ -251,42 +274,105 @@ async function main() {
   check(left[1].status === "filled" && gotB >= (1_000 / (p0 * 0.95)) * 0.999, `BNB -8%: bought ${gotB.toFixed(3)} BNB at $${(1_000 / gotB).toFixed(2)} (asked for $${(p0 * 0.95).toFixed(2)})`);
   check(left[2].status === "filled", "and the stop sold");
   await market(0);
-  const last = await place(usdt, true, p0 * 0.5, 100, 0);
+  const last = await place(dave, usdt, true, all(p0 * 0.5), 100, 0);
   const u1 = await held(dave.account.address, usdt);
   await send(dave, cancelOrder(last, dave.account.address));
   check(near((await held(dave.account.address, usdt)) - u1, 100, 0.0001), "an order taken back returns everything");
 
-  // ------------------------------------------------------------------ a hidden exit on an ordinary position
-  console.log("\na hidden exit on an ordinary position (and the app's two-step deposit)");
+  console.log("\nseveral hidden steps, seen by one keeper only");
+  const fay = await person();
+  await drip(fay);
+  await send(fay, chooseKeeper(bots.account!.address));
+  const steps: OrderStep[] = [{ price: p0 * 1.03, share: 0.3 }, { price: p0 * 1.08, share: 0.2 }];
+  const ladder = await place(fay, bnb, true, steps, 4, 0.004);
+  const peeks = peeked;
+  await rounds(3);
+  let o = (await orders(fay))[0];
+  check(peeked > peeks && o.raw.noneAt === 0 && o.raw.dueAt === 0, "nothing due: the keeper knows, the chain does not say");
+  const f0 = await held(fay.account.address, usdt);
+  await market(4);
+  await rounds(5);
+  o = (await orders(fay))[0];
+  const f1 = await held(fay.account.address, usdt);
+  check(Math.abs(o.filled - 0.3) < 1e-6 && (f1 - f0) / (4 * 0.3 * 0.999) >= p0 * 1.03 * 0.999, `BNB +4%: 30% sold at $${((f1 - f0) / (4 * 0.3 * 0.999)).toFixed(2)} (asked for $${(p0 * 1.03).toFixed(2)})`);
+  await market(9);
+  await rounds(5);
+  o = (await orders(fay))[0];
+  check(Math.abs(o.filled - 0.5) < 1e-6 && o.status === "open", "BNB +9%: 20% more; that the rest is never meant to trade is not public");
+  const f2 = await held(fay.account.address, bnb);
+  await send(fay, cancelOrder(ladder, fay.account.address));
+  check(near((await held(fay.account.address, bnb)) - f2, 2, 0.01), "the other half comes back");
+  check((await orderHandles(client as never, ladder)).length === 8, "eight encrypted numbers are all the contract has of it");
+
+  }
+  if (PARTS.includes("plans")) {
+  // ------------------------------------------------------------------ hidden plans on ordinary positions
+  console.log("\na hidden plan on an ordinary position");
+  await market(0);
+  const open2 = async (who: Person, rules: Rules, widthPct: number, usd: number) => {
+    const range = rangeAround(pool, await tickNow(), widthPct);
+    const mix = await planMix(client as never, pool, range, 0n, toRaw(usd, 18));
+    const { shell, levels } = hide(pool, rules, range);
+    const began = Date.now();
+    const enc = await seal(client as never, who.wallet, PRIVATE!.plans, levels, "euint32"); // before any money moves
+    console.log(`       ${levels.length} levels encrypted by Zama's service in ${((Date.now() - began) / 1000).toFixed(1)} s`);
+    const adv = { ...DEFAULT_ADVANCED, maxCostUsd: suggestMaxCost(await runCostNow(client as never, shell)) };
+    const input = { pool, range, mix, rules: shell, adv, owner: who.account.address, chainId: CHAIN_ID };
+    const had = await client.readContract({ address: usdt.address, abi: erc20Abi, functionName: "balanceOf", args: [who.account.address] });
+    for (const x of await beforeOpen(client as never, input, await deadline())) await send(who, x);
+    const has = await client.readContract({ address: usdt.address, abi: erc20Abi, functionName: "balanceOf", args: [who.account.address] });
+    input.mix = await remix(client as never, pool, range, mix.max0, toRaw(usd, 18) + has - had);
+    const id = await client.readContract({ address: CORE.positionManager, abi: positionManagerAbi, functionName: "nextTokenId" });
+    for (const x of await openCalls(client as never, input, await deadline(), (y) => who.account.signTypedData(y as never))) await send(who, x);
+    const sealing = await send(who, sealPlan(id, enc));
+    const knows = (n: bigint) => {
+      for (const up of [0, 1]) secrets.set(`${PRIVATE!.plans.toLowerCase()}:${topic(n)}:${topic(BigInt(up))}`, (at) => met(levels.map(Number).slice(up * 14, up * 14 + 14), at));
+    };
+    knows(id);
+    return { id, range, levels, shell, knows, gas: sealing.gasUsed };
+  };
+  const liq = (id: bigint) => client.readContract({ address: CORE.positionManager, abi: positionManagerAbi, functionName: "getPositionLiquidity", args: [id] });
   const erin = await person();
   await drip(erin);
-  const range = rangeAround(pool, await tickNow(), 15);
-  const mix = await planMix(client as never, pool, range, 0n, toRaw(2_000, 18));
-  const input = { pool, range, mix, adv: DEFAULT_ADVANCED, owner: erin.account.address, chainId: CHAIN_ID };
-  const e0 = [await client.getBalance({ address: erin.account.address }), await client.readContract({ address: usdt.address, abi: erc20Abi, functionName: "balanceOf", args: [erin.account.address] })];
-  for (const x of await beforeOpen(client as never, input, await deadline())) await send(erin, x);
-  const uNow = await client.readContract({ address: usdt.address, abi: erc20Abi, functionName: "balanceOf", args: [erin.account.address] });
-  input.mix = await remix(client as never, pool, range, mix.max0, toRaw(2_000, 18) + uNow - e0[1]);
-  const id = await client.readContract({ address: CORE.positionManager, abi: positionManagerAbi, functionName: "nextTokenId" });
-  for (const x of await openCalls(client as never, input, await deadline(), (y) => erin.account.signTypedData(y as never))) await send(erin, x);
-  const exit = (): Rules["down"] => ({ trigger: { kind: "card", contract: PRIVATE!.plans }, actions: [{ kind: "withdraw", pct: 100 }, { kind: "convert", to: "quote" }], repeat: false });
-  const rules: Rules = { down: exit(), up: { trigger: null, actions: [], repeat: false } };
   const now = await priceNow();
-  const [lower, upper] = planLevels(pool, now * 0.94, null);
-  const enc = await seal(client as never, erin.wallet, PRIVATE!.plans, [lower, upper]);
-  await send(erin, sealPlan(id, enc));
-  const adv = { ...DEFAULT_ADVANCED, maxCostUsd: suggestMaxCost(await runCostNow(client as never, rules)) };
-  for (const x of await attachCalls(client as never, { id, pool, range, rules, adv, owner: erin.account.address, chainId: CHAIN_ID, subscriber: ZERO }, await deadline(), (y) => erin.account.signTypedData(y as never))) await send(erin, x);
-  secrets.push({ level: lower, rising: false, who: `${PRIVATE!.plans.toLowerCase()}:${topic(id)}:${topic(0n)}` });
-  check(slotsOf(pool, rules).down === "lower" && (await client.readContract({ address: CORE.autopilot, abi: autopilotAbi, functionName: "ruleOf", args: [id] })).condition.toLowerCase() === PRIVATE!.plans.toLowerCase(), `position #${id}: leave at a hidden price`);
-  await market(-4);
+  const out: Rules["down"]["actions"] = [{ kind: "withdraw", pct: 100 }, { kind: "convert", to: "quote" }];
+  const wants: Rules = { hidden: true, down: { trigger: { kind: "price", price: now * 0.9 }, trigger2: { kind: "trail", trailPct: 6 }, combine: "or", actions: out, repeat: false }, up: { trigger: null, actions: [], repeat: false } };
+  const a1 = await open2(erin, wants, 15, 2_000);
+  const pos = await loadPosition(client as never, a1.id);
+  const shell = pos && "pool" in pos ? pos.rule!.rules : null;
+  const handles = await planHandles(client as never, erin.account.address, a1.id);
+  check(!!shell && isShell(shell) && describeLane(pool, "down", shell.down) === describeLane(pool, "up", shell.up), `position #${a1.id}: both sides look the same from outside ("${describeLane(pool, "down", shell!.down)}")`);
+  const back2 = unhide(pool, shell!, a1.levels);
+  check(handles.length === 28 && !back2.up.trigger && back2.down.trigger2?.kind === "trail" && back2.down.combine === "or", `only its owner can put it together again: "${describeLane(pool, "down", back2.down)}" (stored for ${a1.gas} gas)`);
   await rounds(3);
-  const liq = () => client.readContract({ address: CORE.positionManager, abi: positionManagerAbi, functionName: "getPositionLiquidity", args: [id] });
-  check((await liq()) > 0n, "BNB -4%: it stays");
+  await market(5);
+  await rounds(3);
+  check((await liq(a1.id)) > 0n, "BNB +5%: it stays, and the high is noted");
   const e1 = await held(erin.account.address, usdt);
-  await market(-7);
+  await market(-2);
   const rs = await rounds(4);
-  check((await liq()) === 0n && rs.some((x) => x.ran === 1), `BNB -7%: out into ${((await held(erin.account.address, usdt)) - e1).toFixed(0)} USDT`);
+  check((await liq(a1.id)) === 0n && rs.some((x) => x.ran >= 1), `then 6.7% down from that high, only 2% under the start: out into ${((await held(erin.account.address, usdt)) - e1).toFixed(0)} USDT`);
+
+  console.log("\na hidden plan that follows the price, and keeps its secret in each new position");
+  await market(0);
+  const gus = await person();
+  await drip(gus);
+  await send(gus, chooseKeeper(bots.account!.address));
+  const goes: Rules = { hidden: true, down: { trigger: { kind: "leave", bufferPct: 1 }, actions: [{ kind: "follow", widthPct: 4 }], repeat: true }, up: { trigger: { kind: "leave", bufferPct: 1 }, actions: [{ kind: "follow", widthPct: 4 }], repeat: true } };
+  const g = await open2(gus, goes, 4, 2_000);
+  await rounds(2);
+  await rpc("evm_increaseTime", [3700]);
+  await market(-4.5);
+  await rounds(3);
+  check((await liq(g.id)) > 0n && (await readPlan(client as never, g.id)).lower.no === 0n, "BNB -4.5%, out of its range but not far enough: it stays, and nobody else is told");
+  const next = await client.readContract({ address: CORE.positionManager, abi: positionManagerAbi, functionName: "nextTokenId" });
+  await market(-6.5);
+  g.knows(next);
+  await rounds(5);
+  const moved = await loadPosition(client as never, next);
+  check((await liq(next)) > 0n && !!moved && "pool" in moved && moved.owner.toLowerCase() === gus.account.address.toLowerCase() && isShell(moved.rule?.rules), `BNB -6.5%: position #${next} is around the new price, its owner's`);
+  check((await planHandles(client as never, gus.account.address, next)).join() === (await planHandles(client as never, gus.account.address, g.id)).join(), "with the same hidden conditions, without asking its owner anything");
+  }
 
   if (failures) {
     console.log("\nwhat the bot said:\n" + said.slice(-25).join("\n"));

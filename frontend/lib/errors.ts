@@ -2,11 +2,11 @@
 // that Autopilot refused, say): they are unwrapped until the innermost one.
 import { type Abi, BaseError, type Hex, decodeAbiParameters, decodeErrorResult } from "viem";
 import { positionManagerAbi, universalRouterAbi } from "./abis-extra";
-import { autopilotAbi, hiddenOrdersAbi, loanDeskAbi, sealedHealthAbi, sealedPlansAbi } from "./generated/abis";
+import { autopilotAbi, hiddenOrdersAbi, keepersAbi, loanDeskAbi, sealedHealthAbi, sealedPlansAbi } from "./generated/abis";
 
 const WRAPPED = "0x90bfb865"; // WrappedError(address target, bytes4 selector, bytes reason, bytes details)
 const FAILED = "0x2c4029e9"; // ExecutionFailed(uint256 commandIndex, bytes message), from the Universal Router
-const abi = [...autopilotAbi, ...positionManagerAbi, ...universalRouterAbi, ...loanDeskAbi, ...sealedHealthAbi, ...sealedPlansAbi, ...hiddenOrdersAbi].filter((x) => x.type === "error") as unknown as Abi;
+const abi = [...autopilotAbi, ...positionManagerAbi, ...universalRouterAbi, ...loanDeskAbi, ...sealedHealthAbi, ...sealedPlansAbi, ...keepersAbi, ...hiddenOrdersAbi].filter((x) => x.type === "error") as unknown as Abi;
 
 /** The revert data somewhere inside an error, whatever the wallet or node wrapped it in. */
 function revertData(e: unknown): Hex | null {

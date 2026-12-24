@@ -50,6 +50,9 @@ import Backtest from "@/components/Backtest";
 import type { ReplayRange } from "@/lib/replay";
 import { Field, PoolIcons, Suffix, useMenu } from "@/components/ui";
 import { ruleBookAbi } from "@/lib/generated/abis";
+import { hideProblems } from "@/lib/hidden";
+import { PRIVATE } from "@/lib/private";
+import { HideSwitch } from "@/components/private/common";
 import { CORE, type Pool, fmt, poolByIndex, priceAtTick } from "@/lib/pools";
 import {
   type Action,
@@ -299,7 +302,10 @@ export default function StrategyEditor(p: StrategyEditorProps) {
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   }, []);
-  const v = useMemo(() => validate(pool, rules, p.ticks), [pool, rules, p.ticks]);
+  const v = useMemo(() => {
+    const plain = validate(pool, rules, p.ticks);
+    return rules.hidden ? { ...plain, advice: [...plain.advice, ...hideProblems(pool, rules)] } : plain;
+  }, [pool, rules, p.ticks]);
   const empty = !rules.down.trigger && !rules.up.trigger;
   const errors = allErrors(v);
   const ready = !empty && isValid(v);
@@ -326,7 +332,7 @@ export default function StrategyEditor(p: StrategyEditorProps) {
     const t = id ? templateFor(id) : null;
     if (!t) return;
     if (!empty && !window.confirm("Replace the current plan with this template?")) return;
-    setRules(t);
+    setRules({ ...t, hidden: rules.hidden });
     setTemplate(id);
     setOpen(null);
     setAdding(null);
@@ -455,6 +461,7 @@ export default function StrategyEditor(p: StrategyEditorProps) {
               </div>
             </div>
           </div>
+          {PRIVATE && <HideSwitch on={!!rules.hidden} set={(hidden) => setRules((r) => ({ ...r, hidden }))} />}
           <div className="fl-split" aria-hidden="true" />
           <div className="fl-lanes">
             {LANES.map((lane) => (
@@ -484,7 +491,7 @@ export default function StrategyEditor(p: StrategyEditorProps) {
               first={p.ask}
               onClose={() => setChat(false)}
               onApply={(r) => {
-                setRules(r);
+                setRules((now) => ({ ...r, hidden: now.hidden }));
                 setTemplate("");
                 setOpen(null);
                 setAdding(null);

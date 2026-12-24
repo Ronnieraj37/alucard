@@ -33,6 +33,7 @@ contract PrivateLens {
         uint256 venusHealth; // 0 when Venus gives no price now
         uint256 protectBelow; // the public level
         bool sealedLevel; // its rule asks SealedHealth
+        uint64 round; // counts new levels: an answer is about one of them
         uint64 floor;
         uint64 yesAt;
         uint64 noAt;
@@ -64,6 +65,7 @@ contract PrivateLens {
         uint256 id;
         address owner; // 0 = its rule is not a hidden one
         address keeper; // the only one who may ask, besides the owner (0 = anyone)
+        uint256 plan; // its number: another one with every new plan (0 = nothing stored yet)
         bool priced; // the two sides are known
         uint256 lowerWord; // the rule's sides, as the Autopilot has them
         uint256 upperWord;
@@ -94,7 +96,7 @@ contract PrivateLens {
             (v.whyLower, v.whyUpper) = (pilot.whyNot(v.id, false), pilot.whyNot(v.id, true));
             v.sealedLevel = pilot.ruleOf(v.id).condition == address(guard);
         }
-        (, v.yesAt, v.noAt, v.floor,) = guard.guardOf(address(d));
+        (, v.yesAt, v.noAt, v.floor, v.round) = guard.guardOf(address(d));
     }
 
     function desks(LoanDesks all, SealedHealth guard, uint256 from, uint256 size)
@@ -142,6 +144,7 @@ contract PrivateLens {
         IAutopilot.Rule memory rule = all.pilot().ruleOf(id);
         if (rule.condition != address(all)) return v;
         (v.owner, v.keeper) = (rule.owner, all.keepers().keeperOf(rule.owner));
+        v.plan = all.planOf(rule.owner, id);
         (v.lowerWord, v.upperWord) = (rule.lower, rule.upper);
         try all.stateOf(id, false) returns (SealedPlans.State memory lower) {
             (v.lower, v.upper, v.priced) = (lower, all.stateOf(id, true), true);

@@ -32,7 +32,7 @@ const e = env(DRY ? undefined : key);
 const started = Date.now();
 // loans, hidden exits and hidden orders, where they are deployed; with RESERVE_* set, also one loan's private backup money
 const priv = PRIVATE ? new PrivateKeeper(e, (l) => log(l), { reserveStore: fileStore(process.env.RESERVE_FILE ?? ".reserve.json") }) : null;
-const status = { chain: CHAIN_ID, keeper: e.account?.address ?? null, rounds: 0, failures: 0, lastOk: 0, rules: 0, ran: 0, pokes: 0, earnedUsd: 0, spentUsd: 0, waiting: [] as string[], lastError: "", private: { desks: 0, orders: 0, plans: 0, asked: 0, answered: 0, protected: 0, filled: 0, settled: 0, waitingAnswers: 0 } };
+const status = { chain: CHAIN_ID, keeper: e.account?.address ?? null, rounds: 0, failures: 0, lastOk: 0, rules: 0, ran: 0, pokes: 0, earnedUsd: 0, spentUsd: 0, waiting: [] as string[], lastError: "", private: { desks: 0, orders: 0, plans: 0, asked: 0, answered: 0, protected: 0, filled: 0, settled: 0, ran: 0, waitingAnswers: 0 } };
 let privateWaits: string[] = [];
 const log = (l: string) => console.log(`${new Date().toISOString()} ${l}`);
 
@@ -43,7 +43,7 @@ async function round() {
     const p = await priv.round(DRY, flag("--once") ? 60_000 : 0);
     for (const w of p.waits) if (!status.waiting.includes(w)) log(w);
     Object.assign(status.private, { desks: p.desks, orders: p.orders, plans: p.plans, waitingAnswers: p.waitingAnswers });
-    for (const k of ["asked", "answered", "protected", "filled", "settled"] as const) status.private[k] += p[k];
+    for (const k of ["asked", "answered", "protected", "filled", "settled", "ran"] as const) status.private[k] += p[k];
     privateWaits = p.waits;
   }
   const r = await keep(e, log, DRY, desks);

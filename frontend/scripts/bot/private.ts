@@ -1,18 +1,20 @@
-// The keeper's private side (BNB Chain): loan desks, hidden exits and hidden orders. Anyone can run it; it learns nothing
-// that is not public.
+// The keeper's private side (BNB Chain): loan desks, hidden plans and hidden orders. Anyone can run it; it learns nothing
+// that is not public, unless an owner named it as their only keeper: then it reads their answers alone, and keeps each no.
 //
-// A hidden level is found out by asking: "is it reached at today's price?" The contract publishes only the yes or no, Zama's
-// key holders sign it, and the signed answer is brought back. That takes seconds, sometimes much longer, and can fail. So
-// questions are kept here and answered in the background: a round never waits for them, and a desk's public floor needs none.
+// Something hidden is found out by asking: "is it reached now?" Zama's key holders sign the answer, and it is brought back in
+// the same transaction as what it is for. That takes seconds, sometimes much longer, and can fail. So questions are kept here
+// and answered in the background: a round never waits for them, and a desk's public floor needs none.
 //
-// Each question costs a little gas and tells everyone "not yet at this price". So it asks again only once the price has
-// moved a step closer than the last "no", or closer at all after a minute.
-import { type Hex, type PublicClient, type TransactionReceipt } from "viem";
+// Each question costs gas and, asked in public, tells everyone "not yet". So it asks again only once a price has moved a
+// step closer than before, closer at all after a minute, or for a hidden plan now and then: it may be waiting for a time.
+// When it asks depends only on what everyone can see, so that says nothing about a plan either.
+import { type Hex, type PublicClient, type TransactionReceipt, toFunctionSelector } from "viem";
 import { autopilotAbi, hiddenOrdersAbi, loanDeskAbi, loanDesksAbi, pricesAbi, privateLensAbi, sealedHealthAbi, sealedPlansAbi } from "../../lib/generated/abis";
 import { poolState } from "../../lib/mix";
 import { CORE, ZERO, poolByIndex } from "../../lib/pools";
-import { LOAN_POOL, PRIVATE, type RawOrder, roomFor } from "../../lib/private";
-import { type Answer, answer } from "../../lib/zama";
+import { FEES, METERS, PAST, PRICE, TRAIL } from "../../lib/hidden";
+import { LOAN_POOL, PARTS, PRIVATE, type RawOrder, roomFor } from "../../lib/private";
+import { type Answer, answer, peek } from "../../lib/zama";
 import { type Env, reason } from "./env";
 import { bid } from "./keeper";
 import { type Outcome, Reserve, type Store, fromEnv } from "./reserve";
@@ -26,27 +28,65 @@ const TRIES = 8; // bringing one answer back: then it is asked anew
 const GIVE_UP = 30 * 60_000; // an answer that has not come by then: the price has moved on, a new question is asked
 const RETRY = 15_000;
 const SETTLE_USD = 1; // money lying in a desk is used once it is worth its gas
+const PLAN_ROOM = 10; // ticks: a plan is asked this far behind the market, so that a yes survives a small bounce
+const PLAN_CLOCK = Number(process.env.PLAN_CLOCK_MINUTES ?? 30) * 60_000; // ask a plan at least this often: it may wait for a time
+const NOTE_STEP = 10; // ticks: a trailing stop's best price is noted when it moved this far
+const SIDE_OFF = toFunctionSelector("SideOff()");
 
-type Question = { subject: string; at: bigint; what: string; handle: Hex; tries: number; prove: (a: Answer) => Promise<TransactionReceipt | null>; since: number; next: number; busy: boolean; got: Answer | null };
-export type PrivateRound = { desks: number; orders: number; plans: number; asked: number; answered: number; protected: number; filled: number; settled: number; waitingAnswers: number; waits: string[] };
+type Question = {
+  subject: string;
+  at: bigint;
+  what: string;
+  handle: Hex;
+  contract: Hex;
+  quiet: boolean; // only we can read the answer, until `show`
+  positive: (value: bigint) => boolean;
+  show: () => Promise<TransactionReceipt | null>;
+  act: (a: Answer) => Promise<TransactionReceipt | null>; // prove a yes, and do what it is for
+  prove: (a: Answer) => Promise<TransactionReceipt | null>;
+  tries: number;
+  since: number;
+  next: number;
+  busy: boolean;
+  got: Answer | null;
+};
+type Side = { at: bigint; due: boolean; noted: { since: number; best: number; awaySince: number }; next: { since: number; best: number; awaySince: number } };
+type Plan = { id: bigint; plan: bigint; owner: Hex; keeper: Hex; lower: Side; upper: Side };
+type Ways = Pick<Question, "positive" | "show" | "act" | "prove">;
+export type PrivateRound = { desks: number; orders: number; plans: number; asked: number; answered: number; protected: number; filled: number; settled: number; ran: number; waitingAnswers: number; waits: string[] };
 type Answerer = (handle: Hex) => Promise<Answer>;
+type Peeker = (contract: Hex, handle: Hex) => Promise<bigint>;
+const meter = (v: bigint, i: number) => Number((v >> BigInt(32 * i)) & 0xffffffffn);
 
 /** Everything it remembers between rounds. A restart only loses open questions: they are asked again as the price moves. */
 export class PrivateKeeper {
   #questions = new Map<Hex, Question>();
   #answer: Answerer;
+  #peek: Peeker;
   #askedLast = new Map<string, number>(); // when, by level
+  #quietNo = new Map<string, bigint>(); // the furthest no that only we know, by level
+  #peak = new Map<string, { at: number[]; since: number }>(); // the nearest meters a plan was asked about lately
+  #noRate = new Set<string>(); // plans whose yes was lost to the fees' yearly rate: ask once without it
   #room = new Map<bigint, number>(); // more room than the formula says, for orders that turned out to need it
   #reserve: { it: Reserve; desk: string } | null = null;
+  #now!: PrivateRound; // the round that is on: an answer often comes back in a later one than its question
 
   constructor(
     private e: Env,
     private log: (l: string) => void,
-    opts: { answer?: Answerer; reserveStore?: Store; env?: Record<string, string | undefined> } = {},
+    opts: { answer?: Answerer; peek?: Peeker; reserveStore?: Store; env?: Record<string, string | undefined> } = {},
   ) {
     this.#answer = opts.answer ?? ((h) => answer(e.client, e.wallet!, h));
+    this.#peek = opts.peek ?? ((c, h) => peek(e.client, e.wallet!, c, h));
     const c = opts.reserveStore ? fromEnv(opts.env ?? process.env) : null;
     if (c) this.#reserve = { it: new Reserve(c, opts.reserveStore!), desk: c.desk.toLowerCase() };
+  }
+
+  /** Whether we may ask about this owner's levels, and whether the answer is ours alone. */
+  #may(owner: Hex, keeper: Hex): { ask: boolean; quiet: boolean } {
+    if (keeper === ZERO) return { ask: true, quiet: false };
+    const me = this.e.account?.address.toLowerCase();
+    return { ask: me === keeper.toLowerCase() || me === owner.toLowerCase(), quiet: true };
   }
 
   /** The desks: the main keeper leaves their rules to this one. */
@@ -59,7 +99,8 @@ export class PrivateKeeper {
 
   /** `wait`: how long to wait for answers before the round ends (a keeper that runs once, not all day). */
   async round(dry = false, wait = 0): Promise<PrivateRound> {
-    const r: PrivateRound = { desks: 0, orders: 0, plans: 0, asked: 0, answered: 0, protected: 0, filled: 0, settled: 0, waitingAnswers: 0, waits: [] };
+    const r: PrivateRound = { desks: 0, orders: 0, plans: 0, asked: 0, answered: 0, protected: 0, filled: 0, settled: 0, ran: 0, waitingAnswers: 0, waits: [] };
+    this.#now = r;
     const part = async (name: string, go: () => Promise<void>) => {
       try {
         await go();
@@ -113,10 +154,20 @@ export class PrivateKeeper {
         }
 
         const h = Number(d.health) / 1e18;
-        if (d.sealedLevel && d.priced && d.id !== 0n && h < 18 && d.health > d.floor && (d.yesAt === 0n || d.health > d.yesAt) && this.#worth(name, d.health, d.noAt, false, HEALTH_STEP)) {
-          await this.#ask(r, dry, name, `${name}: is it at its hidden level?`, PRIVATE!.health, sealedHealthAbi, [d.desk], (at) => (a) =>
-            this.#send(r, `${name}: bring the answer back`, PRIVATE!.health, sealedHealthAbi, "prove", [d.desk, at, a.yes, a.proof]),
-          );
+        const { ask, quiet } = this.#may(d.owner, d.keeper);
+        const level = `${name}, level ${d.round}`; // what is known of an older one says nothing about this
+        if (ask && d.sealedLevel && d.priced && d.id !== 0n && h < 18 && d.health > d.floor && (d.yesAt === 0n || d.health > d.yesAt) && this.#worth(level, d.health, d.noAt, false, HEALTH_STEP)) {
+          const upper = d.whyUpper !== SIDE_OFF; // the side that watches the loan
+          await this.#ask(r, dry, level, `${name}: is it at its hidden level?`, PRIVATE!.health, sealedHealthAbi, [d.desk], quiet, (at) => ({
+            positive: (v) => v === 1n,
+            show: () => this.#send(this.#now, `${name}: make the yes public`, PRIVATE!.health, sealedHealthAbi, "show", [d.desk, at]),
+            act: async (a) => {
+              const done = await this.#send(this.#now, `${name}: protect`, PRIVATE!.health, sealedHealthAbi, "proveAndProtect", [d.desk, at, a.proof, upper, this.e.account!.address]);
+              if (done) this.#now.protected++;
+              return done;
+            },
+            prove: (a) => this.#send(this.#now, `${name}: bring the answer back`, PRIVATE!.health, sealedHealthAbi, "prove", [d.desk, at, a.value === 1n, a.proof]),
+          }));
         }
         if (this.#reserve?.desk === d.desk.toLowerCase() && d.priced && idle !== null && !dry) this.#told(name, await this.#reserve.it.step({ health: h, debtUsd: Number(d.debtUsd) / 1e8, threshold: 0.8, idleUsd: idle }));
       }
@@ -147,61 +198,116 @@ export class PrivateKeeper {
       for (const o of await client.readContract({ address: PRIVATE!.lens, abi: privateLensAbi, functionName: "orders", args: [PRIVATE!.orders, from, PAGE] })) {
         if (o.status !== 0) continue;
         r.orders++;
-        await this.#order(r, dry, o as RawOrder).catch((err) => r.waits.push(`order #${o.id}: ${reason(err)}`)); // one order never stops the next
+        await this.#order(r, dry, o as RawOrder & { keeper: Hex }).catch((err) => r.waits.push(`order #${o.id}: ${reason(err)}`)); // one order never stops the next
       }
     }
   }
 
-  async #order(r: PrivateRound, dry: boolean, o: RawOrder) {
+  async #order(r: PrivateRound, dry: boolean, o: RawOrder & { keeper: Hex }) {
     const pool = poolByIndex(o.pool);
-    if (!pool || o.market === 0n || (o.expiry && o.expiry * 1000 < Date.now())) return;
+    if (!pool || o.market === 0 || (o.expiry && o.expiry * 1000 < Date.now())) return;
     const [name, limit, most] = [`order #${o.id}`, o.rising === o.zeroForOne, o.slippage * 10];
+    const part = (parts: number) => (o.amount * BigInt(parts)) / BigInt(PARTS);
     if (o.due && dry) return void this.#say(`${name}: fill (nothing sent)`);
     if (o.due && (await this.#send(r, `${name}: fill`, PRIVATE!.orders, hiddenOrdersAbi, "fill", [o.id, this.e.account!.address]))) {
       this.#room.delete(o.id);
       return void r.filled++;
     }
-    const tooTight = o.due && r.waits.at(-1)?.includes("SlippageLimit"); // and not a node that did not answer, say
-    // not reached, or not far enough for all of it: ask, with the room it needs
+    const tooTight = o.due > 0 && r.waits.at(-1)?.includes("SlippageLimit"); // and not a node that did not answer, say
+    // not reached, or not far enough for all of it: ask, with the room it needs. How much is due is only known once it is:
+    // until then, room for a quarter of what is left
     let room = 0;
     if (limit) {
-      const wants = roomFor(o, pool, await poolState(this.e.client, pool)) + (this.#room.get(o.id) ?? 0);
+      const wants = roomFor({ ...o, sell: part(o.due || Math.ceil((PARTS - o.filled) / 4)) }, pool, await poolState(this.e.client, pool)) + (this.#room.get(o.id) ?? 0);
       if (wants > most) r.waits.push(`${name}: large for what this pool holds, within its owner's slippage`);
       room = Math.min(wants, most); // the formula knows only the liquidity at today's price: the contract decides
     }
-    const at = o.rising ? o.market - BigInt(room) : o.market + BigInt(room);
-    if (o.yesAt !== 0n && (o.rising ? at >= o.yesAt : at <= o.yesAt)) {
+    const at = o.rising ? o.market - room : o.market + room;
+    if (o.due && (o.rising ? at >= o.dueAt : at <= o.dueAt)) {
       if (tooTight && limit && room < most) this.#room.set(o.id, (this.#room.get(o.id) ?? 0) + Math.max(5, Math.ceil(room / 2)));
       return;
     }
-    if (!this.#worth(name, at, o.noAt, o.rising, TICK_STEP)) return;
-    await this.#ask(r, dry, name, `${name}: is the market there?`, PRIVATE!.orders, hiddenOrdersAbi, [o.id, room], (asked) => (x) =>
-      this.#send(r, `${name}: bring the answer back`, PRIVATE!.orders, hiddenOrdersAbi, "prove", [o.id, asked, x.yes, x.proof]),
-    );
+    const { ask, quiet } = this.#may(o.owner, o.keeper);
+    if (!ask || !(o.due || this.#worth(name, BigInt(at), BigInt(o.noneAt), o.rising, TICK_STEP))) return;
+    if (o.due && [...this.#questions.values()].some((q) => q.subject === name)) return; // the easier question is open already
+    await this.#ask(r, dry, name, `${name}: is the market there?`, PRIVATE!.orders, hiddenOrdersAbi, [o.id, room], quiet, (asked) => ({
+      positive: (v) => v > BigInt(o.filled),
+      show: () => this.#send(this.#now, `${name}: make the answer public`, PRIVATE!.orders, hiddenOrdersAbi, "show", [o.id, Number(asked)]),
+      act: async (x) => {
+        const done = await this.#send(this.#now, `${name}: fill`, PRIVATE!.orders, hiddenOrdersAbi, "proveAndFill", [o.id, Number(asked), Number(x.value), x.proof, this.e.account!.address]);
+        if (done) (this.#room.delete(o.id), this.#now.filled++);
+        return done;
+      },
+      prove: (x) => this.#send(this.#now, `${name}: bring the answer back`, PRIVATE!.orders, hiddenOrdersAbi, "prove", [o.id, Number(asked), Number(x.value), x.proof]),
+    }));
   }
 
   async #plans(r: PrivateRound, dry: boolean) {
     const { client } = this.e;
     const n = await client.readContract({ address: CORE.autopilot, abi: autopilotAbi, functionName: "count" });
+    r.plans = 0;
     for (let from = 0n; from < n; from += PAGE) {
       for (const p of await client.readContract({ address: PRIVATE!.lens, abi: privateLensAbi, functionName: "plans", args: [PRIVATE!.plans, from, PAGE] })) {
         if (p.owner === ZERO) continue;
         r.plans++;
-        for (const upper of [false, true]) {
-          const name = `position #${p.id}, ${upper ? "upper" : "lower"} side`;
-          if (!p.priced || !(upper ? p.askUpper : p.askLower) || !this.#worth(name, p.at, upper ? p.noUpper : p.noLower, upper, TICK_STEP)) continue;
-          await this.#ask(r, dry, name, `${name}: is its hidden price reached?`, PRIVATE!.plans, sealedPlansAbi, [p.id, upper], (at) => (a) =>
-            this.#send(r, `${name}: bring the answer back`, PRIVATE!.plans, sealedPlansAbi, "prove", [p.id, upper, at, a.yes, a.proof]),
-          );
-        }
+        if (!p.priced || !p.plan) continue;
+        for (const upper of [false, true]) if (await this.#planSide(r, dry, p, upper).catch((err) => void r.waits.push(`position #${p.id}: ${reason(err)}`))) break; // it ran: all we read of it is old
       }
     }
+  }
+
+  /** One side of a hidden plan. True when it ran. */
+  async #planSide(r: PrivateRound, dry: boolean, p: Plan, upper: boolean): Promise<boolean> {
+    const s = upper ? p.upper : p.lower;
+    const name = `position #${p.id}, ${upper ? "upper" : "lower"} side`;
+    const plans = <T extends string>(what: string, functionName: T, args: readonly unknown[]) => this.#send(this.#now, `${name}: ${what}`, PRIVATE!.plans, sealedPlansAbi, functionName, args);
+    const me = this.e.account?.address ?? ZERO;
+    const subject = `${name}, plan ${p.plan}`;
+    const ran = (x: unknown) => {
+      if (x) (this.#now.ran++, this.#peak.delete(subject));
+      return !!x;
+    };
+    if (s.due) return dry ? (this.#say(`${name}: run (nothing sent)`), false) : ran(await plans("run", "run", [p.id, upper, me]));
+    // a best price, or the moment it left its range: plans that wait for those need someone to write them down
+    const [had, has] = [s.noted, s.next];
+    if (!dry && (had.since !== has.since || !had.awaySince !== !has.awaySince || Math.abs(had.best - has.best) >= NOTE_STEP)) await plans("note the price", "note", [p.id, upper]);
+
+    const { ask, quiet } = this.#may(p.owner, p.keeper);
+    if (!ask || !this.#worthPlan(subject, s.at)) return false;
+    const rate = !this.#noRate.delete(subject);
+    await this.#ask(r, dry, subject, `${name}: are its hidden conditions met?`, PRIVATE!.plans, sealedPlansAbi, [p.id, upper, PLAN_ROOM, rate], quiet, (at) => ({
+      positive: (v) => v === 1n,
+      show: () => plans("make the yes public", "show", [p.id, upper, at]),
+      act: async (a) => {
+        const x = await plans("run", "proveAndRun", [p.id, upper, at, a.proof, me]);
+        if (!ran(x) && rate && this.#now.waits.at(-1)?.includes("ConditionNotMet")) (this.#noRate.add(subject), this.#peak.delete(subject));
+        return x;
+      },
+      prove: (a) => plans("bring the answer back", "prove", [p.id, upper, at, a.value === 1n, a.proof]),
+    }));
+    return false;
+  }
+
+  /** Whether a plan's meters came near enough to something new, or it has not been asked for a while. */
+  #worthPlan(name: string, v: bigint): boolean {
+    const now = Array.from({ length: METERS }, (_, i) => meter(v, i));
+    const open = [...this.#questions.values()].filter((q) => q.subject === name).length;
+    let peak = this.#peak.get(name);
+    if (peak && Date.now() - peak.since > PLAN_CLOCK) peak = undefined;
+    const rested = Date.now() - (this.#askedLast.get(name) ?? 0) > PATIENT;
+    const step = rested ? 1 : Number(TICK_STEP);
+    const nearer = !peak || [PRICE, PAST, TRAIL].some((m) => now[m] >= peak.at[m] + step) || now[FEES] > peak.at[FEES] * 1.05 + 10;
+    if (!nearer || open >= OPEN_EACH) return false;
+    this.#peak.set(name, peak ? { ...peak, at: peak.at.map((x, i) => Math.max(x, now[i])) } : { at: now, since: Date.now() });
+    return true;
   }
 
   // ---------------------------------------------------------------- questions
 
   /** Whether asking about `at` now says enough more than the last no, and than the questions still open. */
   #worth(subject: string, at: bigint, no: bigint, rising: boolean, step: bigint): boolean {
+    const ours = this.#quietNo.get(subject); // what only we were told counts as well
+    if (ours !== undefined && (no === 0n || (rising ? ours > no : ours < no))) no = ours;
     const open = [...this.#questions.values()].filter((q) => q.subject === subject);
     if (open.length >= OPEN_EACH) return false;
     const nearer = (than: bigint, by: bigint) => (rising ? at >= than + by : at + by <= than);
@@ -211,26 +317,26 @@ export class PrivateKeeper {
     return no === 0n || nearer(no, rested ? 1n : step);
   }
 
-  async #ask(r: PrivateRound, dry: boolean, subject: string, what: string, address: Hex, abi: unknown, args: readonly unknown[], then: (at: bigint) => Question["prove"]) {
+  async #ask(r: PrivateRound, dry: boolean, subject: string, what: string, address: Hex, abi: unknown, args: readonly unknown[], quiet: boolean, ways: (at: bigint) => Ways) {
     if (dry) return this.#say(`${what} (not asked)`);
     const receipt = await this.#send(r, what, address, abi, "ask", args);
     if (!receipt) return;
-    const log = receipt.logs.find((l) => l.address.toLowerCase() === address.toLowerCase());
+    const log = receipt.logs.filter((l) => l.address.toLowerCase() === address.toLowerCase()).at(-1);
     if (!log) return;
-    const words = log.data.slice(2).match(/.{64}/g) ?? []; // (uint64 at, bytes32 handle), whatever is indexed before
+    const words = log.data.slice(2).match(/.{64}/g) ?? []; // (at, bytes32 handle), whatever is indexed before
     if (words.length < 2) return;
     const [at, handle] = [BigInt(`0x${words[words.length - 2]}`), `0x${words[words.length - 1]}` as Hex];
     this.#askedLast.set(subject, Date.now());
-    this.#questions.set(handle, { subject, at, what, handle, tries: 0, prove: then(at), since: Date.now(), next: 0, busy: false, got: null });
+    this.#questions.set(handle, { subject, at, what, handle, contract: address, quiet, ...ways(at), tries: 0, since: Date.now(), next: 0, busy: false, got: null });
     r.asked++;
   }
 
-  /** Ask Zama for the answers that are not there yet, without waiting for them. */
+  /** Get the answers that are not there yet, without waiting for them. */
   #fetch() {
     for (const q of this.#questions.values()) {
       if (q.busy || q.got || Date.now() < q.next) continue;
       q.busy = true;
-      void this.#answer(q.handle)
+      void (q.quiet ? this.#peek(q.contract, q.handle).then((value): Answer => ({ value, proof: "0x" })) : this.#answer(q.handle))
         .then((a) => (q.got = a))
         .catch(() => (q.next = Date.now() + RETRY)) // often only "not ready yet"
         .finally(() => (q.busy = false));
@@ -246,8 +352,19 @@ export class PrivateKeeper {
   async #bringBack(r: PrivateRound, dry: boolean) {
     for (const q of [...this.#questions.values()]) {
       if (q.got && !dry && Date.now() >= q.next) {
-        if (await q.prove(q.got)) {
-          this.log(`${q.what} ${q.got.yes ? "yes" : "no"}`);
+        const yes = q.positive(q.got.value);
+        if (q.quiet && !yes) {
+          // it stays with us: nobody else learns even that there was a no
+          this.#quietNo.set(q.subject, q.at);
+          this.#questions.delete(q.handle);
+          r.answered++;
+        } else if (q.quiet) {
+          // only a public answer can be proven: from here on it is as if it had been asked in public
+          if (await q.show()) (Object.assign(q, { quiet: false, got: null, next: 0, tries: 0 }));
+          else if (++q.tries >= TRIES) this.#questions.delete(q.handle);
+          else q.next = Date.now() + RETRY;
+        } else if ((yes && (await q.act(q.got))) || (await q.prove(q.got))) {
+          this.log(`${q.what} ${yes ? "yes" : "no"}`);
           this.#questions.delete(q.handle);
           r.answered++;
         } else if (++q.tries >= TRIES) this.#questions.delete(q.handle); // filled, closed or changed meanwhile, most likely

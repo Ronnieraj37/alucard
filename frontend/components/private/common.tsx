@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, Copy, Eye, EyeOff, Loader2, Lock, UserPlus } from "lucide-react";
+import { Check, Copy, Eye, EyeOff, Loader2, Lock, LockOpen, Radar, UserPlus } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { type PublicClient, isAddress } from "viem";
@@ -8,7 +8,8 @@ import { useAccount, usePublicClient, useSwitchChain, useWalletClient } from "wa
 import { Empty, TxLine } from "@/components/ui";
 import { type Step } from "@/lib/autopilot";
 import { CHAIN_ID, SUPPORTED, explorerAddress, setChain } from "@/lib/chain";
-import { PRIVATE } from "@/lib/private";
+import { chooseKeeper } from "@/lib/desk";
+import { PRIVATE, useKeeper } from "@/lib/private";
 import { explain, useTx } from "@/lib/tx";
 import { reveal } from "@/lib/zama";
 
@@ -135,6 +136,85 @@ export function Share({ step, what }: { step: (to: `0x${string}`) => Step; what:
       </div>
       <TxLine state={tx.state} />
     </form>
+  );
+}
+
+/** One switch for the whole plan, not one per side: on one side alone it would say which side has something to hide. */
+export function HideSwitch({ on, set }: { on: boolean; set: (on: boolean) => void }) {
+  return (
+    <div className="mt-3 flex w-full max-w-[520px] text-left items-start gap-3 rounded-[12px] border border-[var(--line)] bg-[var(--card,var(--paper))] px-4 py-3">
+      {on ? <Lock className="mt-0.5 h-4 w-4 shrink-0 text-[var(--glow)]" /> : <LockOpen className="mt-0.5 h-4 w-4 shrink-0 text-[var(--muted)]" />}
+      <div className="min-w-0 flex-1">
+        <div className="text-[13.5px] font-medium text-[var(--ink)]" id="hide-plan">
+          Hide my conditions
+        </div>
+        <p className="text-[12px] leading-relaxed text-[var(--muted)]">
+          {on ? "When it acts is encrypted: which conditions, their numbers, and which side. What it does stays public." : "Everyone can read when this plan acts, and trade against it."}
+        </p>
+      </div>
+      <button type="button" role="switch" aria-checked={on} aria-labelledby="hide-plan" onClick={() => set(!on)} className={`relative mt-0.5 h-6 w-10 shrink-0 rounded-full transition-colors ${on ? "bg-[var(--ink)]" : "bg-[var(--line)]"}`}>
+        <span className={`absolute left-1 top-1 h-4 w-4 rounded-full bg-[var(--paper)] transition-transform ${on ? "translate-x-4" : ""}`} />
+      </button>
+    </div>
+  );
+}
+
+const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
+const same = (a?: string | null, b?: string | null) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
+
+/** Who may ask whether a hidden level is reached: anyone, with public answers, or one keeper of the owner's choice. It is one
+ * choice for everything they hide. */
+export function KeeperChoice({ owner, mine }: { owner: `0x${string}`; mine: boolean }) {
+  const { data: keeper, isLoading } = useKeeper(owner);
+  const [open, setOpen] = useState(false);
+  const [to, setTo] = useState<string>(PRIVATE?.bot ?? "");
+  const tx = useTx();
+  const who = !keeper ? "Anyone" : same(keeper, PRIVATE?.bot) ? "Only Alucard's keeper and the owner" : `Only ${short(keeper)} and the owner`;
+  const choose = (k: `0x${string}` | null) => tx.run(() => tx.sendStep(chooseKeeper(k)), k ? "Only your keeper may ask now" : "Anyone may ask now").then((ok) => ok && setOpen(false));
+  if (isLoading) return null;
+  return (
+    <div className="card flex flex-col gap-3 p-4 text-[13px]">
+      <div className="flex flex-wrap items-center gap-2">
+        <Radar className="h-4 w-4 text-[var(--glow)]" />
+        <span className="font-medium text-[var(--ink)]">Who may check it</span>
+        <span className="text-[var(--ink2)]">{who}</span>
+        {mine && (
+          <button className="btn btn-light ml-auto !py-1.5" onClick={() => setOpen((x) => !x)} aria-expanded={open}>
+            Change
+          </button>
+        )}
+      </div>
+      <p className="text-[12.5px] leading-relaxed text-[var(--muted)]">
+        {keeper
+          ? "A “not yet” stays with whoever asked. Nothing becomes public until it acts. If that keeper is off, only the owner can step in."
+          : "Every answer is public. Each “not yet” is a small hint for someone who watches."}
+      </p>
+      {open && (
+        <form
+          className="flex flex-col gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void choose(to.trim() as `0x${string}`);
+          }}
+        >
+          <label className="text-[12.5px] text-[var(--muted)]" htmlFor="keeper-address">
+            One keeper only, for everything you hide. It learns each answer, never your numbers, and it cannot move your money.
+          </label>
+          <div className="flex flex-wrap gap-2">
+            <input id="keeper-address" className="input min-w-0 flex-1" placeholder="0x… the keeper's address" value={to} onChange={(e) => setTo(e.target.value)} spellCheck={false} />
+            <button className="btn btn-dark" disabled={!isAddress(to.trim()) || same(to.trim(), keeper) || tx.state.busy}>
+              Only this one
+            </button>
+            {keeper && (
+              <button type="button" className="btn btn-light" disabled={tx.state.busy} onClick={() => void choose(null)}>
+                Let anyone ask
+              </button>
+            )}
+          </div>
+          <TxLine state={tx.state} />
+        </form>
+      )}
+    </div>
   );
 }
 

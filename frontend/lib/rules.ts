@@ -64,7 +64,8 @@ export type PlanB = {
   back: { down: Lane; up: Lane }; // when to come back (about this pool's base price); each lane only moves back
 };
 
-export type Rules = { down: Lane; up: Lane; plan?: PlanB };
+/** `hidden`: its conditions are encrypted when it is saved (lib/hidden). Only the app knows this word, not the contract. */
+export type Rules = { down: Lane; up: Lane; plan?: PlanB; hidden?: boolean };
 
 /** What an owner may tune. `maxCostUsd` is the most one run may charge for its gas (0 = choose it for me, from today's gas
  * price, see suggestMaxCost); `expiryDays` 0 = the rule stays until they remove it. */
@@ -897,7 +898,7 @@ export function describeTrigger(p: Pool, id: LaneId, t: Trigger): string {
     case "timer":
       return `every ${every(t.hours ?? 24)}`;
     case "card":
-      if (CORE.sealedPlans && t.contract?.toLowerCase() === CORE.sealedPlans.toLowerCase()) return `${p.base.symbol} reaches my hidden price`;
+      if (CORE.sealedPlans && t.contract?.toLowerCase() === CORE.sealedPlans.toLowerCase()) return "my hidden conditions are met";
       return t.contract ? `my contract ${t.contract.slice(0, 6)}…${t.contract.slice(-4)} says yes` : "my contract says yes";
   }
 }

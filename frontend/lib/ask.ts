@@ -2,17 +2,22 @@
 
 // Asking about a hidden level from the app, without waiting for a keeper: the question goes to the chain, Zama's key holders
 // sign the yes or no, and it is brought back. The bot does the same (scripts/bot/private.ts).
+//
+// An owner who named a keeper gets the answer alone. A no stays with them; a yes is made public first, because only a public
+// answer can be proven to a contract.
 import { type Abi, type Hex, type PublicClient, type WalletClient, encodeFunctionData } from "viem";
 import { errorName } from "./errors";
 import { hiddenOrdersAbi, sealedHealthAbi, sealedPlansAbi } from "./generated/abis";
 import { poolState } from "./mix";
-import { PRIVATE, type Order, roomFor } from "./private";
+import { PARTS, PRIVATE, type Order, roomFor } from "./private";
 import { type useTx } from "./tx";
-import { type Answer, answer } from "./zama";
+import { type Answer, answer, peek } from "./zama";
 
 export type Target = { kind: "desk"; desk: Hex } | { kind: "plan"; id: bigint; upper: boolean } | { kind: "order"; order: Order };
 
 const PATIENCE = 120_000;
+/** How far behind the market a plan is asked, in ticks (0.1%): what the price may come back while the answer is on its way. */
+export const PLAN_ROOM = 10;
 export const NO_ANSWER = "Zama has not answered yet. The question stays open: try again in a few minutes, or leave it to a keeper.";
 
 // a question that was asked and not answered yet, so that trying again does not ask (and pay) twice
@@ -37,47 +42,74 @@ function note(t: Target, q: Open | null) {
   }
 }
 
-async function wait(client: PublicClient, wallet: WalletClient, handle: Hex): Promise<Answer> {
+async function wait<T>(get: () => Promise<T>): Promise<T> {
   for (const until = Date.now() + PATIENCE; ; ) {
     try {
-      return await answer(client, wallet, handle);
-    } catch {
+      return await get();
+    } catch (e) {
+      if (/user rejected|user denied/i.test(String((e as Error)?.message))) throw e; // the wallet said no, not Zama
       if (Date.now() > until) throw new Error(NO_ANSWER);
       await new Promise((ok) => setTimeout(ok, 5_000));
     }
   }
 }
 
-/** Ask, wait, and bring the answer back. An order that is due is filled in the same transaction. */
-export async function checkNow(tx: ReturnType<typeof useTx>, client: PublicClient, wallet: WalletClient, t: Target): Promise<boolean> {
+/** Whether an answer means that something is to be done now. */
+const positive = (t: Target, value: bigint) => value > (t.kind === "order" ? BigInt(t.order.raw.filled) : 0n);
+
+/** Ask, wait, and bring the answer back. What is due is run in the same transaction. `quiet`: the owner named a keeper. */
+export async function checkNow(tx: ReturnType<typeof useTx>, client: PublicClient, wallet: WalletClient, t: Target, quiet = false, rate = true): Promise<boolean> {
   const me = wallet.account!.address;
-  let to: Hex, abi: Abi, args: readonly unknown[];
-  if (t.kind === "desk") [to, abi, args] = [PRIVATE!.health, sealedHealthAbi as Abi, [t.desk]];
-  else if (t.kind === "plan") [to, abi, args] = [PRIVATE!.plans, sealedPlansAbi as Abi, [t.id, t.upper]];
+  let to: Hex, abi: Abi, id: readonly unknown[], args: readonly unknown[];
+  if (t.kind === "desk") [to, abi, id, args] = [PRIVATE!.health, sealedHealthAbi as Abi, [t.desk], [t.desk]];
+  else if (t.kind === "plan") [to, abi, id, args] = [PRIVATE!.plans, sealedPlansAbi as Abi, [t.id, t.upper], [t.id, t.upper, PLAN_ROOM, rate]];
   else {
-    const room = Math.min(roomFor(t.order.raw, t.order.pool, await poolState(client, t.order.pool)), t.order.raw.slippage * 10);
-    [to, abi, args] = [PRIVATE!.orders, hiddenOrdersAbi as Abi, [t.order.id, room]];
+    // the room all that is left would need: it then trades whatever turns out to be due
+    const { raw, pool } = t.order;
+    const room = Math.min(roomFor({ ...raw, sell: (raw.amount * BigInt(PARTS - raw.filled)) / BigInt(PARTS) }, pool, await poolState(client, pool)), raw.slippage * 10);
+    [to, abi, id, args] = [PRIVATE!.orders, hiddenOrdersAbi as Abi, [t.order.id], [t.order.id, room]];
   }
+  const call = (functionName: string, a: readonly unknown[]) => ({ to, data: encodeFunctionData({ abi, functionName, args: a }), value: 0n });
   let open: Open | undefined = read()[keyOf(t)];
   if (open && Date.now() - open.when > 30 * 60_000) open = undefined;
   if (!open) {
-    const receipt = await tx.sendStep({ label: "Ask if it is reached", why: "Only the yes or no becomes public.", call: { to, data: encodeFunctionData({ abi, functionName: "ask", args }), value: 0n } });
-    const log = receipt.logs.find((l) => l.address.toLowerCase() === to.toLowerCase())!;
-    const words = log.data.slice(2).match(/.{64}/g)!; // (uint64 at, bytes32 handle)
+    const receipt = await tx.sendStep({ label: "Ask if it is reached", why: quiet ? "Only you can read the answer." : "Only the yes or no becomes public.", call: call("ask", args) });
+    const log = receipt.logs.filter((l) => l.address.toLowerCase() === to.toLowerCase()).at(-1)!;
+    const words = log.data.slice(2).match(/.{64}/g)!; // (at, bytes32 handle)
     open = { at: BigInt(`0x${words[words.length - 2]}`).toString(), handle: `0x${words[words.length - 1]}`, when: Date.now() };
     note(t, open);
   }
   const at = BigInt(open.at);
+  if (quiet) {
+    tx.say("Reading the answer: only you can. Your wallet may ask you to sign…");
+    if (!positive(t, await wait(() => peek(client, wallet, to, open.handle)))) {
+      note(t, null);
+      return false; // nobody else has to know
+    }
+    await tx.sendStep({ label: "Make the yes public", why: "Only a public answer can be proven.", call: call("show", [...id, at]) });
+  }
   tx.say("Waiting for Zama's key holders to sign the answer…");
-  const a = await wait(client, wallet, open.handle);
-  const fill = t.kind === "order" && a.yes;
-  const id = t.kind === "desk" ? [t.desk] : t.kind === "plan" ? [t.id, t.upper] : [t.order.id];
-  const data = fill ? encodeFunctionData({ abi, functionName: "proveAndFill", args: [...id, at, a.proof, me] }) : encodeFunctionData({ abi, functionName: "prove", args: [...id, at, a.yes, a.proof] });
-  await tx.sendStep({ label: fill ? "Fill the order" : "Bring the answer back", why: fill ? "" : "Signed by Zama's key holders.", call: { to, data, value: 0n } }).catch((e) => {
-    // an answer to an older version of the level, or to an order that is gone, will never fit
-    if (errorName(e)) note(t, null);
+  const a: Answer = await wait(() => answer(client, wallet, open.handle));
+  const yes = positive(t, a.value);
+  const said = t.kind === "order" ? Number(a.value) : a.value === 1n;
+  const bring = () => tx.sendStep({ label: "Bring the answer back", why: "Signed by Zama's key holders.", call: call("prove", [...id, at, said, a.proof]) });
+  try {
+    if (yes && t.kind === "order") await tx.sendStep({ label: "Fill the order", why: "", call: call("proveAndFill", [...id, at, said, a.proof, me]) });
+    else if (yes && t.kind === "plan") {
+      try {
+        await tx.sendStep({ label: "Run the plan", why: "", call: call("proveAndRun", [...id, at, a.proof, me]) });
+      } catch (e) {
+        if (errorName(e) !== "ConditionNotMet") throw e;
+        // the market moved while the answer was on its way. Every trade moves the fees' yearly rate: ask once more without it
+        note(t, null);
+        if (rate) return await checkNow(tx, client, wallet, t, quiet, false);
+        await bring();
+      }
+    } else await bring();
+  } catch (e) {
+    if (errorName(e)) note(t, null); // an answer to an older version of the level, or to an order that is gone, will never fit
     throw e;
-  });
+  }
   note(t, null);
-  return a.yes;
+  return yes;
 }

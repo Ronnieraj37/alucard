@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useAccount } from "wagmi";
-import { HealthBar, OnBnb, Page, Reveal, SeenByOthers, Share, useZama } from "@/components/private/common";
+import { HealthBar, KeeperChoice, OnBnb, Page, Reveal, SeenByOthers, Share, useZama } from "@/components/private/common";
 import { Backup } from "@/components/private/Backup";
 import { isEmptyDesk, stateOf } from "@/components/private/Loans";
 import { Fact } from "@/components/private/NewLoan";
@@ -59,12 +59,12 @@ function Loan({ d }: { d: Desk }) {
       const [extra, mins] = [await closeExtra(client, d), await closeMins(client, d)];
       await tx.sendStep(closeDesk(d.address, me!, toRaw(extra, 18), mins));
     }, "Closed. Everything is in your wallet.");
-  const check = () => tx.run(async () => tx.say((await checkNow(tx, client, wallet!, { kind: "desk", desk: d.address })) ? "Reached" : "Not reached"), "Answered. The page shows what it says.");
+  const check = () => tx.run(async () => tx.say((await checkNow(tx, client, wallet!, { kind: "desk", desk: d.address }, !!d.keeper)) ? "Reached" : "Not reached"), "Answered. The page shows what it says.");
   const known = d.yesAt ? `your level is at or above ${d.yesAt.toFixed(3)}` : d.noAt ? `your level is under ${d.noAt.toFixed(3)}` : "nothing about your level yet";
 
   const levelHandle = async () => [(await client.readContract({ address: PRIVATE!.health, abi: sealedHealthAbi, functionName: "guardOf", args: [d.address] }))[0] as `0x${string}`];
   const checkButton = d.up !== null && (
-    <button className="btn btn-light self-start !py-1.5" disabled={!wallet || busy} onClick={check} title="Anyone can ask. Only the yes or no becomes public.">
+    <button className="btn btn-light self-start !py-1.5" disabled={!wallet || busy} onClick={check} title={d.keeper ? "Only you can read the answer." : "Anyone can ask. Only the yes or no becomes public."}>
       Check it now
     </button>
   );
@@ -152,6 +152,7 @@ function Loan({ d }: { d: Desk }) {
       {d.debt > 0 && <Backup desk={d.address} health={d.health} debtUsd={d.debtUsd} locked={tx.state.busy} onBusy={setBusyBelow} />}
       {mine && d.debt > 0 && d.health !== null && d.health > 1.3 && <TakeOut d={d} locked={busy} />}
 
+      {d.hidden && !isEmptyDesk(d) && <KeeperChoice owner={d.owner} mine={mine} />}
       {!isEmptyDesk(d) && <SeenByOthers
         hidden={d.hidden ? ["The health at which it is protected"] : ["Nothing: this level is public"]}
         seen={["The loan, the position and who owns them", ...(d.hidden ? [`A public level under it: ${d.floor.toFixed(2)}`, `From the answers so far: ${known}`] : [])]}

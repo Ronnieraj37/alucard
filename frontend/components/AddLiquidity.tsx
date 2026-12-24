@@ -13,7 +13,11 @@ import { openAsks, remix, runCostNow, smallestSensible, suggestMaxCost, usdOf } 
 import { CHAIN_ID } from "@/lib/chain";
 import { ruleBookAbi } from "@/lib/generated/abis";
 import { planMix } from "@/lib/mix";
+import { hideProblems, shellOf } from "@/lib/hidden";
 import { useOpenPosition } from "@/lib/open";
+import { SEAL_PLAN } from "@/lib/desk";
+import { PRIVATE } from "@/lib/private";
+import { HideSwitch } from "@/components/private/common";
 import {
   CORE,
   MIN_POSITION_USD,
@@ -258,6 +262,7 @@ function Form({ pool, shared, onPool }: { pool: Pool; shared: Shared | null; onP
   const hasRules = !!rules.down.trigger || !!rules.up.trigger;
   // the range can change after the plan was set (a move coming back "into this range", say): check again
   const ruleCheck = hasRules ? validate(pool, rules, [tl, tu]) : null;
+  if (ruleCheck && rules.hidden) ruleCheck.advice.push(...hideProblems(pool, rules));
   const ruleProblem = ruleCheck && !isValid(ruleCheck) ? allErrors(ruleCheck)[0] : null;
   const [quick, setQuick] = useState<string | null>(null);
   const [cond, setCond] = useState(false);
@@ -277,7 +282,7 @@ function Form({ pool, shared, onPool }: { pool: Pool; shared: Shared | null; onP
     const t = rangeTicks(pool, price, brought.range);
     setPreset(null);
     setTicks(t);
-    setRules(rescale(pool, brought.rules, price / brought.price));
+    setRules((now) => ({ ...rescale(pool, brought.rules, price / brought.price), hidden: now.hidden }));
     setAdvanced(brought.advanced ?? DEFAULT_ADVANCED);
     setCond(true);
     setFromBacktest(true);
@@ -290,7 +295,7 @@ function Form({ pool, shared, onPool }: { pool: Pool; shared: Shared | null; onP
   };
   const pickQuick = (id: string | null) => {
     setQuick(id);
-    setRules((id && quickRules(id)) || emptyRules());
+    setRules((now) => ({ ...((id && quickRules(id)) || emptyRules()), hidden: now.hidden }));
   };
   const detach = () => {
     setCond(false);
@@ -313,7 +318,7 @@ function Form({ pool, shared, onPool }: { pool: Pool; shared: Shared | null; onP
     staleTime: 20_000,
     refetchInterval: false, // asked again when anything in its key changes, or a transaction ends
     placeholderData: (x) => x,
-    queryFn: async () => openAsks(client, { pool, range: [tl, tu], mix: m!.mix, rules: withRules, adv: effectiveAdv, owner: address!, chainId: CHAIN_ID, have0: raw0, have1: raw1 }, await tx.canBatch()),
+    queryFn: async () => [...(await openAsks(client, { pool, range: [tl, tu], mix: m!.mix, rules: withRules?.hidden ? shellOf(withRules) : withRules, adv: effectiveAdv, owner: address!, chainId: CHAIN_ID, have0: raw0, have1: raw1 }, await tx.canBatch())), ...(withRules?.hidden ? [SEAL_PLAN] : [])],
   });
   const rangeLabel = full ? "Full range" : `${fmt(lo)} – ${fmt(hi)} ${pool.quote.symbol}`;
   const amountsLabel = m ? `${fmt(m.base)} ${pool.base.symbol} + ${fmt(m.quote)} ${pool.quote.symbol}` : "";
@@ -568,6 +573,7 @@ function Form({ pool, shared, onPool }: { pool: Pool; shared: Shared | null; onP
                   )}
                 </div>
               )}
+              {hasRules && PRIVATE && <HideSwitch on={!!rules.hidden} set={(hidden) => setRules((r) => ({ ...r, hidden }))} />}
             </div>
           </div>
         </div>

@@ -8,8 +8,9 @@ import { CHAIN_ID, rpcUrl } from "./chain";
 type Sdk = import("@zama-fhe/sdk").ZamaSDK;
 /** What an encrypted input is on its way to a contract. */
 export type Sealed = { handles: Hex[]; proof: Hex };
-/** A yes or no made public, with the signatures of Zama's key holders. */
-export type Answer = { yes: boolean; proof: Hex };
+/** An answer made public, with the signatures of Zama's key holders: a yes or no (1 or 0), or for an order how much is due. */
+export type Answer = { value: bigint; proof: Hex };
+const number = (v: unknown) => (typeof v === "boolean" ? (v ? 1n : 0n) : BigInt(v as bigint));
 
 let made: { sdk: Sdk; who: string } | null = null;
 
@@ -28,10 +29,10 @@ async function sdkFor(client: PublicClient, wallet: WalletClient): Promise<Sdk> 
 }
 
 /** Encrypt numbers for `contract`, usable only in a transaction from this wallet. */
-export async function seal(client: PublicClient, wallet: WalletClient, contract: Hex, values: bigint[]): Promise<Sealed> {
+export async function seal(client: PublicClient, wallet: WalletClient, contract: Hex, values: bigint[], type: "euint64" | "euint32" = "euint64"): Promise<Sealed> {
   const sdk = await sdkFor(client, wallet);
   const r = await sdk
-    .encrypt({ values: values.map((value) => ({ type: "euint64" as const, value })), contractAddress: contract, userAddress: wallet.account!.address })
+    .encrypt({ values: values.map((value) => ({ type, value })), contractAddress: contract, userAddress: wallet.account!.address })
     .catch((e: unknown) => {
       throw new Error("Zama's encryption service did not answer. Nothing was sent: try again.", { cause: e });
     });
@@ -45,10 +46,16 @@ export async function reveal(client: PublicClient, wallet: WalletClient, contrac
   return handles.map((h) => BigInt(out[h as keyof typeof out] as bigint));
 }
 
+/** The answer to a question only this wallet may read (its owner named a keeper). Proves nothing to a contract. */
+export async function peek(client: PublicClient, wallet: WalletClient, contract: Hex, handle: Hex): Promise<bigint> {
+  const sdk = await sdkFor(client, wallet);
+  const out = await sdk.decryption.decryptValues([{ encryptedValue: handle, contractAddress: contract }]);
+  return number(out[handle as keyof typeof out]);
+}
+
 /** The public answer to a question that was asked on the chain. */
 export async function answer(client: PublicClient, wallet: WalletClient, handle: Hex): Promise<Answer> {
   const sdk = await sdkFor(client, wallet);
   const r = await sdk.decryption.decryptPublicValues([handle]);
-  const yes = r.clearValues[handle as keyof typeof r.clearValues];
-  return { yes: yes === true || yes === 1n, proof: r.decryptionProof };
+  return { value: number(r.clearValues[handle as keyof typeof r.clearValues]), proof: r.decryptionProof };
 }

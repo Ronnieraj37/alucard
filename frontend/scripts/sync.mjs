@@ -59,7 +59,7 @@ const out = [
   `export const ruleBookAbi = ${JSON.stringify(abi("RuleBook"))} as const;`,
   `export const pricesAbi = ${JSON.stringify(abi("Prices"))} as const;`,
   `export const scannerAbi = ${JSON.stringify(abi("Scanner"))} as const;`,
-  ...["LoanDesk", "LoanDesks", "SealedHealth", "SealedPlans", "HiddenOrders", "PrivateLens"].map(
+  ...["LoanDesk", "LoanDesks", "Keepers", "SealedHealth", "SealedPlans", "HiddenOrders", "PrivateLens"].map(
     (n) => `export const ${n[0].toLowerCase() + n.slice(1)}Abi = ${JSON.stringify(abi(n))} as const;`,
   ),
   `export const testTokenAbi = ${JSON.stringify(abi("TestToken"))} as const;`,

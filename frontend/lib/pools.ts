@@ -16,6 +16,8 @@ export const CORE = deployment.core as {
   loanDesks?: `0x${string}`;
   sealedHealth?: `0x${string}`;
   sealedPlans?: `0x${string}`;
+  keepers?: `0x${string}`;
+  keeperBot?: `0x${string}`;
   hiddenOrders?: `0x${string}`;
   privateLens?: `0x${string}`;
   deployBlock: number;

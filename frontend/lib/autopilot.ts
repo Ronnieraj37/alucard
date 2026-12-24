@@ -468,11 +468,14 @@ export async function attachCalls(client: PublicClient, o: AttachInput, deadline
   if (o.parkId && (await client.readContract({ address: posm, abi: positionManagerAbi, functionName: "subscriber", args: [o.parkId] })) !== ZERO)
     calls.push(posmCall("unsubscribe", [o.parkId]));
   // "fees earn less than" counts from now: fees earned before the rule go to the owner first
-  if (isApr(rules.down) || isApr(rules.up)) calls.push(posmCall("modifyLiquidities", [collectData(o.id, pool, owner), deadline]));
+  // (a hidden plan always starts like that, so that it does not say whether it uses that condition)
+  if (isApr(rules.down) || isApr(rules.up) || asksPlans(rules)) calls.push(posmCall("modifyLiquidities", [collectData(o.id, pool, owner), deadline]));
   calls.push(posmCall("subscribe", [o.id, pilot, configOf(pool, rules, o.range, o.adv, parkId)]));
   steps.push({ ...(o.subscriber.toLowerCase() === pilot.toLowerCase() ? ASK.change : ASK.attach), call: { to: posm, data: calls.length === 1 ? calls[0] : posmCall("multicall", [calls]), value: 0n } });
   return steps;
 }
+
+const asksPlans = (r: Rules) => !!CORE.sealedPlans && conditionOf(r)?.toLowerCase() === CORE.sealedPlans.toLowerCase();
 
 /** End a rule: the position stays as it is. */
 export const endCall = (id: bigint): Call => ({ to: posm, data: posmCall("unsubscribe", [id]), value: 0n });
