@@ -204,14 +204,19 @@ contract SealedPlansTest is AutopilotFixture, TestFhevm {
         _seal(alice, id, v);
         plans.note(id, false);
         _go(home, 300);
-        assertTrue(plans.stateOf(id, false).worthNoting);
+        assertEq(plans.stateOf(id, false).noted.best, 0);
+        assertEq(plans.stateOf(id, false).next.best, _link());
         plans.note(id, false); // the high
-        assertFalse(plans.stateOf(id, false).worthNoting);
+        assertEq(plans.stateOf(id, false).noted.best, _link());
         _go(home, 230);
         assertFalse(_answer(id, false));
         _go(home, 215);
         assertTrue(_answer(id, false));
         pilot.run(id, false, runner);
+    }
+
+    function _link() internal view returns (int24 tick) {
+        (, tick) = prices.pairTick(Currency.unwrap(c0), Currency.unwrap(c1));
     }
 
     function test_aHiddenTimer_needsNoPrice() public {
@@ -784,7 +789,7 @@ contract SealedPlansTest is AutopilotFixture, TestFhevm {
         assertEq(v[0].id, plain);
         assertEq(v[0].owner, address(0));
         assertEq(v[1].owner, alice);
-        assertTrue(v[1].priced && v[1].lower.worthNoting);
+        assertTrue(v[1].priced && v[1].lower.noted.since == 0 && v[1].lower.next.since != 0);
         _answer(id, false);
         v = lens.plans(plans, 1, 1);
         assertEq(v[0].lower.no, v[0].lower.at);

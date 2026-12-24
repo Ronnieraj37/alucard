@@ -231,6 +231,10 @@ contract DeployBnbTestnet is Script {
         vm.serializeAddress("v2", "quoter", d.quoter);
         vm.serializeAddress("v2", "testVenus", address(d.venus));
         vm.serializeAddress("v2", "loanDesks", address(d.desks));
+        vm.serializeAddress("v2", "keepers", address(d.keepers));
+        // the bot's own account: the app offers it to owners who want one keeper only
+        address bot = vm.envOr("KEEPER", address(0));
+        if (bot != address(0)) vm.serializeAddress("v2", "keeperBot", bot);
         vm.serializeAddress("v2", "sealedHealth", address(d.sealedHealth));
         vm.serializeAddress("v2", "sealedPlans", address(d.sealedPlans));
         vm.serializeAddress("v2", "hiddenOrders", address(d.orders));

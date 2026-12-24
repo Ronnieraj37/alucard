@@ -207,7 +207,7 @@ contract SealedPlans is IAlucardCondition, ReentrancyLock, ZamaBscConfig {
         pilot.run(id, upper, payTo);
         _running = 0;
         if (!_follows(upper ? rule.upper : rule.lower)) return;
-        // the new position is among those minted meanwhile. None has the rule when it was the last run
+        // the new position is among those minted meanwhile. None has the rule when this was its last run
         for (uint256 end = posm.nextTokenId(); next < end; ++next) {
             IAutopilot.Rule memory now_ = pilot.ruleOf(next);
             if (now_.owner != rule.owner || now_.condition != address(this)) continue;
@@ -245,7 +245,8 @@ contract SealedPlans is IAlucardCondition, ReentrancyLock, ZamaBscConfig {
         uint256 no;
         bool due; // its condition is known to be true now
         bool follows; // runs only through `run` here
-        bool worthNoting; // `note` would change something
+        Memory noted; // what a side remembers, and what it would after `note`
+        Memory next;
     }
 
     /// @notice What the public knows about a side. Reverts without a plan or a fresh price.
@@ -256,7 +257,7 @@ contract SealedPlans is IAlucardCondition, ReentrancyLock, ZamaBscConfig {
         v.at = _meters(c, m);
         (v.yes, v.no, v.follows) = (s.yes, s.no, _follows(c.word));
         v.due = v.yes != 0 && _covers(v.at, v.yes);
-        v.worthNoting = _differs(s.noted, m);
+        (v.noted, v.next) = (s.noted, m);
     }
 
     /// @notice The handles of an owner's levels, for whom they let read them. Empty without a plan.

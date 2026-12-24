@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.26;
 
-import {ebool, externalEuint64} from "encrypted-types/EncryptedTypes.sol";
+import {euint32, externalEuint32} from "encrypted-types/EncryptedTypes.sol";
 import {TestFhevm} from "@fhevm/forge/TestFhevm.sol";
 import {EncryptedInput} from "@fhevm/forge/LibEncryptedInput.sol";
 import {TypedValue} from "@fhevm/forge/TypedValue.sol";
@@ -34,27 +34,59 @@ contract HiddenOrdersTest is AutopilotFixture, TestFhevm {
         usdt.approve(address(orders), type(uint256).max);
     }
 
+    /// @dev All of the deposit at one price.
     function _place(bool sellEth, bool rising, int24 level, uint128 amount, uint128 tip) internal returns (uint256) {
-        TypedValue[] memory v = new TypedValue[](1);
-        v[0] = TypedValue(5, uint256(int256(level + orders.TICK_BASE()))); // 5 = euint64
-        EncryptedInput memory e = encryptValues(v, address(orders), alice);
-        externalEuint64 h = e.externalEuint64At(0);
-        bytes memory proof = e.inputProof();
+        return _place(sellEth, rising, [level, 0, 0, 0], [uint32(1_000_000), 0, 0, 0], amount, tip, 0);
+    }
+
+    function _place(
+        bool sellEth,
+        bool rising,
+        int24[4] memory levels,
+        uint32[4] memory shares,
+        uint128 amount,
+        uint128 tip,
+        uint32 expiry
+    ) internal returns (uint256) {
+        (externalEuint32[8] memory h, bytes memory proof) = _encrypt(levels, shares);
         vm.prank(alice);
-        return orders.place{value: sellEth ? amount : 0}(eth, sellEth, rising, 10, amount, tip, 0, h, proof);
+        return orders.place{value: sellEth ? amount : 0}(eth, sellEth, rising, 10, amount, tip, expiry, h, proof);
+    }
+
+    function _encrypt(int24[4] memory levels, uint32[4] memory shares)
+        internal
+        returns (externalEuint32[8] memory h, bytes memory)
+    {
+        TypedValue[] memory v = new TypedValue[](8);
+        for (uint256 i; i < 4; ++i) {
+            v[i] = TypedValue(4, uint256(int256(levels[i] + orders.TICK_BASE()))); // 4 = euint32
+            v[4 + i] = TypedValue(4, shares[i]);
+        }
+        EncryptedInput memory e = encryptValues(v, address(orders), alice);
+        for (uint256 i; i < 8; ++i) {
+            h[i] = e.externalEuint32At(i);
+        }
+        return (h, e.inputProof());
     }
 
     function _answer(uint256 id) internal returns (bool) {
-        (,,, bool rising,,,,,,) = orders.orders(id);
-        (,, bool sellsFirst,,,,,,,) = orders.orders(id);
+        (,, bool sellsFirst, bool rising,,,,,,,) = orders.orders(id);
         return _answer(id, rising == sellsFirst ? ROOM : 0);
     }
 
-    function _answer(uint256 id, uint24 room) internal returns (bool yes) {
-        (uint64 at, bytes32 handle) = orders.ask(id, room);
+    function _answer(uint256 id, uint24 room) internal returns (bool more) {
+        return _parts(id, room) > _filled(id);
+    }
+
+    function _parts(uint256 id, uint24 room) internal returns (uint32 parts) {
+        (uint32 at, bytes32 handle) = orders.ask(id, room);
         bytes memory proof;
-        (yes, proof) = decryptPublicWithSignatures(ebool.wrap(handle));
-        orders.prove(id, at, yes, proof);
+        (parts, proof) = decryptPublicWithSignatures(euint32.wrap(handle));
+        orders.prove(id, at, parts, proof);
+    }
+
+    function _filled(uint256 id) internal view returns (uint32 f) {
+        (,,,,,,,,, f,) = orders.orders(id);
     }
 
     /// @dev token1 for `amount` of token0 at a tick
@@ -85,7 +117,7 @@ contract HiddenOrdersTest is AutopilotFixture, TestFhevm {
         assertGt(got, _at(level, 1 ether) * 997 / 1000, "the level, less the pool's 0.3%");
         assertEq(runner.balance - tip, 0.01 ether);
         assertEq(address(orders).balance, 0);
-        (,,,,,,,, HiddenOrders.Status status, uint128 noted) = orders.orders(id);
+        (,,,,,,,, HiddenOrders.Status status,, uint128 noted) = orders.orders(id);
         assertTrue(status == HiddenOrders.Status.Filled);
         assertEq(noted, got);
         vm.expectRevert(HiddenOrders.NoOrder.selector);
@@ -209,14 +241,14 @@ contract HiddenOrdersTest is AutopilotFixture, TestFhevm {
         uint256 a = _place(true, true, START + 100, 1 ether, 0);
         uint256 b = _place(true, true, START + 900, 1 ether, 0);
         _go(eth, START + 520);
-        (uint64 at, bytes32 handle) = orders.ask(a, ROOM);
+        (uint32 at, bytes32 handle) = orders.ask(a, ROOM);
         orders.ask(b, ROOM);
-        (bool yes, bytes memory proof) = decryptPublicWithSignatures(ebool.wrap(handle));
-        assertTrue(yes);
+        (uint32 parts, bytes memory proof) = decryptPublicWithSignatures(euint32.wrap(handle));
+        assertEq(parts, 1_000_000);
         vm.expectRevert();
-        orders.prove(b, at, yes, proof);
+        orders.prove(b, at, parts, proof);
         vm.expectRevert();
-        orders.prove(a, at, false, proof); // nor for the other answer
+        orders.prove(a, at, parts / 2, proof); // nor for another number
     }
 
     function test_questions_areOnlyAskedWhenTheySaySomething() public {
@@ -228,21 +260,16 @@ contract HiddenOrdersTest is AutopilotFixture, TestFhevm {
         assertEq(first, again, "one who asks and leaves holds nobody up");
         _go(eth, START + 310);
         assertFalse(_answer(id));
-        (bool due, uint64 yesAt, uint64 noAt, uint64 market) = orders.stateOf(id);
-        assertFalse(due);
-        assertEq(yesAt, 0);
-        assertEq(noAt, market - ROOM);
+        (uint32 due, uint32 dueAt, uint32 noneAt, uint32 market) = orders.stateOf(id);
+        assertEq(due + dueAt, 0);
+        assertEq(noneAt, market - ROOM);
         _go(eth, START + 200); // lower than a known no
         vm.expectRevert(SealedLevels.AnswerKnown.selector);
         orders.ask(id, ROOM);
     }
 
     function test_badOrders() public {
-        TypedValue[] memory v = new TypedValue[](1);
-        v[0] = TypedValue(5, 1);
-        EncryptedInput memory e = encryptValues(v, address(orders), alice);
-        externalEuint64 h = e.externalEuint64At(0);
-        bytes memory proof = e.inputProof();
+        (externalEuint32[8] memory h, bytes memory proof) = _encrypt([int24(1), 0, 0, 0], [uint32(1), 0, 0, 0]);
         vm.startPrank(alice);
         vm.expectRevert(HiddenOrders.BadOrder.selector);
         orders.place(eth, true, true, 10, 1 ether, 0, 0, h, proof); // no ETH sent
@@ -256,14 +283,8 @@ contract HiddenOrdersTest is AutopilotFixture, TestFhevm {
     }
 
     function test_anExpiredOrder_isOnlyReturned() public {
-        TypedValue[] memory v = new TypedValue[](1);
-        v[0] = TypedValue(5, uint256(int256(START + 100 + orders.TICK_BASE())));
-        EncryptedInput memory e = encryptValues(v, address(orders), alice);
-        externalEuint64 h = e.externalEuint64At(0);
-        bytes memory proof = e.inputProof();
         uint32 end = uint32(block.timestamp + 1 hours);
-        vm.prank(alice);
-        uint256 id = orders.place{value: 1 ether}(eth, true, true, 10, 1 ether, 0, end, h, proof);
+        uint256 id = _place(true, true, [START + 100, 0, 0, 0], [uint32(1_000_000), 0, 0, 0], 1 ether, 0, end);
         _go(eth, START + 200);
         assertTrue(_answer(id));
         _wait(1 hours);
@@ -284,7 +305,7 @@ contract HiddenOrdersTest is AutopilotFixture, TestFhevm {
         vm.prank(alice);
         orders.share(id, bob);
         assertEq(orders.ordersOf(alice).length, 1);
-        assertTrue(orders.levelOf(id) != 0);
+        assertEq(this.readAnswer(euint32.unwrap(orders.stepsOf(id)[0]), "bob"), uint32(uint24(START + 100 + orders.TICK_BASE())));
     }
 
     function testFuzz_aLimitOrder_isNeverFilledPastItsLevel(int24 level, int24 market) public {
@@ -313,8 +334,8 @@ contract HiddenOrdersTest is AutopilotFixture, TestFhevm {
         vm.expectRevert(Keepers.NotYourKeeper.selector);
         orders.ask(id, ROOM);
         vm.prank(keeper);
-        (uint64 at, bytes32 handle) = orders.ask(id, ROOM);
-        assertFalse(this.readAnswer(handle, "keeper"));
+        (uint32 at, bytes32 handle) = orders.ask(id, ROOM);
+        assertEq(this.readAnswer(handle, "keeper"), 0);
         vm.expectRevert();
         this.readPublic(handle);
         vm.expectRevert(Keepers.NotYourKeeper.selector);
@@ -327,16 +348,156 @@ contract HiddenOrdersTest is AutopilotFixture, TestFhevm {
         orders.show(id, at + 1);
         orders.show(id, at);
         vm.stopPrank();
-        (bool yes, bytes memory proof) = this.readPublic(handle);
-        assertTrue(yes);
-        orders.proveAndFill(id, at, proof, runner);
+        (uint32 parts, bytes memory proof) = this.readPublic(handle);
+        orders.proveAndFill(id, at, parts, proof, runner);
     }
 
-    function readAnswer(bytes32 h, string memory who) external returns (bool) {
-        return decrypt(ebool.wrap(h), address(orders), who);
+    function readAnswer(bytes32 h, string memory who) external returns (uint32) {
+        return decrypt(euint32.wrap(h), address(orders), who);
     }
 
-    function readPublic(bytes32 h) external returns (bool yes, bytes memory proof) {
-        return decryptPublicWithSignatures(ebool.wrap(h));
+    function readPublic(bytes32 h) external returns (uint32 parts, bytes memory proof) {
+        return decryptPublicWithSignatures(euint32.wrap(h));
+    }
+
+    // ------------------------------------------------------------------ several steps from one deposit
+
+    /// @dev 30% at one price, 20% higher, half of it never: from outside there is only the deposit of 4 ETH.
+    function test_steps_areFilledOneByOne_andTheRestComesBack() public {
+        uint256 id = _place(
+            true, true, [START + 200, START + 600, 0, 0], [uint32(300_000), 200_000, 0, 0], 4 ether, 0.04 ether, 0
+        );
+        assertEq(_parts(id, ROOM), 0);
+        _go(eth, START + 230);
+        assertEq(_parts(id, ROOM), 300_000);
+        uint256 had = usdt.balanceOf(alice);
+        orders.fill(id, runner);
+        assertGt(usdt.balanceOf(alice) - had, _at(START + 200, 1.188 ether) * 997 / 1000);
+        assertEq(runner.balance, 0.012 ether, "the tip, by share");
+        vm.expectRevert(HiddenOrders.NotMet.selector);
+        orders.fill(id, runner);
+
+        _go(eth, START + 400);
+        assertEq(_parts(id, ROOM), 300_000, "nothing new yet");
+        _go(eth, START + 640);
+        assertEq(_parts(id, ROOM), 500_000);
+        orders.fill(id, runner);
+        _go(eth, START + 900);
+        assertFalse(_answer(id));
+        (,,,,,,,, HiddenOrders.Status status,,) = orders.orders(id);
+        assertTrue(status == HiddenOrders.Status.Open, "that this was all of it is not public");
+
+        had = alice.balance;
+        vm.prank(alice);
+        orders.cancel(id, alice);
+        assertEq(alice.balance - had, 2 ether);
+        assertEq(address(orders).balance, 0);
+    }
+
+    /// @dev The market jumps over several steps: one fill for all of them.
+    function test_aJump_fillsSeveralStepsAtOnce() public {
+        uint256 id = _place(
+            true, true, [START + 100, START + 200, START + 300, START + 800], [uint32(250_000), 250_000, 250_000, 250_000], 1 ether, 0, 0
+        );
+        _go(eth, START + 400);
+        assertEq(_parts(id, ROOM), 750_000);
+        orders.fill(id, runner);
+        assertEq(_filled(id), 750_000);
+        assertEq(address(orders).balance, 0.25 ether);
+    }
+
+    /// @dev Encrypted, nobody can check that shares add up to all of it. More than that counts as all of it.
+    function test_sharesOverAll_areAllOfIt_notMore() public {
+        uint256 other = _place(true, true, START + 5_000, 7 ether, 0); // someone else's money in the same contract
+        uint256 id = _place(
+            true, true, [START + 100, START + 100, START + 100, START + 100], [type(uint32).max, type(uint32).max, 900_000, 1], 1 ether, 0, 0
+        );
+        _go(eth, START + 120);
+        assertEq(_parts(id, ROOM), 1_000_000);
+        orders.fill(id, runner);
+        assertEq(address(orders).balance, 7 ether);
+        assertEq(_filled(other), 0);
+    }
+
+    /// @dev The second step is only just reached. Asked with hardly any room it is due as well, but cannot trade there; the
+    /// first one still can, by its own answer.
+    function test_anAnswerWithoutRoom_holdsNobodyUp() public {
+        uint256 id = _place(
+            true, true, [START + 100, START + 398, 0, 0], [uint32(500_000), 500_000, 0, 0], 10 ether, 0, 0
+        );
+        _go(eth, START + 400);
+        (uint32 at, bytes32 handle) = orders.ask(id, 90);
+        (uint32 parts, bytes memory proof) = decryptPublicWithSignatures(euint32.wrap(handle));
+        assertEq(parts, 500_000);
+        assertEq(_parts(id, 0), 1_000_000); // someone else's question
+        vm.expectRevert(Steps.SlippageLimit.selector);
+        orders.fill(id, runner);
+        orders.proveAndFill(id, at, parts, proof, runner);
+        assertEq(_filled(id), 500_000);
+        vm.expectRevert(HiddenOrders.NotMet.selector); // not twice
+        orders.fillAt(id, at, runner);
+    }
+
+    function test_anUnusedStep_atPriceZero_countsNothing() public {
+        // a stop's unused steps have a price that every fall has passed: their share is 0
+        uint256 id = _place(true, false, [START - 300, 0, 0, 0], [uint32(1_000_000), 0, 0, 0], 1 ether, 0, 0);
+        assertEq(_parts(id, 0), 0);
+        uint256 up = _place(true, true, [START + 300, int24(0), 0, 0], [uint32(1_000_000), 0, 0, 0], 1 ether, 0, 0);
+        assertEq(_parts(up, ROOM), 0);
+    }
+
+    /// @dev Any steps, any path: each fill is what the plain steps say, never worse than the furthest step in it, and what
+    /// went out plus what came back is the deposit.
+    /// forge-config: default.fuzz.runs = 100
+    function testFuzz_steps(uint256 seed) public {
+        int24[4] memory levels;
+        uint32[4] memory shares;
+        for (uint256 i; i < 4; ++i) {
+            uint256 r = uint256(keccak256(abi.encode(seed, i)));
+            levels[i] = START + int24(int256(r % 1200)) - 300;
+            shares[i] = uint32((r >> 32) % 500_000);
+        }
+        uint256 eth0 = alice.balance;
+        uint256 id = _place(true, true, levels, shares, 1 ether, 0.001 ether, 0);
+        for (uint256 k; k < 4; ++k) {
+            _go(eth, START + int24(int256(uint256(keccak256(abi.encode(seed, 10 + k))) % 1200)) - 300);
+            int24 at = _linkTick() - int24(ROOM);
+            uint32 want;
+            for (uint256 i; i < 4; ++i) {
+                if (levels[i] <= at) want += shares[i];
+            }
+            if (want > 1_000_000) want = 1_000_000;
+            uint32 before = _filled(id);
+            if (before == 1_000_000) break;
+            try this.partsOut(id) returns (uint32 parts) {
+                assertEq(parts, want);
+            } catch {
+                assertLe(want, before, "only what is known is not asked");
+            }
+            uint256 had = usdt.balanceOf(alice);
+            try orders.fill(id, runner) {
+                assertEq(_filled(id), want);
+                uint256 sold = uint256(want - before) * 0.999 ether / 1_000_000;
+                assertGe(usdt.balanceOf(alice) - had, _at(at, sold) * 996 / 1000);
+            } catch {}
+        }
+        if (_filled(id) < 1_000_000) {
+            vm.prank(alice);
+            orders.cancel(id, alice);
+        }
+        assertEq(address(orders).balance, 0);
+        assertEq(eth0 - alice.balance, uint256(_filled(id)) * 1 ether / 1_000_000);
+    }
+
+    function partsOut(uint256 id) external returns (uint32) {
+        return _parts(id, ROOM);
+    }
+
+    function test_cost() public {
+        uint256 id = _place(true, true, START + 100, 1 ether, 0);
+        emit log_named_uint("place", vm.lastCallGas().gasTotalUsed);
+        orders.ask(id, ROOM);
+        emit log_named_uint("ask", vm.lastCallGas().gasTotalUsed);
+        assertLt(vm.lastCallGas().gasTotalUsed, 1_500_000);
     }
 }

@@ -51,10 +51,11 @@ contract PrivateLens {
         uint128 amount;
         uint128 tip;
         uint32 expiry;
-        bool due;
-        uint64 yesAt;
-        uint64 noAt;
-        uint64 market; // what the level is compared with now
+        uint32 filled; // of HiddenOrders.PARTS
+        uint32 due; // how much more can trade now
+        uint32 dueAt;
+        uint32 noneAt; // the last price that added nothing
+        uint32 market; // what the steps are compared with now
         uint8 status; // 0 open, 1 filled, 2 taken back
         uint128 got;
     }
@@ -157,10 +158,11 @@ contract PrivateLens {
     function _order(HiddenOrders all, uint256 id) internal view returns (OrderView memory v) {
         v.id = id;
         HiddenOrders.Status status;
-        (v.owner, v.pool, v.zeroForOne, v.rising, v.slippage, v.amount, v.tip, v.expiry, status, v.got) = all.orders(id);
+        (v.owner, v.pool, v.zeroForOne, v.rising, v.slippage, v.amount, v.tip, v.expiry, status, v.filled, v.got) =
+            all.orders(id);
         v.status = uint8(status);
         v.keeper = all.keepers().keeperOf(v.owner);
-        (v.due, v.yesAt, v.noAt, v.market) = all.stateOf(id);
+        (v.due, v.dueAt, v.noneAt, v.market) = all.stateOf(id);
     }
 
     function _balance(address token, address who) internal view returns (uint256 amount) {
