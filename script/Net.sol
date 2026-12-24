@@ -19,12 +19,14 @@ library Net {
     uint256 constant SEPOLIA = 11155111;
     uint256 constant UNICHAIN_SEPOLIA = 1301;
     uint256 constant BASE = 8453;
+    uint256 constant BNB_TESTNET = 97;
 
     /// @notice The prefix of this chain's files in deployments/ ("sepolia-core.json", "unichain-sepolia-core.json").
     function name(uint256 chainId) internal pure returns (string memory) {
         if (chainId == UNICHAIN_SEPOLIA) return "unichain-sepolia";
         if (chainId == SEPOLIA) return "sepolia";
         if (chainId == BASE) return "base"; // script/DeployBase.s.sol: its feeds are listed there, not in feeds()
+        if (chainId == BNB_TESTNET) return "bnb-testnet"; // script/DeployBnbTestnet.s.sol: the same
         revert("unsupported chain");
     }
 

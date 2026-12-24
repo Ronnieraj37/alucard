@@ -1,0 +1,10 @@
+{
+  "name": "alucard-fhevm",
+  "private": true,
+  "description": "Zama's Solidity libraries for src/sealed (pinned by package-lock.json)",
+  "dependencies": {
+    "@fhevm/forge": "^0.14.1",
+    "@fhevm/solidity": "^0.14.9",
+    "encrypted-types": "^0.0.4"
+  }
+}

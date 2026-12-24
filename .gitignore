@@ -28,3 +28,7 @@ deployments/fork/
 .impeccable/
 .solidity-auditor/
 .audit-*/
+
+# The bot: a private-reserve withdrawal on its way
+.reserve.json
+.reserve.json.new

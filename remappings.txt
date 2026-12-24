@@ -11,3 +11,6 @@ v4-periphery/=lib/uniswap-hooks/lib/v4-periphery/
 hookmate/=lib/hookmate/src/
 permit2/=lib/uniswap-hooks/lib/v4-periphery/lib/permit2/
 solmate/=lib/uniswap-hooks/lib/v4-core/lib/solmate/
+@fhevm/forge/=fhevm/node_modules/@fhevm/forge/src/
+@fhevm/solidity/=fhevm/node_modules/@fhevm/solidity/
+encrypted-types/=fhevm/node_modules/encrypted-types/

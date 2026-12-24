@@ -35,6 +35,8 @@ jobs:
       # the parity tests run the app's rule builder and the backtest engine (Autopilot.parity.t.sol, through ffi)
       - run: npm ci --ignore-scripts
         working-directory: frontend
+      - run: npm ci --ignore-scripts # Zama's Solidity library and its test version
+        working-directory: fhevm
       - run: npm run setup:api
         working-directory: frontend
       - run: forge build --sizes src
