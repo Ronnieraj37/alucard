@@ -185,3 +185,22 @@ forge test
 | `test/invariant/Autopilot.invariant.t.sol` | invariants over random sequences of opens (a token pool and an ETH pool), market moves, pushes, runs, groups, pokes, transfers, unsubscribes, revoked approvals and cash-outs, also while a rule's money is away: no owner loses more in a run than its fee, gas and slippage; the Autopilot holds only its fees and held payouts; the PositionManager holds nothing; positions stay with their owners; plain positions are untouched; the rule list is consistent; waiting rules add up to what their owner holds; keepers and the protocol are paid within their caps |
 
 `forge test` runs everything at everyday depth (fuzz 256 runs, invariants 64 sequences of 50 steps). `FOUNDRY_PROFILE=deep forge test` runs 10,000 fuzz runs and 500 invariant sequences of 100 steps.
+
+## The hidden parts (branch `bnb-private`, BNB Chain's testnet)
+
+`src/sealed/`, `src/loans/` and `src/lens/PrivateLens.sol`. None of the contracts above is changed for them. What must always
+hold:
+
+1. A hidden plan never runs unless its conditions are true at the meters of that block. An old yes counts only while every meter
+   is at least where it was asked about.
+2. An answer counts for one question: one plan or order, one side, one set of meters, and for an order what was left of it then.
+3. An order never trades more than its deposit, nor more than its owner's hidden limit over both sides, and what has not traded
+   comes back to its owner at any time, without Zama and without a keeper.
+4. A limit step never trades at a worse price than its own, before the pool's fee.
+5. With a named keeper, nobody but that keeper and the owner can ask or read an answer before it is made public to be proven.
+6. An encrypted level that was never set is refused, not read as 0 (Zama's library reads it as 0, which every meter reaches).
+7. A loan desk's money goes only to its loan, its owner, or its owner's position.
+
+Slither (`--include-paths "src/(sealed|loans|lens)/"`, 31 December 2026): nothing that needs a change. Its reentrancy reports are
+about functions that hold the lock in transient storage, or that call only Zama's contracts; "sends eth to arbitrary user" is
+paying an order's owner, a runner's tip, Venus, and the address a loan's owner names.

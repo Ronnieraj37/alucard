@@ -9,6 +9,20 @@ price it watches. The contract compares it with public numbers while it stays en
 It works on ordinary Uniswap v4 positions, on limit orders, and on a loan whose borrowed BNB is itself a position that pays it
 back.
 
+## For the judges
+
+| Question | Where to look |
+|---|---|
+| Why does it need FHE? | A contract has to compare secret conditions with public numbers and act on the result, for owners who trust nobody with them. A hash cannot be compared, and a server that knows the numbers is what this avoids. `SealedPlans._compare`, `HiddenOrders._count` |
+| What breaks if it is public? | The protection itself. A stop, an exit or a loan's level that everyone can read is a price to push the market to. [What each secret is worth to others](#what-is-private-and-what-is-not) |
+| Who can decrypt what? | [The table](#who-can-decrypt-what) |
+| Can I check it without a wallet? | The app's `/proof` page, or `npm run verify:bnb` in `frontend/`: both read the chain, neither needs a key |
+| Can I see it act? | `/proof` has a ready-made position with a hidden timer of a minute |
+| Is a hidden rule the same as a public one? | A fuzz test runs both through the same market and wants the same answer each time: `testFuzz_theHiddenRule_saysWhatThePublicOneSays` |
+| What still leaks? | [Listed](#what-is-private-and-what-is-not), with [the limits](#known-limits) |
+| What was there before the hackathon? | [Next section](#what-existed-before-and-what-is-new) |
+| What is missing for real money? | [Path to mainnet](#path-to-mainnet) |
+
 ## What existed before, and what is new
 
 **Before:** Alucard itself. Rules on Uniswap v4 positions (`Autopilot`, `RuleBook`, `Prices`, `Steps`, `Scanner`), its app,
@@ -23,14 +37,16 @@ its backtest and its keeper bot. None of those contracts is changed here.
 | `src/sealed/Keepers.sol` | An owner's choice of who may ask: anyone, or one keeper who keeps each "not yet" to itself |
 | `src/sealed/SealedLevels.sol` | One encrypted level, and what yes/no answers have told the public about it |
 | `src/sealed/SealedHealth.sol` | The loan health at which a desk protects itself, encrypted, with a public floor |
-| `src/sealed/HiddenOrders.sol` | Limit and stop orders: a deposit and up to four steps, whose prices and sizes are encrypted |
+| `src/sealed/HiddenOrders.sol` | A stop-loss and take-profits in one order: a deposit and four steps, whose prices, sizes and directions are encrypted |
 | `src/testnet/TestVenus.sol` | A labelled stand-in for Venus, only for BNB Chain's testnet |
 | `src/lens/PrivateLens.sol` | Reads all of it in one call, for the app and the bot |
 | `script/DeployBnbTestnet.s.sol` | Everything for that testnet, Uniswap v4 included |
 | `frontend/app/borrow`, `app/orders`, `components/private` | Loans, hidden orders, "Hide my conditions" for any plan, who may check, and "What others can see" |
 | `frontend/lib/hidden.ts` | Splits a plan into what everyone sees and what is encrypted, and puts it together again for its owner |
 | `frontend/lib/zama.ts`, `lib/desk.ts`, `lib/private.ts`, `lib/ask.ts` | Encryption in the browser, loan sizing, and asking |
-| `frontend/scripts/bot/private.ts` | The keeper's part: asks, brings answers back, protects loans, fills orders |
+| `frontend/app/proof`, `lib/proof.ts`, `scripts/verify-bnb.ts` | Checks anyone can run without a wallet, on a page and from the command line |
+| `frontend/scripts/bot/live-proof.ts` | Records one whole round trip with real decryption, every transaction of it |
+| `frontend/scripts/bot/private.ts` | The keeper's part: asks, brings answers back, runs plans, protects loans, fills orders |
 | `frontend/scripts/bot/reserve.ts` | An agent that tops a loan up from a private NEAR Intents balance |
 | `frontend/app/api/topup` | A live price for paying in Zcash through NEAR Intents (preview only) |
 
@@ -61,8 +77,23 @@ same public steps as the other one.
 | | Hidden | Public |
 |---|---|---|
 | Plan | which conditions, their numbers, "and"/"or", which side | the position, what the plan does, that a repeating one runs at most once an hour |
-| Order | the prices, the sizes, how many steps, how much is meant to trade | who, which token, the deposit, the direction, each fill |
+| Order | the prices, the sizes, which step is a stop and which a take-profit, how many there are, how much is meant to trade | who, which token, the deposit, each trade |
 | Loan protection | the health at which it acts, until it does | the loan, its health now, and an emergency floor |
+
+If they were public while they wait: a stop or an exit is a price to push the market to, and buy cheap there. A take-profit is a
+price to sell just under. A size tells how much comes, so others trade first. A loan's level says how little is missing.
+
+### Who can decrypt what
+
+| | Everyone | The keeper you name | You | A wallet you let |
+|---|---|---|---|---|
+| A plan's conditions, an order's prices and sizes, a loan's level | no | no | yes | yes, until the day you choose |
+| "Not yet" | yes, or no if you name a keeper | yes | yes, if you asked | no |
+| "Due", and how much | yes, once it is to be acted on | yes | yes | yes |
+| Can change it, or move the money | no | no | yes | no |
+
+You let a wallet read at Zama's own access list, for a time, and can stop it. It holds for a contract, so for all your plans, or
+all your orders. What someone has read, they know.
 
 What still tells something:
 
@@ -74,6 +105,13 @@ What still tells something:
 - **After the fact.** A run shows that the conditions were met then. A plan that repeats shows it each time.
 - **Liquidity already in a pool** cannot be hidden: a limit order made of one tick of liquidity shows its price and size to
   everyone. So these orders wait outside the pool.
+
+## One order, both ways
+
+A stop-loss for everything and take-profits for everything can be in one order: whichever comes first leaves nothing for the
+other. Whether a step waits for a rise or a fall is part of its encrypted price, one hidden number limits both sides together,
+and a keeper always asks about both. So from outside there is a deposit, and nothing says if it is a stop, a take-profit, both,
+or how much of it is meant to trade.
 
 ## Zcash and NEAR: what works today, and what does not
 
@@ -120,8 +158,23 @@ Decryption is simulated, because Zama's key holders do not know a local copy. Th
 - Hidden conditions read Chainlink's price of the position's own pair. A price in another pool, an own condition contract, a
   price level that steps after each run, and "only if it lasts" for anything but leaving the range cannot be hidden.
 - A trailing stop's best price and the time outside the range are as noted by whoever asks or calls `note`, not continuous.
-- Storing a plan costs about 3.7M gas, and each question about 0.9M: small on BNB Chain, not free. A keeper asks when the price
+- Storing a plan costs about 3.7M gas and placing an order 1.1M; a question 0.9M or 0.65M. Small on BNB Chain, not free. A keeper asks when the price
   comes nearer, and every 30 minutes for plans that may wait for a time.
+
+## Path to mainnet
+
+Nothing here is ready for real money. In this order:
+
+| | Today | For mainnet |
+|---|---|---|
+| Zama on BNB Chain | testnet | its mainnet there, planned for 2027 |
+| Contracts | reviewed by AI models and Slither, not audited | an outside audit |
+| Loans | a stand-in for Venus on the testnet; the same contract passes its tests on a copy of BNB Chain with the real Venus, Uniswap v4 and Chainlink | the real Venus, with limits per loan at first |
+| Keepers | one bot of ours, or anyone | several, paid per question. Today a question costs its keeper about 0.9M gas for a plan and 0.65M for one side of an order, and only a run pays it back |
+| The yes | public for some seconds before the run | the run sent privately, and a tighter slippage |
+| When Zama does not answer | loans have a public floor; plans and orders wait, and their owners can always take the money out | the same, and a public fallback an owner can choose for a plan |
+
+The contracts have no owner and cannot be upgraded, so mainnet is a new deployment.
 
 ## Deploy to BNB Chain's testnet
 
@@ -134,6 +187,8 @@ forge script script/DeployBnbTestnet.s.sol --rpc-url https://bsc-testnet-rpc.pub
 forge script script/DeployBnbTestnet.s.sol --rpc-url https://bsc-testnet-rpc.publicnode.com --account <name> --sender <your address> --broadcast --slow
 # list the new addresses in deployments/README.md too: `npm run check` compares them
 cd frontend && npm run sync     # the app and the bot now know BNB Chain: Borrow and Orders appear in the menu
+CHAIN=bnb KEEPER_PRIVATE_KEY=0x... npm run prove:live     # one whole round trip with real decryption, recorded for /proof
+CHAIN=bnb npm run verify:bnb                              # checks all of it from outside, without a key
 ```
 
 Then the keeper, all day during judging (it also keeps the pools at Chainlink's price; its account needs a little test BNB):

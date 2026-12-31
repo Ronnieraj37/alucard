@@ -11,6 +11,8 @@ Paste a wallet and see what the best plan would have made with each of its real 
 
 </div>
 
+> **BNB Privacy Hackathon.** This branch hides *when* a plan acts, with Zama's FHE on BNB Chain: start with [BNB.md](BNB.md), which also says what existed before.
+
 > **Status.** Testnet only, not audited. Plans run on Ethereum Sepolia with test tokens ([addresses](deployments/README.md)). Our own keeper there only looks every few hours. Version 1 (hackathon) is in git history (`2e2928f`).
 
 ## What it does
