@@ -374,7 +374,7 @@ export const SECTIONS: DocSection[] = [
               <p>
                 On a public chain everyone can read when a plan will act, and trade against it. With <strong>Hide my conditions</strong> on, its conditions, their numbers, “and” or “or”, and
                 which side is used are encrypted on your device with Zama&apos;s FHE and stored that way. What it does stays public, and two plans that do the same look the same. The contract compares it with public
-                numbers without decrypting it and gives one answer: due, or not yet. You can read your own with one signature, change it, and share it.
+                numbers without decrypting it and gives one answer: due, or not yet. You can read your own with one signature, change it, and let another wallet read it until a day you choose.
               </p>
               <p>
                 Every condition about the position or its pair can be hidden, not one about another pool or your own contract. Prices are Chainlink&apos;s. A price level cannot move after each run, “only if it lasts” works for leaving the range,
@@ -382,8 +382,8 @@ export const SECTIONS: DocSection[] = [
               </p>
               <h3>Hidden orders</h3>
               <p>
-                Under <Link href="/orders">Orders</Link> you deposit a token and give up to four steps, each a price and a share. Others see the deposit, not the prices, the sizes, or whether all of it
-                is meant to trade. What no step uses can be taken back any time.
+                Under <Link href="/orders">Orders</Link> you deposit a token and give up to four steps: take-profits, a stop-loss, or both. Whichever comes first leaves nothing for the other. Others see
+                the deposit, not the prices, the sizes, which step is a stop, or whether all of it is meant to trade. What has not traded can be taken back any time.
               </p>
               <table>
                 <thead>
@@ -394,7 +394,7 @@ export const SECTIONS: DocSection[] = [
                 </thead>
                 <tbody>
                   <tr><td>When a plan acts, and on what</td><td>The position, and what the plan does</td></tr>
-                  <tr><td>An order&apos;s prices and sizes</td><td>Who, the deposit, and whether it waits for a rise or a fall</td></tr>
+                  <tr><td>An order&apos;s prices and sizes, and which is a stop</td><td>Who, the deposit, and each trade</td></tr>
                   <tr><td>The health at which a loan is protected</td><td>The loan, its health now, and a public level under the hidden one</td></tr>
                 </tbody>
               </table>
@@ -408,6 +408,9 @@ export const SECTIONS: DocSection[] = [
                 hidden plans and orders wait. Once something is due, the yes is public for a few seconds before it runs: what that can cost you is limited by your slippage. A limit order fills
                 at your price or better before the pool&apos;s fee, or not at all. A stop cannot promise its price.
               </Callout>
+              <p>
+                <Link href="/proof">Check it yourself</Link>: what anyone can read of all this, without a wallet.
+              </p>
               <h3>Backup money</h3>
               <p>
                 Any wallet can add dollars to a loan. They can only help it or go to its owner, so a wallet nobody connects with you can do it. Paying in Zcash through NEAR Intents is a

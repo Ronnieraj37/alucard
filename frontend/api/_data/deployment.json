@@ -1,5 +1,60 @@
 {
   "chains": {
+    "97": {
+      "chainId": 97,
+      "name": "bnb-testnet",
+      "core": {
+        "autopilot": "0x869dfDa28F9a266BD3Ef16AE7A30E71F036b4b28",
+        "deployBlock": 151651953,
+        "hiddenOrders": "0xfAD7e7EDe3E798d9057De94c515Fd60Bc4Ff4a21",
+        "keepers": "0xDD14E7aD7373192e97A0FCb2BeCde6a714bf7Bb8",
+        "loanDesks": "0xCb42C7A5ad4DD06eFCebf8A2aB121e4DcF3889C1",
+        "permit2": "0x000000000022D473030F116dDEE9F6B43aC78BA3",
+        "poolManager": "0x872bFE08Ac93921Bcf39B3aC32Ed1F590CA0F5D8",
+        "positionManager": "0x91E16de2e061eA16feF517482EdfC2F52E9B6f69",
+        "prices": "0xb3eD8AF7a3B1Ea14784ed8D0ad048F39Bf55B9B0",
+        "privateLens": "0x66E312360a9f62E021F309eBc841f6FDfB2F8Aa8",
+        "quoter": "0xB8BAAB070b9151B5873D2E43Ae010A850A749907",
+        "ruleBook": "0xb25a48c76dA6859feE645D1834581490d1fe7274",
+        "scanner": "0x954f493D7CC7784c6248f853d21248a17c564bf0",
+        "sealedHealth": "0x47c6AFb9C26F7F9f80323dec35923E0138a8f6B3",
+        "sealedPlans": "0x89DB9fE1716b6b5bC2B12dD3363a315907628aF9",
+        "swapRouter": "0x42bAf755B4c23CdE61c1C0520Dd02fa8F6c4F9d1",
+        "testVenus": "0x21D557C8Ec1Fa22B6384123E607B4D90a31737a0",
+        "faucet": "0xD83a41056a08fb9d8228065f922D85ce88758606"
+      },
+      "tokens": {
+        "BTCB": "0x666BFf8FEaB014D895aAf308Dc226BEF19e01a41",
+        "USDC": "0x7EC16d049Efd9100c3bc1B77F94153491ea2B496",
+        "USDT": "0xf11bE2a0A0badfDBC2BD3C4c74e2498d0Bec4384"
+      },
+      "pools": {
+        "BNB_USDT_500": {
+          "currency0": "0x0000000000000000000000000000000000000000",
+          "currency1": "0xf11bE2a0A0badfDBC2BD3C4c74e2498d0Bec4384",
+          "fee": 500,
+          "hooks": "0x0000000000000000000000000000000000000000",
+          "poolIndex": 1,
+          "tickSpacing": 10
+        },
+        "BTCB_USDT_500": {
+          "currency0": "0x666BFf8FEaB014D895aAf308Dc226BEF19e01a41",
+          "currency1": "0xf11bE2a0A0badfDBC2BD3C4c74e2498d0Bec4384",
+          "fee": 500,
+          "hooks": "0x0000000000000000000000000000000000000000",
+          "poolIndex": 2,
+          "tickSpacing": 10
+        },
+        "USDC_USDT_100": {
+          "currency0": "0x7EC16d049Efd9100c3bc1B77F94153491ea2B496",
+          "currency1": "0xf11bE2a0A0badfDBC2BD3C4c74e2498d0Bec4384",
+          "fee": 100,
+          "hooks": "0x0000000000000000000000000000000000000000",
+          "poolIndex": 3,
+          "tickSpacing": 1
+        }
+      }
+    },
     "11155111": {
       "chainId": 11155111,
       "name": "sepolia",

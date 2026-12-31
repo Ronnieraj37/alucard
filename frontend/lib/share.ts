@@ -32,7 +32,7 @@ export function unpack(text: string | null): Shared | null {
       pool,
       price,
       range,
-      rules: coerceRules(o.rules, pool),
+      rules: { ...coerceRules(o.rules, pool), ...(o.rules?.hidden === true ? { hidden: true } : {}) },
       advanced,
       days: [30, 90, 180].includes(o.days) ? o.days : undefined,
       month: Number.isInteger(o.month) ? num(o.month, 0, 5) : undefined,

@@ -282,10 +282,10 @@ function Form({ pool, shared, onPool }: { pool: Pool; shared: Shared | null; onP
     const t = rangeTicks(pool, price, brought.range);
     setPreset(null);
     setTicks(t);
-    setRules((now) => ({ ...rescale(pool, brought.rules, price / brought.price), hidden: now.hidden }));
+    setRules((now) => ({ ...rescale(pool, brought.rules, price / brought.price), hidden: !!brought.rules.hidden || now.hidden }));
     setAdvanced(brought.advanced ?? DEFAULT_ADVANCED);
     setCond(true);
-    setFromBacktest(true);
+    setFromBacktest(!brought.rules.hidden);
     setBrought(null);
   }, [brought, price, pool]);
   /** A one-tap plan for this pair and range; null where it makes no sense (leaving a full range, say). */

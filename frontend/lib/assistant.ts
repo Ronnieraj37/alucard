@@ -69,7 +69,7 @@ function trigger(x: unknown, own: Pool): Trigger | null {
       t.price = num(o.price, 0, 1e12);
       break;
     case "timer":
-      t.hours = num(o.hours, 0.1, 24 * 365) ?? 24;
+      t.hours = num(o.hours, 1 / 60, 24 * 365) ?? 24;
       break;
     case "trail":
       t.trailPct = num(o.trailPct, 0.1, 99) ?? 5;

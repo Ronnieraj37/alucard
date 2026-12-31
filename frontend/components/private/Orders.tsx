@@ -149,7 +149,7 @@ function NewOrder() {
         {steps.map((x, i) => (
           <div key={i}>
             <label className="mb-1 block text-[13px] text-[var(--muted)]" htmlFor={`order-price-${i}`}>
-              {i ? (bracket ? "Or when" : "And when") : "When"} 1 {pool.base.symbol} is
+              {!i ? "When" : bracket && plan[i].up !== plan[i - 1].up ? "Or when" : "And when"} 1 {pool.base.symbol} is
             </label>
             <div className="flex items-center gap-3">
               <input

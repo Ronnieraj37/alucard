@@ -2,6 +2,7 @@
 
 import { Check, Copy, Eye, EyeOff, Loader2, Lock, LockOpen, Radar, UserPlus } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
+import Link from "next/link";
 import { type ReactNode, useState } from "react";
 import { type PublicClient, isAddress } from "viem";
 import { useAccount, usePublicClient, useSwitchChain, useWalletClient } from "wagmi";
@@ -57,6 +58,11 @@ export function SeenByOthers({ hidden, seen, stored }: { hidden: string[]; seen:
           What <a className="underline" href={explorerAddress(stored!.contract)} target="_blank" rel="noreferrer">the contract</a> stores of it: {raw.length} encrypted {raw.length === 1 ? "number" : `numbers, always ${raw.length} of them`}{raw.length > 3 && ". The first three"}: {raw.slice(0, 3).map((h) => <code key={h} className="block break-all text-[11.5px]">{h}</code>)}
         </p>
       )}
+      <p className="mt-3 text-[12px]">
+        <Link className="underline underline-offset-4 hover:text-[var(--ink)]" href="/proof">
+          Check it yourself, without a wallet
+        </Link>
+      </p>
     </details>
   );
 }

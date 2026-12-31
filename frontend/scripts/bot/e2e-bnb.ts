@@ -18,9 +18,11 @@ import { loadPosition } from "../../lib/positions";
 import { ACL, LOAN_POOL, type OrderStep, PRIVATE, deskOf, orderHandles, orderLevels, orderOf, planHandles, readPlan, type RawOrder } from "../../lib/private";
 import { DEFAULT_ADVANCED, type Rules, describeLane } from "../../lib/rules";
 import { type Answer, seal } from "../../lib/zama";
+import { checks } from "../../lib/proof";
 import { arbitrage } from "./arb";
 import { type Env, env, reason } from "./env";
 import { keep } from "./keeper";
+import { liveProof } from "./live-proof";
 import { PrivateKeeper } from "./private";
 
 const RPC = process.env.RPC_URL ?? "";
@@ -31,7 +33,7 @@ const rpc = (method: string, params: unknown[]) => client.request({ method: meth
 const pool: Pool = LOAN_POOL;
 const [bnb, usdt] = [pool.token0, pool.token1];
 
-const PARTS = (process.env.PARTS ?? "loans,orders,plans").split(",");
+const PARTS = (process.env.PARTS ?? "loans,orders,plans,proof").split(",");
 let failures = 0;
 const check = (ok: boolean, what: string) => {
   console.log(`${ok ? "  ok  " : "  FAIL"} ${what}`);
@@ -406,6 +408,28 @@ async function main() {
   const moved = await loadPosition(client as never, next);
   check((await liq(next)) > 0n && !!moved && "pool" in moved && moved.owner.toLowerCase() === gus.account.address.toLowerCase() && isShell(moved.rule?.rules), `BNB -6.5%: position #${next} is around the new price, its owner's`);
   check((await planHandles(client as never, gus.account.address, next)).join() === (await planHandles(client as never, gus.account.address, g.id)).join(), "with the same hidden conditions, without asking its owner anything");
+  }
+
+  if (PARTS.includes("proof")) {
+    console.log("\nthe recorded run, and the checks anyone can repeat");
+    const jo: Env = env(generatePrivateKey(), RPC);
+    await rpc("anvil_setBalance", [jo.account!.address, `0x${parseEther("1").toString(16)}`]);
+    const pub = async (handle: Hex, value: bigint): Promise<Answer> => {
+      if (!(await client.readContract({ address: ACL, abi: aclAbi, functionName: "isAllowedForDecryption", args: [handle] }))) throw new Error("not public");
+      return { value, proof: "0x00" };
+    };
+    const file = await liveProof(jo, () => {}, { ask: pub, pass: async (s) => (await rpc("evm_increaseTime", [s]), await rpc("evm_mine", []), await stable.set(stable.start)) });
+    check(file.runs.length === 2 && file.runs.every((r) => r.handles.length > 0 && r.steps.length >= 4), file.runs.map((r) => `${r.title} (${r.steps.length} transactions)`).join(", "));
+    const seen = [];
+    for await (const c of checks(client as never, file)) seen.push(c);
+    for (const c of seen.filter((x) => !x.ok)) console.log(`       not ok: ${c.what}`);
+    check(seen.length > 15 && seen.every((c) => c.ok), `${seen.length} checks hold, read from the chain without a key`);
+    const lie = { ...file, runs: [{ ...file.runs[0], steps: [{ what: "never happened", tx: `0x${"ab".repeat(32)}` as Hex }] }] };
+    let caught = false;
+    for await (const c of checks(client as never, lie)) caught ||= !c.ok;
+    check(caught, "and a made-up transaction is caught");
+    const bal = await client.getBalance({ address: jo.account!.address });
+    console.log(`       the recording cost ${(1 - Number(bal) / 1e18).toFixed(5)} test BNB at this gas price`);
   }
 
   if (failures) {

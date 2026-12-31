@@ -9,6 +9,8 @@
     "start": "next start",
     "bot": "tsx scripts/bot/bot.ts",
     "typecheck": "tsc --noEmit",
+    "prove:live": "tsx scripts/bot/live-proof.ts",
+    "verify:bnb": "tsx scripts/verify-bnb.ts",
     "test:hidden": "tsx --test scripts/hidden.test.ts",
     "dev:api": ".venv/bin/python api/backtest.py & .venv/bin/python api/wallet.py",
     "setup:api": "python3 -m venv .venv && .venv/bin/pip install -r requirements.txt",
