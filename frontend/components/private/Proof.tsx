@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { OnBnb, Page, useZama } from "@/components/private/common";
 import { explorerAddress, explorerTx } from "@/lib/chain";
-import { type Check, PROOF, checks } from "@/lib/proof";
+import { type Check, PROOF, checks, titleOf } from "@/lib/proof";
 import { POOLS } from "@/lib/pools";
 import { emptyLane } from "@/lib/rules";
 import { pack } from "@/lib/share";
@@ -90,15 +90,15 @@ function Recorded() {
       <h2 className="!font-sans text-[12.5px] font-medium text-[var(--muted)]">{PROOF ? `Recorded on ${new Date(PROOF.recordedAt).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" })}` : "A recorded run"}</h2>
       {!PROOF && <p className="card p-4 text-[13px] text-[var(--ink2)]">Not recorded for these contracts yet.</p>}
       {PROOF?.runs.map((r) => (
-        <div key={r.title} className="card flex flex-col gap-3 p-4 text-[13px]">
+        <div key={titleOf(r)} className="card flex flex-col gap-3 p-4 text-[13px]">
           <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-            <span className="font-medium text-[var(--ink)]">{r.title}</span>
+            <span className="font-medium text-[var(--ink)]">{titleOf(r)}</span>
             <span className="text-[var(--muted)]">{r.seconds} s from the question to the action</span>
           </div>
           <p className="text-[12.5px] leading-relaxed text-[var(--muted)]">Our own test, so we can say what was hidden: {r.secret}. It was set to be due right away, so it shows the path, not a move of the market.</p>
           <ol className="flex flex-col gap-1.5 border-t border-[var(--line2)] pt-3">
             {r.steps.map((s, i) => (
-              <li key={s.tx} className="flex items-start gap-2">
+              <li key={s.what} className="flex items-start gap-2">
                 <span className="w-4 shrink-0 text-right tabular-nums text-[var(--muted)]">{i + 1}</span>
                 <span className="flex-1 text-[var(--ink2)]">{s.what}</span>
                 <Out href={explorerTx(s.tx)} />
@@ -115,7 +115,7 @@ function TryIt() {
   return (
     <section className="card flex flex-col gap-3 p-4 text-[13px]">
       <h2 className="!font-sans font-medium text-[var(--ink)]">See one act in a few minutes</h2>
-      <p className="text-[12.5px] leading-relaxed text-[var(--muted)]">This one needs a wallet with a little test BNB for fees. The tokens are free: use Faucet at the top.</p>
+      <p className="text-[12.5px] leading-relaxed text-[var(--muted)]">This one needs a wallet with a little test BNB for fees. The tokens are free: press Faucet at the top, on a wide screen.</p>
       <ol className="flex list-decimal flex-col gap-1.5 pl-5 text-[var(--ink2)]">
         <li>
           Open <Link className="underline underline-offset-4" href={READY}>this ready-made position</Link>: two test dollars, and a hidden plan that withdraws after a minute. Put in 20 of each.

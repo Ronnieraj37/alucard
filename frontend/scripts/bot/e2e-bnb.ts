@@ -18,7 +18,7 @@ import { loadPosition } from "../../lib/positions";
 import { ACL, LOAN_POOL, type OrderStep, PRIVATE, deskOf, orderHandles, orderLevels, orderOf, planHandles, readPlan, type RawOrder } from "../../lib/private";
 import { DEFAULT_ADVANCED, type Rules, describeLane } from "../../lib/rules";
 import { type Answer, seal } from "../../lib/zama";
-import { checks } from "../../lib/proof";
+import { checks, titleOf } from "../../lib/proof";
 import { arbitrage } from "./arb";
 import { type Env, env, reason } from "./env";
 import { keep } from "./keeper";
@@ -419,15 +419,19 @@ async function main() {
       return { value, proof: "0x00" };
     };
     const file = await liveProof(jo, () => {}, { ask: pub, pass: async (s) => (await rpc("evm_increaseTime", [s]), await rpc("evm_mine", []), await stable.set(stable.start)) });
-    check(file.runs.length === 2 && file.runs.every((r) => r.handles.length > 0 && r.steps.length >= 4), file.runs.map((r) => `${r.title} (${r.steps.length} transactions)`).join(", "));
+    check(file.runs.length === 2 && file.runs.every((r) => r.steps.length >= 5), file.runs.map((r) => `${titleOf(r)} (${r.steps.length} steps)`).join(", "));
     const seen = [];
     for await (const c of checks(client as never, file)) seen.push(c);
     for (const c of seen.filter((x) => !x.ok)) console.log(`       not ok: ${c.what}`);
     check(seen.length > 15 && seen.every((c) => c.ok), `${seen.length} checks hold, read from the chain without a key`);
-    const lie = { ...file, runs: [{ ...file.runs[0], steps: [{ what: "never happened", tx: `0x${"ab".repeat(32)}` as Hex }] }] };
-    let caught = false;
-    for await (const c of checks(client as never, lie)) caught ||= !c.ok;
-    check(caught, "and a made-up transaction is caught");
+    // a file that lies: a transaction that never was, one that did something else, and one about another order
+    const [run] = file.runs;
+    const filled = run.steps.find((x) => x.event === "Filled")!;
+    const lies = [{ ...filled, tx: `0x${"ab".repeat(32)}` as Hex }, { ...filled, tx: run.steps[0].tx }, { ...filled, args: { rise: !filled.args!.rise } }];
+    let caught = 0;
+    for (const steps of lies) for await (const c of checks(client as never, { ...file, runs: [{ ...run, steps: [steps] }] })) if (!c.ok) caught++;
+    for await (const c of checks(client as never, { ...file, runs: [{ ...run, id: "999", steps: [filled] }] })) if (!c.ok) caught++;
+    check(caught === 5, `and ${lies.length + 1} files that lie are caught`);
     const bal = await client.getBalance({ address: jo.account!.address });
     console.log(`       the recording cost ${(1 - Number(bal) / 1e18).toFixed(5)} test BNB at this gas price`);
   }

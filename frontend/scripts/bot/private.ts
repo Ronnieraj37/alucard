@@ -221,7 +221,7 @@ export class PrivateKeeper {
     const me = this.e.account?.address ?? ZERO;
     if (due && dry) return !!this.#say(`${name}: fill (nothing sent)`);
     if (due && (await orders("fill", "fill", [o.id, rise, me]))) {
-      this.#room.delete(name);
+      this.#room.delete(subject);
       r.filled++;
       return true;
     }
@@ -230,13 +230,13 @@ export class PrivateKeeper {
     // until then, room for a quarter of what is left
     let room = 0;
     if (limit) {
-      const wants = roomFor({ ...o, rise, sell: part(due || Math.ceil((PARTS - o.filled) / 4)) }, pool, await poolState(this.e.client, pool)) + (this.#room.get(name) ?? 0);
+      const wants = roomFor({ ...o, rise, sell: part(due || Math.ceil((PARTS - o.filled) / 4)) }, pool, await poolState(this.e.client, pool)) + (this.#room.get(subject) ?? 0);
       if (wants > most) r.waits.push(`${name}: large for what this pool holds, within its owner's slippage`);
       room = Math.min(wants, most); // the formula knows only the liquidity at today's price: the contract decides
     }
     const at = rise ? o.market - room : o.market + room;
     if (due && (rise ? at >= known.dueAt : at <= known.dueAt)) {
-      if (tooTight && limit && room < most) this.#room.set(name, (this.#room.get(name) ?? 0) + Math.max(5, Math.ceil(room / 2)));
+      if (tooTight && limit && room < most) this.#room.set(subject, (this.#room.get(subject) ?? 0) + Math.max(5, Math.ceil(room / 2)));
       return false;
     }
     const { ask, quiet } = this.#may(o.owner, o.keeper);
@@ -247,7 +247,7 @@ export class PrivateKeeper {
       show: () => orders("make the answer public", "show", [o.id, rise, Number(asked)]),
       act: async (x) => {
         const done = await orders("fill", "proveAndFill", [o.id, rise, Number(asked), Number(x.value), x.proof, me]);
-        if (done) (this.#room.delete(name), this.#now.filled++);
+        if (done) (this.#room.delete(subject), this.#now.filled++);
         return done;
       },
       prove: (x) => orders("bring the answer back", "prove", [o.id, rise, Number(asked), Number(x.value), x.proof]),

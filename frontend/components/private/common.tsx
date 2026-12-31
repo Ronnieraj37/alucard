@@ -158,7 +158,7 @@ export function Share({ contract, what, path }: { contract: `0x${string}`; what:
       }}
     >
       <label className="text-[12.5px] text-[var(--muted)]" htmlFor={`share-${contract}`}>
-        This wallet can read {what} until the day you choose. It cannot change or move anything.
+        This wallet can read {what}, also ones you add later, until the day you choose. It cannot change or move anything.
       </label>
       <div className="flex flex-wrap items-center gap-2">
         <input id={`share-${contract}`} className="input min-w-0 flex-1" placeholder="0x…" value={to} onChange={(e) => setTo(e.target.value)} spellCheck={false} />
