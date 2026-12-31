@@ -46,7 +46,7 @@ async function privateDue(client: PublicClient): Promise<{ items: PrivateItem[];
       const x = orderOf(o as RawOrder);
       if (x?.status !== "open") continue;
       watched++;
-      if (x.due) items.push({ key: `o${o.id}`, title: `Hidden order #${o.id}`, text: `${x.sell.symbol} to ${x.buy.symbol}: ${Math.round(x.due * 100)}% of its deposit is due`, step: (me) => fillOrder(o.id, me) });
+      if (x.due) items.push({ key: `o${o.id}`, title: `Hidden order #${o.id}`, text: `${x.sell.symbol} to ${x.buy.symbol}: ${Math.round(x.due * 100)}% of its deposit is due`, step: (me) => fillOrder(o.id, x.dueRise, me) });
     }
   for (let i = 0n; i < nRules; i += 50n)
     for (const p of await client.readContract({ address: PRIVATE.lens, abi: privateLensAbi, functionName: "plans", args: [PRIVATE.plans, i, 50n] })) {

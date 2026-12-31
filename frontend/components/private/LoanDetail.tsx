@@ -12,10 +12,10 @@ import { Fact } from "@/components/private/NewLoan";
 import { Empty, Failed, Loading, Suffix, TxLine } from "@/components/ui";
 import { checkNow } from "@/lib/ask";
 import { type Step } from "@/lib/autopilot";
-import { FLOOR, THRESHOLD, closeDesk, closeExtra, closeMins, deskMaxCost, healthLevel, protectDesk, repaysBelow, sealDesk, setDeskRule, settleDesk, shareStep, sweepDesk, withdrawDesk } from "@/lib/desk";
+import { FLOOR, THRESHOLD, closeDesk, closeExtra, closeMins, deskMaxCost, healthLevel, protectDesk, repaysBelow, sealDesk, setDeskRule, settleDesk, sweepDesk, withdrawDesk } from "@/lib/desk";
 import { sealedHealthAbi } from "@/lib/generated/abis";
 import { dollars, fmt, priceRange, toRaw } from "@/lib/pools";
-import { type Desk, LOAN_POOL, PRIVATE, useDesk } from "@/lib/private";
+import { type Desk, LOAN_POOL, PRIVATE, useDesk, useMayRead } from "@/lib/private";
 import { useTokenBalance, useTx } from "@/lib/tx";
 import { seal } from "@/lib/zama";
 
@@ -41,6 +41,7 @@ function Loan({ d }: { d: Desk }) {
   const tx = useTx();
   const pool = LOAN_POOL!;
   const mine = !!me && me.toLowerCase() === d.owner.toLowerCase();
+  const mayRead = !!useMayRead(d.owner, me, PRIVATE!.health).data;
   const working = d.id !== 0n && d.liquidity > 0n;
   const s = stateOf(d);
   const [lo, hi] = priceRange(pool, d.range[0], d.range[1]);
@@ -117,18 +118,19 @@ function Loan({ d }: { d: Desk }) {
             )}
           </div>
           <p className="text-[13px] leading-relaxed text-[var(--ink2)]">When it is reached, the position closes and all of it goes to the loan. Anyone can press the button then, a keeper too; none of them can take the money.</p>
-          {d.hidden && mine && (
+          {d.hidden && (mine || mayRead) && (
             <div className="flex flex-wrap items-center gap-2">
               <Reveal
                 contract={PRIVATE!.health}
+                owner={d.owner}
                 handles={levelHandle}
-                show={([v]) => `Your level: ${(Number(v) / 1e18).toFixed(2)}`}
+                show={([v]) => `${mine ? "Your" : "The"} level: ${(Number(v) / 1e18).toFixed(2)}`}
               />
               {checkButton}
-              <Share what="your level" step={(to) => shareStep.desk(d.address, to)} />
+              {mine && <Share contract={PRIVATE!.health} what="the hidden level of every loan of yours" path={`/borrow/${d.address}`} />}
             </div>
           )}
-          {d.hidden && !mine && checkButton}
+          {d.hidden && !mine && !mayRead && checkButton}
           {changing && <Change d={d} locked={busy} onDone={() => setChanging(false)} />}
           {(d.up === null || d.down === null) && (
             <button className="btn btn-dark" disabled={!me || busy} onClick={() => act(protectDesk(d.address, d.up === null, me!), "Done. The position now backs the loan.")}>

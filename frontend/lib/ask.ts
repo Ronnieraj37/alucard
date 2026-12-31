@@ -13,7 +13,7 @@ import { PARTS, PRIVATE, type Order, roomFor } from "./private";
 import { type useTx } from "./tx";
 import { type Answer, answer, peek } from "./zama";
 
-export type Target = { kind: "desk"; desk: Hex; upper: boolean; round: number } | { kind: "plan"; id: bigint; upper: boolean; plan: bigint } | { kind: "order"; order: Order };
+export type Target = { kind: "desk"; desk: Hex; upper: boolean; round: number } | { kind: "plan"; id: bigint; upper: boolean; plan: bigint } | { kind: "order"; order: Order; rise: boolean };
 
 const PATIENCE = 120_000;
 /** How far behind the market a plan is asked, in ticks (0.1%): what the price may come back while the answer is on its way. */
@@ -24,7 +24,7 @@ export const NO_ANSWER = "Zama has not answered yet. The question stays open: tr
 type Open = { at: string; handle: Hex; when: number; shown?: boolean };
 const KEY = "alucard.asked";
 // with the version of what is hidden: an answer about older numbers says nothing about new ones
-const keyOf = (t: Target) => `${PRIVATE!.lens}:${t.kind}:${t.kind === "desk" ? `${t.desk}:${t.round}` : t.kind === "plan" ? `${t.plan}:${t.upper}` : t.order.id}`;
+const keyOf = (t: Target) => `${PRIVATE!.lens}:${t.kind}:${t.kind === "desk" ? `${t.desk}:${t.round}` : t.kind === "plan" ? `${t.plan}:${t.upper}` : `${t.order.id}:${t.order.raw.fills}:${t.rise}`}`;
 const read = (): Record<string, Open> => {
   try {
     return JSON.parse(localStorage.getItem(KEY) ?? "{}");
@@ -56,7 +56,7 @@ async function wait<T>(get: () => Promise<T>): Promise<T> {
 }
 
 /** Whether an answer means that something is to be done now. */
-const positive = (t: Target, value: bigint) => value > (t.kind === "order" ? BigInt(t.order.raw.filled) : 0n);
+const positive = (value: bigint) => value > 0n;
 
 /** Ask, wait, and bring the answer back. What is due is run in the same transaction. `quiet`: the owner named a keeper. */
 export async function checkNow(tx: ReturnType<typeof useTx>, client: PublicClient, wallet: WalletClient, t: Target, quiet = false, rate = true): Promise<boolean> {
@@ -67,8 +67,8 @@ export async function checkNow(tx: ReturnType<typeof useTx>, client: PublicClien
   else {
     // the room all that is left would need: it then trades whatever turns out to be due
     const { raw, pool } = t.order;
-    const room = Math.min(roomFor({ ...raw, sell: (raw.amount * BigInt(PARTS - raw.filled)) / BigInt(PARTS) }, pool, await poolState(client, pool)), raw.slippage * 10);
-    [to, abi, id, args] = [PRIVATE!.orders, hiddenOrdersAbi as Abi, [t.order.id], [t.order.id, room]];
+    const room = Math.min(roomFor({ ...raw, rise: t.rise, sell: (raw.amount * BigInt(PARTS - raw.filled)) / BigInt(PARTS) }, pool, await poolState(client, pool)), raw.slippage * 10);
+    [to, abi, id, args] = [PRIVATE!.orders, hiddenOrdersAbi as Abi, [t.order.id, t.rise], [t.order.id, t.rise, room]];
   }
   const call = (functionName: string, a: readonly unknown[]) => ({ to, data: encodeFunctionData({ abi, functionName, args: a }), value: 0n });
   let open: Open | undefined = read()[keyOf(t)];
@@ -83,7 +83,7 @@ export async function checkNow(tx: ReturnType<typeof useTx>, client: PublicClien
   const at = BigInt(open.at);
   if (quiet && !open.shown) {
     tx.say("Reading the answer: only you can. Your wallet may ask you to sign…");
-    if (!positive(t, await wait(() => peek(client, wallet, to, open.handle)))) {
+    if (!positive(await wait(() => peek(client, wallet, to, open.handle)))) {
       note(t, null);
       return false; // nobody else has to know
     }
@@ -92,7 +92,7 @@ export async function checkNow(tx: ReturnType<typeof useTx>, client: PublicClien
   }
   tx.say("Waiting for Zama's key holders to sign the answer…");
   const a: Answer = await wait(() => answer(client, wallet, open.handle));
-  const yes = positive(t, a.value);
+  const yes = positive(a.value);
   const said = t.kind === "order" ? Number(a.value) : a.value === 1n;
   const bring = () => tx.sendStep({ label: "Bring the answer back", why: "Signed by Zama's key holders.", call: call("prove", [...id, at, said, a.proof]) });
   let moved = false;

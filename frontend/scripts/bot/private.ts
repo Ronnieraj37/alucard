@@ -11,7 +11,7 @@
 import { type Hex, type PublicClient, type TransactionReceipt, toFunctionSelector } from "viem";
 import { autopilotAbi, hiddenOrdersAbi, loanDeskAbi, loanDesksAbi, pricesAbi, privateLensAbi, sealedHealthAbi, sealedPlansAbi } from "../../lib/generated/abis";
 import { poolState } from "../../lib/mix";
-import { CORE, ZERO, poolByIndex } from "../../lib/pools";
+import { CORE, type Pool, ZERO, poolByIndex } from "../../lib/pools";
 import { FEES, METERS, PAST, PRICE, TRAIL } from "../../lib/hidden";
 import { LOAN_POOL, PARTS, PRIVATE, type RawOrder, roomFor } from "../../lib/private";
 import { type Answer, answer, peek } from "../../lib/zama";
@@ -68,7 +68,7 @@ export class PrivateKeeper {
   #quietNo = new Map<string, bigint>(); // the furthest no that only we know, by level
   #peak = new Map<string, { at: number[]; since: number }>(); // the nearest meters a plan was asked about lately
   #noRate = new Set<string>(); // plans whose yes was lost to the fees' yearly rate: ask once without it
-  #room = new Map<bigint, number>(); // more room than the formula says, for orders that turned out to need it
+  #room = new Map<string, number>(); // more room than the formula says, for orders that turned out to need it
   #reserve: { it: Reserve; desk: string } | null = null;
   #now!: PrivateRound; // the round that is on: an answer often comes back in a later one than its question
 
@@ -207,40 +207,52 @@ export class PrivateKeeper {
   async #order(r: PrivateRound, dry: boolean, o: RawOrder & { keeper: Hex }) {
     const pool = poolByIndex(o.pool);
     if (!pool || o.market === 0 || (o.expiry && o.expiry * 1000 < Date.now())) return;
-    const [name, limit, most] = [`order #${o.id}`, o.rising === o.zeroForOne, o.slippage * 10];
+    // both sides, always: whether an order has a stop, a take-profit or both is hidden, and asking about one would guess
+    for (const rise of [true, false]) if (await this.#orderSide(r, dry, o, pool, rise)) return; // it traded: all we read of it is old
+  }
+
+  /** One side of a hidden order. True when it traded. */
+  async #orderSide(r: PrivateRound, dry: boolean, o: RawOrder & { keeper: Hex }, pool: Pool, rise: boolean): Promise<boolean> {
+    const [known, due] = rise ? [o.rise, o.dueRise] : [o.fall, o.dueFall];
+    const [name, limit, most] = [`order #${o.id}, ${rise ? "rise" : "fall"}`, rise === o.zeroForOne, o.slippage * 10];
+    const subject = `${name}, after ${o.fills}`; // what is known of an answer is about what was left then
     const part = (parts: number) => (o.amount * BigInt(parts)) / BigInt(PARTS);
-    if (o.due && dry) return void this.#say(`${name}: fill (nothing sent)`);
-    if (o.due && (await this.#send(r, `${name}: fill`, PRIVATE!.orders, hiddenOrdersAbi, "fill", [o.id, this.e.account!.address]))) {
-      this.#room.delete(o.id);
-      return void r.filled++;
+    const orders = (what: string, functionName: string, args: readonly unknown[]) => this.#send(this.#now, `${name}: ${what}`, PRIVATE!.orders, hiddenOrdersAbi, functionName, args);
+    const me = this.e.account?.address ?? ZERO;
+    if (due && dry) return !!this.#say(`${name}: fill (nothing sent)`);
+    if (due && (await orders("fill", "fill", [o.id, rise, me]))) {
+      this.#room.delete(name);
+      r.filled++;
+      return true;
     }
-    const tooTight = o.due > 0 && r.waits.at(-1)?.includes("SlippageLimit"); // and not a node that did not answer, say
+    const tooTight = due > 0 && r.waits.at(-1)?.includes("SlippageLimit"); // and not a node that did not answer, say
     // not reached, or not far enough for all of it: ask, with the room it needs. How much is due is only known once it is:
     // until then, room for a quarter of what is left
     let room = 0;
     if (limit) {
-      const wants = roomFor({ ...o, sell: part(o.due || Math.ceil((PARTS - o.filled) / 4)) }, pool, await poolState(this.e.client, pool)) + (this.#room.get(o.id) ?? 0);
+      const wants = roomFor({ ...o, rise, sell: part(due || Math.ceil((PARTS - o.filled) / 4)) }, pool, await poolState(this.e.client, pool)) + (this.#room.get(name) ?? 0);
       if (wants > most) r.waits.push(`${name}: large for what this pool holds, within its owner's slippage`);
       room = Math.min(wants, most); // the formula knows only the liquidity at today's price: the contract decides
     }
-    const at = o.rising ? o.market - room : o.market + room;
-    if (o.due && (o.rising ? at >= o.dueAt : at <= o.dueAt)) {
-      if (tooTight && limit && room < most) this.#room.set(o.id, (this.#room.get(o.id) ?? 0) + Math.max(5, Math.ceil(room / 2)));
-      return;
+    const at = rise ? o.market - room : o.market + room;
+    if (due && (rise ? at >= known.dueAt : at <= known.dueAt)) {
+      if (tooTight && limit && room < most) this.#room.set(name, (this.#room.get(name) ?? 0) + Math.max(5, Math.ceil(room / 2)));
+      return false;
     }
     const { ask, quiet } = this.#may(o.owner, o.keeper);
-    if (!ask || !(o.due || this.#worth(name, BigInt(at), BigInt(o.noneAt), o.rising, TICK_STEP))) return;
-    if (o.due && [...this.#questions.values()].some((q) => q.subject === name)) return; // the easier question is open already
-    await this.#ask(r, dry, name, `${name}: is the market there?`, PRIVATE!.orders, hiddenOrdersAbi, [o.id, room], o.rising, quiet, (asked) => ({
-      positive: (v) => v > BigInt(o.filled),
-      show: () => this.#send(this.#now, `${name}: make the answer public`, PRIVATE!.orders, hiddenOrdersAbi, "show", [o.id, Number(asked)]),
+    if (!ask || !(due || this.#worth(subject, BigInt(at), BigInt(known.noneAt), rise, TICK_STEP))) return false;
+    if (due && [...this.#questions.values()].some((q) => q.subject === subject)) return false; // the easier question is open already
+    await this.#ask(r, dry, subject, `${name}: is the market there?`, PRIVATE!.orders, hiddenOrdersAbi, [o.id, rise, room], rise, quiet, (asked) => ({
+      positive: (v) => v > 0n,
+      show: () => orders("make the answer public", "show", [o.id, rise, Number(asked)]),
       act: async (x) => {
-        const done = await this.#send(this.#now, `${name}: fill`, PRIVATE!.orders, hiddenOrdersAbi, "proveAndFill", [o.id, Number(asked), Number(x.value), x.proof, this.e.account!.address]);
-        if (done) (this.#room.delete(o.id), this.#now.filled++);
+        const done = await orders("fill", "proveAndFill", [o.id, rise, Number(asked), Number(x.value), x.proof, me]);
+        if (done) (this.#room.delete(name), this.#now.filled++);
         return done;
       },
-      prove: (x) => this.#send(this.#now, `${name}: bring the answer back`, PRIVATE!.orders, hiddenOrdersAbi, "prove", [o.id, Number(asked), Number(x.value), x.proof]),
+      prove: (x) => orders("bring the answer back", "prove", [o.id, rise, Number(asked), Number(x.value), x.proof]),
     }));
+    return false;
   }
 
   async #plans(r: PrivateRound, dry: boolean) {

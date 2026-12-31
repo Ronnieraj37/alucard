@@ -9,13 +9,13 @@ import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { positionManagerAbi } from "../../lib/abis-extra";
 import { type Step, attachCalls, beforeOpen, openCalls, remix, suggestMaxCost, runCostNow } from "../../lib/autopilot";
 import { CHAIN, CHAIN_ID } from "../../lib/chain";
-import { type Plan, USUAL, allow, cancelOrder, chooseKeeper, closeDesk, closeExtra, closeMins, deskMaxCost, healthLevel, makeDesk, nextDesk, openDesk, outcomes, placeOrder, sealDesk, sealPlan, sendStable, split } from "../../lib/desk";
-import { autopilotAbi, faucetAbi, loanDeskAbi, mockAggregatorAbi, pricesAbi, privateLensAbi } from "../../lib/generated/abis";
+import { type Plan, USUAL, allow, cancelOrder, chooseKeeper, letRead, stopReading, closeDesk, closeExtra, closeMins, deskMaxCost, healthLevel, makeDesk, nextDesk, openDesk, outcomes, placeOrder, sealDesk, sealPlan, sendStable, split } from "../../lib/desk";
+import { autopilotAbi, faucetAbi, hiddenOrdersAbi, loanDeskAbi, mockAggregatorAbi, pricesAbi, privateLensAbi } from "../../lib/generated/abis";
 import { planMix, poolState } from "../../lib/mix";
 import { CORE, type Pool, type Token, ZERO, priceAtTick, rangeAround, toRaw } from "../../lib/pools";
 import { METERS, hide, isShell, unhide } from "../../lib/hidden";
 import { loadPosition } from "../../lib/positions";
-import { LOAN_POOL, type OrderStep, PRIVATE, deskOf, orderHandles, orderLevels, orderOf, planHandles, readPlan, type RawOrder } from "../../lib/private";
+import { ACL, LOAN_POOL, type OrderStep, PRIVATE, deskOf, orderHandles, orderLevels, orderOf, planHandles, readPlan, type RawOrder } from "../../lib/private";
 import { DEFAULT_ADVANCED, type Rules, describeLane } from "../../lib/rules";
 import { type Answer, seal } from "../../lib/zama";
 import { arbitrage } from "./arb";
@@ -73,10 +73,9 @@ async function mockFeed(token: Token) {
 }
 
 // ---- Zama's key holders, on the fork
-const secrets = new Map<string, (at: bigint) => bigint>(); // "contract:topics" of a question -> its answer
+const secrets = new Map<string, (at: bigint, block: bigint) => bigint | Promise<bigint>>(); // "contract:topics" of a question -> its answer
 const answers = new Map<Hex, bigint>();
-const ACL = "0x9Adac873Ae2f737AF011f0778305Cff0B220ac36" as Hex; // Zama's, on BNB Chain's testnet (ZamaConfig.sol)
-const aclAbi = parseAbi(["function isAllowedForDecryption(bytes32) view returns (bool)", "function persistAllowed(bytes32, address) view returns (bool)"]);
+const aclAbi = parseAbi(["function isAllowedForDecryption(bytes32) view returns (bool)", "function persistAllowed(bytes32, address) view returns (bool)", "function getUserDecryptionDelegationExpirationDate(address, address, address) view returns (uint64)"]);
 let peeked = 0;
 /** What the key holders would sign for everybody: only an answer that was made public. */
 async function answerer(handle: Hex): Promise<Answer> {
@@ -132,7 +131,7 @@ async function main() {
       if (!secret) continue;
       const words = log.data.slice(2).match(/.{64}/g) ?? [];
       if (words.length !== 2) continue;
-      answers.set(`0x${words[1]}`, secret(BigInt(`0x${words[0]}`)));
+      answers.set(`0x${words[1]}`, await secret(BigInt(`0x${words[0]}`), log.blockNumber!));
     }
     await new Promise((r) => setTimeout(r, 50));
     const k = await keep(bots, (l) => said.push(l), false, await keeper.owners());
@@ -241,24 +240,32 @@ async function main() {
   console.log("\nhidden orders");
   const dave = await person();
   await drip(dave);
-  const place = async (who: Person, sell: Token, limit: boolean, steps: OrderStep[], amount: number, tip: number) => {
-    const zeroForOne = sell.address === pool.token0.address;
-    const rising = limit === zeroForOne;
-    const levels = orderLevels(pool, steps, rising);
+  const place = async (who: Person, sell: Token, steps: OrderStep[], amount: number, tip: number) => {
+    const levels = orderLevels(pool, steps);
     for (const x of await allow(client, who.account.address, sell, PRIVATE!.orders, toRaw(amount, 18))) await send(who, x);
     const enc = await seal(client as never, who.wallet, PRIVATE!.orders, levels, "euint32");
-    await send(who, placeOrder({ pool, sell, limit, amount: toRaw(amount, 18), tip: toRaw(tip, 18), slippagePct: 1, expiry: 0 }, enc));
+    await send(who, placeOrder({ pool, sell, amount: toRaw(amount, 18), tip: toRaw(tip, 18), slippagePct: 1, expiry: 0 }, enc));
     const all = await client.readContract({ address: PRIVATE!.lens, abi: privateLensAbi, functionName: "ordersOf", args: [PRIVATE!.orders, who.account.address] });
     const id = all[all.length - 1].id;
-    secrets.set(`${PRIVATE!.orders.toLowerCase()}:${topic(id)}`, (at) => levels.slice(0, 4).reduce((t, l, i) => t + ((rising ? l <= at : l >= at) ? levels[4 + i] : 0n), 0n));
+    const FALL = 1n << 31n;
+    for (const rise of [true, false])
+      secrets.set(`${PRIVATE!.orders.toLowerCase()}:${topic(id)}:${topic(rise ? 1n : 0n)}`, async (at, blockNumber) => {
+        // the same as HiddenOrders._count, in plain numbers, with what had traded when it was asked
+        const at_ = { address: PRIVATE!.orders, abi: hiddenOrdersAbi, blockNumber } as const;
+        const [all, side] = await Promise.all([client.readContract({ ...at_, functionName: "orders", args: [id] }), client.readContract({ ...at_, functionName: "known", args: [id, rise] })]);
+        const sum = levels.slice(0, 4).reduce((t, l, i) => t + ((rise ? l <= at : l >= at + FALL) ? levels[4 + i] : 0n), 0n);
+        const [more, left] = [sum - BigInt(side[0]), levels[8] - BigInt(all[8])];
+        const due = more < left ? more : left;
+        return due > 0n ? due : 0n;
+      });
     return id;
   };
-  const all = (price: number): OrderStep[] => [{ price, share: 1 }];
+  const all = (price: number, up: boolean): OrderStep[] => [{ price, share: 1, up }];
   const p0 = await priceNow();
   const sellAt = p0 * 1.05;
-  void [await place(dave, bnb, true, all(sellAt), 2, 0.001), await place(dave, usdt, true, all(p0 * 0.95), 1_000, 0), await place(dave, bnb, false, all(p0 * 0.93), 1, 0.001)];
+  void [await place(dave, bnb, all(sellAt, true), 2, 0.001), await place(dave, usdt, all(p0 * 0.95, false), 1_000, 0), await place(dave, bnb, all(p0 * 0.93, false), 1, 0.001)];
   const orders = async (who = dave) => (await client.readContract({ address: PRIVATE!.lens, abi: privateLensAbi, functionName: "ordersOf", args: [PRIVATE!.orders, who.account.address] })).map((o) => orderOf(o as RawOrder)!);
-  check((await orders()).map((o) => `${o.limit ? "limit" : "stop"} ${o.sell.symbol}`).join() === "limit BNB,limit USDT,stop BNB", "sell 2 BNB on a rise, buy with 1,000 USDT on a fall, stop 1 BNB");
+  check((await orders()).map((o) => o.sell.symbol).join() === "BNB,USDT,BNB", "sell 2 BNB on a rise, buy with 1,000 USDT on a fall, stop 1 BNB");
   await rounds(2);
   check((await orders()).every((o) => o.status === "open"), "at today's price nothing fills");
   const u0 = await held(dave.account.address, usdt);
@@ -274,7 +281,7 @@ async function main() {
   check(left[1].status === "filled" && gotB >= (1_000 / (p0 * 0.95)) * 0.999, `BNB -8%: bought ${gotB.toFixed(3)} BNB at $${(1_000 / gotB).toFixed(2)} (asked for $${(p0 * 0.95).toFixed(2)})`);
   check(left[2].status === "filled", "and the stop sold");
   await market(0);
-  const last = await place(dave, usdt, true, all(p0 * 0.5), 100, 0);
+  const last = await place(dave, usdt, all(p0 * 0.5, false), 100, 0);
   const u1 = await held(dave.account.address, usdt);
   await send(dave, cancelOrder(last, dave.account.address));
   check(near((await held(dave.account.address, usdt)) - u1, 100, 0.0001), "an order taken back returns everything");
@@ -283,12 +290,12 @@ async function main() {
   const fay = await person();
   await drip(fay);
   await send(fay, chooseKeeper(bots.account!.address));
-  const steps: OrderStep[] = [{ price: p0 * 1.03, share: 0.3 }, { price: p0 * 1.08, share: 0.2 }];
-  const ladder = await place(fay, bnb, true, steps, 4, 0.004);
+  const steps: OrderStep[] = [{ price: p0 * 1.03, share: 0.3, up: true }, { price: p0 * 1.08, share: 0.2, up: true }];
+  const ladder = await place(fay, bnb, steps, 4, 0.004);
   const peeks = peeked;
   await rounds(3);
   let o = (await orders(fay))[0];
-  check(peeked > peeks && o.raw.noneAt === 0 && o.raw.dueAt === 0, "nothing due: the keeper knows, the chain does not say");
+  check(peeked > peeks && [o.raw.rise, o.raw.fall].every((k) => k.noneAt === 0 && k.dueAt === 0), "nothing due: the keeper knows, the chain does not say");
   const f0 = await held(fay.account.address, usdt);
   await market(4);
   await rounds(5);
@@ -302,8 +309,35 @@ async function main() {
   const f2 = await held(fay.account.address, bnb);
   await send(fay, cancelOrder(ladder, fay.account.address));
   check(near((await held(fay.account.address, bnb)) - f2, 2, 0.01), "the other half comes back");
-  check((await orderHandles(client as never, ladder)).length === 8, "eight encrypted numbers are all the contract has of it");
+  check((await orderHandles(client as never, ladder)).length === 9, "nine encrypted numbers are all the contract has of it");
 
+
+  console.log("\na stop-loss and a take-profit in one order");
+  await market(0);
+  const hal = await person();
+  await drip(hal);
+  const both: OrderStep[] = [{ price: p0 * 0.95, share: 1, up: false }, { price: p0 * 1.04, share: 0.5, up: true }, { price: p0 * 1.1, share: 0.5, up: true }];
+  const bracket = await place(hal, bnb, both, 2, 0.002);
+  await rounds(2);
+  o = (await orders(hal))[0];
+  check(o.filled === 0 && o.raw.rise.noneAt > 0 && o.raw.fall.noneAt > 0, "both sides are asked, always: nothing says which it has");
+  const g0 = await held(hal.account.address, usdt);
+  await market(5);
+  await rounds(4);
+  o = (await orders(hal))[0];
+  const g1 = await held(hal.account.address, usdt);
+  check(Math.abs(o.filled - 0.5) < 1e-6 && (g1 - g0) / 0.999 >= p0 * 1.04 * 0.999, `BNB +5%: half sold at $${((g1 - g0) / 0.999).toFixed(2)} (asked for $${(p0 * 1.04).toFixed(2)})`);
+  await market(-7);
+  await rounds(4);
+  o = (await orders(hal))[0];
+  const g2 = await held(hal.account.address, usdt);
+  check(o.status === "filled" && near((g2 - g1) / 0.999, p0 * 0.93, 1.5), `BNB -7%: the stop sold the other half, not more, at $${((g2 - g1) / 0.999).toFixed(2)}`);
+  await send(hal, letRead(PRIVATE!.orders, dave.account.address, 7));
+  const until = () => client.readContract({ address: ACL, abi: aclAbi, functionName: "getUserDecryptionDelegationExpirationDate", args: [hal.account.address, dave.account.address, PRIVATE!.orders] });
+  const day = Number((await client.getBlock()).timestamp);
+  check(Number(await until()) > day + 5 * 86_400, "Zama's access list lets one wallet read them for a week");
+  await send(hal, stopReading(PRIVATE!.orders, dave.account.address));
+  check(Number(await until()) === 0 && (await orderHandles(client as never, bracket)).length === 9, "and not any more, once its owner stops it");
   }
   if (PARTS.includes("plans")) {
   // ------------------------------------------------------------------ hidden plans on ordinary positions

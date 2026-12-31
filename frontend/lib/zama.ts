@@ -39,10 +39,13 @@ export async function seal(client: PublicClient, wallet: WalletClient, contract:
   return { handles: [...r.encryptedValues] as Hex[], proof: r.inputProof };
 }
 
-/** Read encrypted numbers of one's own (or shared with one). The wallet signs once; nothing is sent. */
-export async function reveal(client: PublicClient, wallet: WalletClient, contract: Hex, handles: Hex[]): Promise<bigint[]> {
+/** Read encrypted numbers of one's own, or of an `owner` who lets this wallet read theirs. The wallet signs once; nothing is
+ * sent. */
+export async function reveal(client: PublicClient, wallet: WalletClient, contract: Hex, handles: Hex[], owner?: Hex): Promise<bigint[]> {
   const sdk = await sdkFor(client, wallet);
-  const out = await sdk.decryption.decryptValues(handles.map((encryptedValue) => ({ encryptedValue, contractAddress: contract })));
+  const ask = handles.map((encryptedValue) => ({ encryptedValue, contractAddress: contract }));
+  const guest = owner && owner.toLowerCase() !== wallet.account!.address.toLowerCase();
+  const out = guest ? await sdk.decryption.delegatedDecryptValues(ask, owner) : await sdk.decryption.decryptValues(ask);
   return handles.map((h) => BigInt(out[h as keyof typeof out] as bigint));
 }
 

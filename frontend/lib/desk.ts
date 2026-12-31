@@ -5,7 +5,7 @@ import { type Step, burnMins, runCostNow, suggestMaxCost } from "./autopilot";
 import { autopilotAbi, hiddenOrdersAbi, loanDeskAbi, keepersAbi, loanDesksAbi, sealedHealthAbi, sealedPlansAbi, testTokenAbi } from "./generated/abis";
 import { mintable, poolState } from "./mix";
 import { CORE, type Pool, type Token, ZERO, amountsFor, rangeAround, toRaw } from "./pools";
-import { LOAN_POOL, PRIVATE } from "./private";
+import { ACL, LOAN_POOL, PRIVATE, aclAbi } from "./private";
 import { ACT, CHECK, encodeSide, offSide } from "./side";
 import { type Rules } from "./rules";
 import { type Sealed } from "./zama";
@@ -99,7 +99,7 @@ const e18 = (x: number) => BigInt(Math.round(x * 1e6)) * 10n ** 12n;
 
 export const DESK_ASK = {
   make: { label: "Create your loan account", why: "A small contract that only you control. It holds the loan and the position." },
-  seal: { label: "Store your hidden level", why: "Encrypted on this device. Only you can read it, and whom you share it with." },
+  seal: { label: "Store your hidden level", why: "Encrypted on this device. Only you can read it, and whom you let." },
   open: { label: "Borrow and open the position", why: "All in one: supply, borrow, open, and switch the protection on." },
 } as const;
 
@@ -216,7 +216,7 @@ export const sendStable = (desk: `0x${string}`, amount: number): Step => ({ labe
 
 // ------------------------------------------------------------------ hidden exits and orders
 
-export const SEAL_PLAN = { label: "Store your hidden conditions", why: "Encrypted on this device. Only you can read them, and whom you share them with." };
+export const SEAL_PLAN = { label: "Store your hidden conditions", why: "Encrypted on this device. Only you can read them, and whom you let." };
 export const sealPlan = (id: bigint, s: Sealed): Step => ({ ...SEAL_PLAN, call: call(PRIVATE!.plans, sealedPlansAbi as Abi, "seal", [id, s.handles, s.proof]) });
 /** 0 = anyone may ask. */
 export const chooseKeeper = (keeper: `0x${string}` | null): Step => ({
@@ -225,20 +225,23 @@ export const chooseKeeper = (keeper: `0x${string}` | null): Step => ({
   call: call(PRIVATE!.keepers, keepersAbi as Abi, "choose", [keeper ?? ZERO]),
 });
 
-export type NewOrder = { pool: Pool; sell: Token; limit: boolean; amount: bigint; tip: bigint; slippagePct: number; expiry: number };
+export type NewOrder = { pool: Pool; sell: Token; amount: bigint; tip: bigint; slippagePct: number; expiry: number };
 export function placeOrder(o: NewOrder, s: Sealed): Step {
   const zeroForOne = o.sell.address === o.pool.token0.address;
   const k = o.pool.key;
-  const args = [[k.currency0, k.currency1, k.fee, k.tickSpacing, k.hooks], zeroForOne, o.limit === zeroForOne, Math.round(o.slippagePct * 10), o.amount, o.tip, o.expiry, s.handles, s.proof];
+  const args = [[k.currency0, k.currency1, k.fee, k.tickSpacing, k.hooks], zeroForOne, Math.round(o.slippagePct * 10), o.amount, o.tip, o.expiry, s.handles, s.proof];
   args[0] = { currency0: k.currency0, currency1: k.currency1, fee: k.fee, tickSpacing: k.tickSpacing, hooks: k.hooks } as never;
   return { label: "Place the hidden order", why: "Prices and sizes are encrypted on this device before they leave it.", call: call(PRIVATE!.orders, hiddenOrdersAbi as Abi, "place", args, o.sell.native ? o.amount : 0n) };
 }
 export const cancelOrder = (id: bigint, to: `0x${string}`): Step => ({ label: "Take the order back", call: call(PRIVATE!.orders, hiddenOrdersAbi as Abi, "cancel", [id, to]) });
-export const fillOrder = (id: bigint, to: `0x${string}`): Step => ({ label: "Fill the order", call: call(PRIVATE!.orders, hiddenOrdersAbi as Abi, "fill", [id, to]) });
+export const fillOrder = (id: bigint, rise: boolean, to: `0x${string}`): Step => ({ label: "Fill the order", call: call(PRIVATE!.orders, hiddenOrdersAbi as Abi, "fill", [id, rise, to]) });
 
-export const shareStep = {
-  desk: (desk: `0x${string}`, w: `0x${string}`): Step => ({ label: "Share the level", call: call(PRIVATE!.health, sealedHealthAbi as Abi, "share", [desk, w]) }),
-  plan: (id: bigint, w: `0x${string}`): Step => ({ label: "Share the conditions", call: call(PRIVATE!.plans, sealedPlansAbi as Abi, "share", [id, w]) }),
-  order: (id: bigint, w: `0x${string}`): Step => ({ label: "Share the order", call: call(PRIVATE!.orders, hiddenOrdersAbi as Abi, "share", [id, w]) }),
-};
+/** Let a wallet read everything of yours that a contract hides, until a date. Zama's own access list keeps it, and gives it
+ * by contract, not by plan or order. */
+export const letRead = (contract: `0x${string}`, who: `0x${string}`, days: number): Step => ({
+  label: "Let them read it",
+  why: "They can look, not change anything. You can stop it any time.",
+  call: call(ACL, aclAbi as Abi, "delegateForUserDecryption", [who, contract, BigInt(Math.floor(Date.now() / 1000) + days * 86_400)]),
+});
+export const stopReading = (contract: `0x${string}`, who: `0x${string}`): Step => ({ label: "Stop sharing", why: "", call: call(ACL, aclAbi as Abi, "revokeDelegationForUserDecryption", [who, contract]) });
 export const UNLIMITED = maxUint256;

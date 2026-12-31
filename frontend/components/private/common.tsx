@@ -6,10 +6,9 @@ import { type ReactNode, useState } from "react";
 import { type PublicClient, isAddress } from "viem";
 import { useAccount, usePublicClient, useSwitchChain, useWalletClient } from "wagmi";
 import { Empty, TxLine } from "@/components/ui";
-import { type Step } from "@/lib/autopilot";
 import { CHAIN_ID, SUPPORTED, explorerAddress, setChain } from "@/lib/chain";
-import { chooseKeeper } from "@/lib/desk";
-import { PRIVATE, useKeeper } from "@/lib/private";
+import { chooseKeeper, letRead, stopReading } from "@/lib/desk";
+import { PRIVATE, useKeeper, useMayRead } from "@/lib/private";
 import { explain, useTx } from "@/lib/tx";
 import { reveal } from "@/lib/zama";
 
@@ -74,14 +73,14 @@ const List = ({ title, icon, items }: { title: string; icon: ReactNode; items: s
   </div>
 );
 
-/** An encrypted value of one's own: a signature in the wallet shows it, here only. */
-export function Reveal({ contract, handles, show }: { contract: `0x${string}`; handles: () => Promise<`0x${string}`[]>; show: (v: bigint[]) => string }) {
+/** An encrypted value of one's own, or of an `owner` who lets one read it: a signature in the wallet shows it, here only. */
+export function Reveal({ contract, owner, handles, show }: { contract: `0x${string}`; owner?: `0x${string}`; handles: () => Promise<`0x${string}`[]>; show: (v: bigint[]) => string }) {
   const { client, wallet } = useZama();
   const [state, setState] = useState<{ text?: string; error?: string; busy?: boolean }>({});
   const go = async () => {
     setState({ busy: true });
     try {
-      setState({ text: show(await reveal(client, wallet!, contract, await handles())) });
+      setState({ text: show(await reveal(client, wallet!, contract, await handles(), owner)) });
     } catch (e) {
       const m = explain(e);
       setState({ error: /cancelled/.test(m) ? m : "Zama did not answer. It is stored safely: try again in a few minutes." });
@@ -106,36 +105,90 @@ export function Reveal({ contract, handles, show }: { contract: `0x${string}`; h
   );
 }
 
-/** Let one other wallet read a hidden value: an accountant, a partner. For good: Zama has no way to take it back. */
-export function Share({ step, what }: { step: (to: `0x${string}`) => Step; what: string }) {
+const READERS = "alucard.readers"; // whom this browser let read what: the chain has it by address only, so it cannot list them
+const readers = (key: string): `0x${string}`[] => {
+  try {
+    return JSON.parse(localStorage.getItem(READERS) ?? "{}")[key] ?? [];
+  } catch {
+    return [];
+  }
+};
+function remember(key: string, list: string[]) {
+  try {
+    localStorage.setItem(READERS, JSON.stringify({ ...JSON.parse(localStorage.getItem(READERS) ?? "{}"), [key]: list }));
+  } catch {
+    // no storage: sharing works, only the list below is not kept
+  }
+}
+const TIMES = [
+  { days: 1, name: "1 day" },
+  { days: 7, name: "1 week" },
+  { days: 30, name: "1 month" },
+];
+
+/** Let another wallet read what one hides in a contract, until a date: an accountant, a partner. `path`: where they look. */
+export function Share({ contract, what, path }: { contract: `0x${string}`; what: string; path: string }) {
+  const { address } = useAccount();
+  const key = `${contract}:${address}`.toLowerCase();
   const [open, setOpen] = useState(false);
   const [to, setTo] = useState("");
+  const [days, setDays] = useState(7);
+  const [list, setList] = useState<`0x${string}`[]>([]);
   const tx = useTx();
+  const who = to.trim() as `0x${string}`;
+  const save = (l: `0x${string}`[]) => (remember(key, l), setList(l));
   if (!open)
     return (
-      <button className="btn btn-light !py-1.5" onClick={() => setOpen(true)}>
+      <button className="btn btn-light !py-1.5" onClick={() => (setList(readers(key)), setOpen(true))}>
         <UserPlus className="h-3.5 w-3.5" /> Share
       </button>
     );
   return (
     <form
-      className="flex w-full flex-col gap-2"
+      className="flex w-full flex-col gap-2 rounded-[12px] bg-[var(--line2)] p-3"
       onSubmit={(e) => {
         e.preventDefault();
-        void tx.run(() => tx.sendStep(step(to.trim() as `0x${string}`)), "Shared").then((ok) => ok && (setTo(""), setOpen(false)));
+        void tx.run(() => tx.sendStep(letRead(contract, who, days)), "Shared").then((ok) => ok && (save([...list.filter((x) => !same(x, who)), who]), setTo("")));
       }}
     >
-      <label className="text-[12.5px] text-[var(--muted)]" htmlFor={`share-${what}`}>
-        This wallet can read {what} from then on. It cannot be taken back; storing a new one hides that again.
+      <label className="text-[12.5px] text-[var(--muted)]" htmlFor={`share-${contract}`}>
+        This wallet can read {what} until the day you choose. It cannot change or move anything.
       </label>
-      <div className="flex gap-2">
-        <input id={`share-${what}`} className="input" placeholder="0x…" value={to} onChange={(e) => setTo(e.target.value)} spellCheck={false} />
-        <button className="btn btn-dark" disabled={!isAddress(to.trim()) || tx.state.busy}>
+      <div className="flex flex-wrap items-center gap-2">
+        <input id={`share-${contract}`} className="input min-w-0 flex-1" placeholder="0x…" value={to} onChange={(e) => setTo(e.target.value)} spellCheck={false} />
+        {TIMES.map((t) => (
+          <button key={t.days} type="button" className="chip" data-on={t.days === days} aria-pressed={t.days === days} onClick={() => setDays(t.days)}>
+            {t.name}
+          </button>
+        ))}
+        <button className="btn btn-dark" disabled={!isAddress(who) || same(who, address) || tx.state.busy}>
           Share
         </button>
       </div>
+      {!!list.length && (
+        <div className="flex flex-col gap-1.5 border-t border-[var(--line)] pt-2">
+          {list.map((x) => (
+            <Reader key={x} owner={address!} who={x} contract={contract} busy={tx.state.busy} stop={() => tx.run(() => tx.sendStep(stopReading(contract, x)), "They can no longer read it").then((ok) => ok && save(list.filter((y) => y !== x)))} />
+          ))}
+          <button type="button" className="self-start text-[12.5px] underline underline-offset-4 hover:text-[var(--ink)]" onClick={() => void navigator.clipboard.writeText(location.origin + path)}>
+            Copy the link they open
+          </button>
+        </div>
+      )}
       <TxLine state={tx.state} />
     </form>
+  );
+}
+function Reader({ owner, who, contract, busy, stop }: { owner: `0x${string}`; who: `0x${string}`; contract: `0x${string}`; busy: boolean; stop: () => void }) {
+  const until = useMayRead(owner, who, contract).data;
+  return (
+    <div className="flex items-center gap-2 text-[12.5px] text-[var(--ink2)]">
+      <span className="font-mono">{short(who)}</span>
+      <span className="text-[var(--muted)]">{until === undefined ? "…" : until ? `until ${new Date(until * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short" })}` : "ended"}</span>
+      <button type="button" className="ml-auto underline underline-offset-4 hover:text-[var(--ink)]" disabled={busy} onClick={stop}>
+        {until ? "Stop" : "Remove"}
+      </button>
+    </div>
   );
 }
 

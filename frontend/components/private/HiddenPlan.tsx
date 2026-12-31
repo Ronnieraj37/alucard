@@ -8,13 +8,12 @@ import { useAccount } from "wagmi";
 import { KeeperChoice, SeenByOthers, Share, useZama } from "@/components/private/common";
 import { TxLine } from "@/components/ui";
 import { checkNow } from "@/lib/ask";
-import { shareStep } from "@/lib/desk";
 import { errorName } from "@/lib/errors";
 import { sealedPlansAbi } from "@/lib/generated/abis";
 import { askedPrice, unhide } from "@/lib/hidden";
 import { type Position } from "@/lib/positions";
 import { fmt } from "@/lib/pools";
-import { PRIVATE, planHandles, readPlan, useKeeper } from "@/lib/private";
+import { PRIVATE, planHandles, readPlan, useKeeper, useMayRead } from "@/lib/private";
 import { type Rules, LANES, describeLane, markBackIn } from "@/lib/rules";
 import { explain, useTx } from "@/lib/tx";
 import { reveal } from "@/lib/zama";
@@ -25,9 +24,10 @@ export function HiddenPlan({ p, mine, onEdit }: { p: Position; mine: boolean; on
   const { client, wallet } = useZama();
   const tx = useTx();
   const keeper = useKeeper(p.owner).data;
+  const mayRead = mine || !!useMayRead(p.owner, address, PRIVATE!.plans).data;
   const state = useQuery({ queryKey: ["hiddenplan", String(p.id)], enabled: !!client, queryFn: () => readPlan(client, p.id), refetchInterval: 20_000 }).data;
   const handles = () => planHandles(client, p.owner, p.id);
-  const stored = useQuery({ queryKey: ["hiddenlevels", String(p.id), p.owner], enabled: !!client && mine, queryFn: handles }).data;
+  const stored = useQuery({ queryKey: ["hiddenlevels", String(p.id), p.owner], enabled: !!client && mayRead, queryFn: handles }).data;
   const [shown, setShown] = useState<Rules | null>(null);
   const [reading, setReading] = useState<{ busy?: boolean; error?: string }>({});
 
@@ -36,7 +36,7 @@ export function HiddenPlan({ p, mine, onEdit }: { p: Position; mine: boolean; on
     if (shown) return shown;
     setReading({ busy: true });
     try {
-      const r = markBackIn(p.pool, unhide(p.pool, p.rule!.rules, await reveal(client, wallet!, PRIVATE!.plans, await handles())), [p.tickLower, p.tickUpper]);
+      const r = markBackIn(p.pool, unhide(p.pool, p.rule!.rules, await reveal(client, wallet!, PRIVATE!.plans, await handles(), p.owner)), [p.tickLower, p.tickUpper]);
       setShown({ ...r, hidden: true });
       setReading({});
       return { ...r, hidden: true };
@@ -83,7 +83,7 @@ export function HiddenPlan({ p, mine, onEdit }: { p: Position; mine: boolean; on
             {[...lines, ...(back ?? [])].map((t) => (
               <p key={t}>{t}</p>
             ))}
-            <p className="text-[12px] text-[var(--muted)]">Only you see this, on this device.</p>
+            <p className="text-[12px] text-[var(--muted)]">{mine ? "Only you see this, on this device." : "Its owner lets you read this."}</p>
           </div>
           <button className="text-[var(--muted)] hover:text-[var(--ink)]" onClick={() => setShown(null)} aria-label="Hide it again">
             <EyeOff className="h-4 w-4" />
@@ -96,19 +96,19 @@ export function HiddenPlan({ p, mine, onEdit }: { p: Position; mine: boolean; on
             <Play className="h-3.5 w-3.5" /> Run now
           </button>
         )}
-        {mine && !!stored?.length && (
-          <>
-            {!shown && (
+        {mayRead && !!stored?.length && !shown && (
               <button className="btn btn-light !py-1.5" onClick={() => void open()} disabled={!wallet || reading.busy} title="One signature. Nothing is sent to the chain.">
                 {reading.busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : <Eye className="h-3.5 w-3.5" />} {reading.busy ? "Reading…" : "Show me"}
               </button>
-            )}
+        )}
+        {mine && !!stored?.length && (
+          <>
             {p.rule!.status === "home" && (
               <button className="btn btn-light !py-1.5" disabled={!wallet || reading.busy} onClick={async () => { const r = await open(); if (r) onEdit(r); }}>
                 <Pencil className="h-3.5 w-3.5" /> Change
               </button>
             )}
-            <Share what="your conditions" step={(to) => shareStep.plan(p.id, to)} />
+            <Share contract={PRIVATE!.plans} what="every hidden plan of yours" path={`/pool/${p.id}`} />
             <button className="btn btn-light !py-1.5" disabled={!wallet || !state || tx.state.busy} onClick={check} title={keeper ? "Only you can read the answer." : "Anyone can ask. Only the yes or no becomes public."}>
               Check it now
             </button>

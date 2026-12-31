@@ -3,7 +3,7 @@
 // The private side of Alucard, on BNB Chain: loan desks (src/loans), hidden exits and hidden orders (src/sealed). Reads go
 // through one lens contract, so a page is one call whatever the number of desks or orders.
 import { useQuery } from "@tanstack/react-query";
-import { type PublicClient, toFunctionSelector } from "viem";
+import { type PublicClient, parseAbi, toFunctionSelector } from "viem";
 import { usePublicClient } from "wagmi";
 import { CHAIN_ID } from "./chain";
 import { autopilotAbi, hiddenOrdersAbi, keepersAbi, loanDesksAbi, privateLensAbi, sealedPlansAbi } from "./generated/abis";
@@ -128,20 +128,21 @@ export type Order = {
   pool: Pool;
   sell: Token;
   buy: Token;
-  /** Waits for the price of `sell` in `buy` to rise (a limit order) or to fall (a stop). */
-  limit: boolean;
   amount: number;
   tip: number;
   slippagePct: number;
   expiry: number;
   filled: number; // the share of the deposit that has traded, 0 to 1
   due: number; // and what can trade now
+  dueRise: boolean; // by the steps that wait for a rise of the pool's tick
   status: "open" | "filled" | "cancelled" | "expired";
   got: number; // what its owner received
   raw: RawOrder;
 };
 
-export type RawOrder = { id: bigint; owner: `0x${string}`; pool: number; zeroForOne: boolean; rising: boolean; slippage: number; amount: bigint; tip: bigint; expiry: number; filled: number; due: number; dueAt: number; noneAt: number; market: number; status: number; got: bigint; keeper?: `0x${string}` };
+/** What is known of the steps of an order that wait for a rise, or of those that wait for a fall. */
+export type Known = { filled: number; dueAt: number; due: number; noneAt: number };
+export type RawOrder = { id: bigint; owner: `0x${string}`; pool: number; zeroForOne: boolean; slippage: number; amount: bigint; tip: bigint; expiry: number; filled: number; fills: number; dueRise: number; dueFall: number; rise: Known; fall: Known; market: number; status: number; got: bigint; keeper?: `0x${string}` };
 
 export function orderOf(o: RawOrder): Order | null {
   const pool = poolByIndex(o.pool);
@@ -153,13 +154,13 @@ export function orderOf(o: RawOrder): Order | null {
     pool,
     sell,
     buy,
-    limit: o.rising === o.zeroForOne,
     amount: units(o.amount, sell),
     tip: units(o.tip, sell),
     slippagePct: o.slippage / 10,
     expiry: o.expiry,
     filled: o.filled / PARTS,
-    due: o.due / PARTS,
+    due: (o.dueRise || o.dueFall) / PARTS,
+    dueRise: o.dueRise > 0,
     status: o.status === 1 ? "filled" : o.status === 2 ? "cancelled" : o.expiry && o.expiry * 1000 < Date.now() ? "expired" : "open",
     got: units(o.got, buy),
     raw: o,
@@ -180,8 +181,8 @@ export function useOrders(owner?: `0x${string}`) {
 
 /** How far past its level the market must be for a limit order to fill no worse than the level, in ticks: what is left
  * between the pool and Chainlink, what the order itself moves the pool, and a little more. A stop needs none. */
-export function roomFor(o: Pick<RawOrder, "zeroForOne" | "rising" | "market"> & { sell: bigint }, pool: Pool, at: { sp: number; L: number }): number {
-  if (o.rising !== o.zeroForOne) return 0;
+export function roomFor(o: Pick<RawOrder, "zeroForOne" | "market"> & { rise: boolean; sell: bigint }, pool: Pool, at: { sp: number; L: number }): number {
+  if (o.rise !== o.zeroForOne) return 0;
   if (!(at.L > 0) || !(at.sp > 0)) return Infinity; // nothing there to trade with
   const sold = Number(o.sell) * (1 - pool.key.fee / 1e6);
   const end = o.zeroForOne ? (at.L * at.sp) / (at.L + sold * at.sp) : at.sp + sold / at.L;
@@ -193,19 +194,30 @@ export function roomFor(o: Pick<RawOrder, "zeroForOne" | "rising" | "market"> & 
 
 // ------------------------------------------------------------------ prices as levels
 
-/** One hidden step: at this price of the pool's base token, this share (0 to 1) of the deposit. */
-export type OrderStep = { price: number; share: number };
+/** One hidden step: this share (0 to 1) of the deposit, once the pool's base token rises (`up`) or falls to this price. */
+export type OrderStep = { price: number; share: number; up: boolean };
+const FALL = 2 ** 31; // HiddenOrders.FALL
 
-/** An order's steps as HiddenOrders takes them: four prices, then four shares. Prices are rounded to the side that is no
- * worse for the owner. */
-export function orderLevels(pool: Pool, steps: OrderStep[], rising: boolean): bigint[] {
+/** An order's steps as HiddenOrders takes them: four prices, four shares, and the most that may trade in all. That is what
+ * the larger side adds up to: with a stop for everything and a take-profit for everything, whichever comes first is all.
+ * Prices are rounded to the side that is no worse for the owner. */
+export function orderLevels(pool: Pool, steps: OrderStep[]): bigint[] {
   const all = Array.from({ length: STEPS }, (_, i) => steps[i]);
-  const tick = (x: OrderStep) => (rising ? Math.ceil : Math.floor)(tickAtPrice(pool, x.price)) + TICK_BASE;
-  return [...all.map((x) => BigInt(x ? tick(x) : 0)), ...all.map((x) => BigInt(x ? Math.round(x.share * PARTS) : 0))];
+  const level = (x: OrderStep) => {
+    const rise = x.up === pool.baseIs0; // of the tick, which goes the other way when the base token is token1
+    return (rise ? Math.ceil : Math.floor)(tickAtPrice(pool, x.price)) + TICK_BASE + (rise ? 0 : FALL);
+  };
+  return [...all.map((x) => BigInt(x ? level(x) : 0)), ...all.map((x) => BigInt(x ? Math.round(x.share * PARTS) : 0)), BigInt(Math.round(meant(steps) * PARTS))];
 }
+/** How much of a deposit its steps mean to trade, 0 to 1. */
+export const meant = (steps: OrderStep[]) => Math.max(...[true, false].map((up) => steps.reduce((t, x) => t + (x.up === up ? x.share : 0), 0)));
 /** The same, back. */
 export const orderSteps = (pool: Pool, v: bigint[]): OrderStep[] =>
-  v.slice(0, STEPS).flatMap((l, i) => (v[STEPS + i] ? [{ price: priceOfTick(pool, Number(l)), share: Number(v[STEPS + i]) / PARTS }] : []));
+  v.slice(0, STEPS).flatMap((l, i) => {
+    const [level, share] = [Number(l), Number(v[STEPS + i]) / PARTS];
+    const rise = level < FALL;
+    return share ? [{ price: priceOfTick(pool, rise ? level : level - FALL), share, up: rise === pool.baseIs0 }] : [];
+  });
 /** A price as the contracts keep it (a tick plus TICK_BASE), back to one of the base token. */
 export const priceOfTick = (pool: Pool, level: number) => priceAtTick(pool, level - TICK_BASE);
 
@@ -221,6 +233,26 @@ export const readPlan = (client: PublicClient, id: bigint): Promise<PlanState> =
 /** The handles of its levels: only its owner can decrypt them, and whom they shared them with. */
 export const planHandles = async (client: PublicClient, owner: `0x${string}`, id: bigint) =>
   [...(await client.readContract({ address: PRIVATE!.plans, abi: sealedPlansAbi, functionName: "levelsOf", args: [owner, id] }))] as `0x${string}`[];
+
+/** Zama's access list on BNB Chain's testnet (ZamaConfig.sol): who may decrypt what. */
+export const ACL = "0x9Adac873Ae2f737AF011f0778305Cff0B220ac36" as const;
+export const aclAbi = parseAbi([
+  "function delegateForUserDecryption(address delegate, address contractAddress, uint64 expirationDate)",
+  "function revokeDelegationForUserDecryption(address delegate, address contractAddress)",
+  "function getUserDecryptionDelegationExpirationDate(address delegator, address delegate, address contractAddress) view returns (uint64)",
+]);
+/** Until when `who` may read everything `owner` hides in a contract (seconds; 0 = they may not). */
+export function useMayRead(owner?: `0x${string}`, who?: `0x${string}`, contract?: `0x${string}`) {
+  const client = usePublicClient({ chainId: CHAIN_ID });
+  return useQuery({
+    queryKey: ["mayread", owner, who, contract],
+    enabled: !!owner && !!who && !!contract && !!client && !!PRIVATE,
+    queryFn: async () => {
+      const until = Number(await client!.readContract({ address: ACL, abi: aclAbi, functionName: "getUserDecryptionDelegationExpirationDate", args: [owner!, who!, contract!] }));
+      return until > Date.now() / 1000 ? until : 0;
+    },
+  });
+}
 
 /** Who may ask about an owner's hidden levels (null = anyone, and every answer is public). */
 export function useKeeper(owner?: `0x${string}`) {
