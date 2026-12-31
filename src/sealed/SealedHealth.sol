@@ -28,7 +28,6 @@ contract SealedHealth is IAlucardCondition, ZamaBscConfig {
     event LevelSealed(address indexed desk, uint256 floor, uint256 round);
     event Asked(address indexed desk, uint64 health, bytes32 handle);
     event Shown(address indexed desk, uint64 health);
-    event Shared(address indexed desk, address indexed with);
     event Answered(address indexed desk, uint64 health, bool yes);
 
     struct Guard {
@@ -55,13 +54,6 @@ contract SealedHealth is IAlucardCondition, ZamaBscConfig {
         g.level.store(FHE.fromExternal(level, inputProof), msg.sender);
         (g.floor, g.round) = (floor, g.round + 1);
         emit LevelSealed(address(desk), floor, g.round);
-    }
-
-    /// @notice Let one more address read a desk's hidden level. Its owner only; for good, for this level.
-    function share(LoanDesk desk, address with) external {
-        if (msg.sender != desk.owner()) revert NotOwner();
-        _guards[address(desk)].level.share(with);
-        emit Shared(address(desk), with);
     }
 
     /// @notice Ask whether a desk's health now is at or under its hidden level. Anyone, or only the owner's keeper.

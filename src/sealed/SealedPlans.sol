@@ -54,7 +54,6 @@ contract SealedPlans is IAlucardCondition, ReentrancyLock, ZamaBscConfig {
     event Asked(uint256 indexed positionId, bool indexed upper, uint256 at, bytes32 handle);
     event Shown(uint256 indexed positionId, bool indexed upper, uint256 at);
     event Answered(uint256 indexed positionId, bool indexed upper, uint256 at, bool yes);
-    event Shared(uint256 indexed positionId, address indexed with);
 
     // The meters, 32 bits each in one word, the first in the lowest bits. More = nearer, on both sides.
     uint256 public constant METERS = 7;
@@ -127,15 +126,6 @@ contract SealedPlans is IAlucardCondition, ReentrancyLock, ZamaBscConfig {
             _sides[plan][i / 14].levels[i % 14] = level;
         }
         emit PlanSealed(id, msg.sender, plan);
-    }
-
-    /// @notice Let one more address read your levels (an adviser, an auditor). For good, for these levels.
-    function share(uint256 id, address with) external {
-        euint32[] memory all = _levelsOf(planOf[msg.sender][id]);
-        for (uint256 i; i < all.length; ++i) {
-            FHE.allow(all[i], with);
-        }
-        emit Shared(id, with);
     }
 
     // ---------------------------------------------------------------- questions
@@ -262,7 +252,8 @@ contract SealedPlans is IAlucardCondition, ReentrancyLock, ZamaBscConfig {
         (v.noted, v.next) = (s.noted, m);
     }
 
-    /// @notice The handles of an owner's levels, for whom they let read them. Empty without a plan.
+    /// @notice The handles of an owner's levels. Only they can decrypt them, and for a time whom they allow to at Zama's access
+    /// list (`delegateForUserDecryption`). Empty without a plan.
     function levelsOf(address owner, uint256 id) external view returns (euint32[] memory) {
         uint256 plan = planOf[owner][id];
         return plan == 0 ? new euint32[](0) : _levelsOf(plan);

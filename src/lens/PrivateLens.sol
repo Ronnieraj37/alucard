@@ -47,15 +47,16 @@ contract PrivateLens {
         address keeper; // as for a desk
         uint24 pool;
         bool zeroForOne;
-        bool rising;
         uint8 slippage;
         uint128 amount;
         uint128 tip;
         uint32 expiry;
         uint32 filled; // of HiddenOrders.PARTS
-        uint32 due; // how much more can trade now
-        uint32 dueAt;
-        uint32 noneAt; // the last price that added nothing
+        uint16 fills;
+        uint32 dueRise; // how much more can trade now, by each side
+        uint32 dueFall;
+        HiddenOrders.Known rise; // what is known of each side
+        HiddenOrders.Known fall;
         uint32 market; // what the steps are compared with now
         uint8 status; // 0 open, 1 filled, 2 taken back
         uint256 got;
@@ -161,11 +162,12 @@ contract PrivateLens {
     function _order(HiddenOrders all, uint256 id) internal view returns (OrderView memory v) {
         v.id = id;
         HiddenOrders.Status status;
-        (v.owner, v.pool, v.zeroForOne, v.rising, v.slippage, v.amount, v.tip, v.expiry, status, v.filled, v.got) =
+        (v.owner, v.pool, v.zeroForOne, v.slippage, v.amount, v.tip, v.expiry, status, v.filled, v.fills, v.got) =
             all.orders(id);
         v.status = uint8(status);
         v.keeper = all.keepers().keeperOf(v.owner);
-        (v.due, v.dueAt, v.noneAt, v.market) = all.stateOf(id);
+        (v.dueRise, v.rise, v.market) = all.stateOf(id, true);
+        (v.dueFall, v.fall,) = all.stateOf(id, false);
     }
 
     function _balance(address token, address who) internal view returns (uint256 amount) {

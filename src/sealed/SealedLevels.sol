@@ -26,12 +26,6 @@ library SealedLevels {
         (l.value, l.yesAt, l.noAt) = (value, 0, 0);
     }
 
-    /// @notice Let one more address decrypt it. The caller of the contract that uses this must be its owner.
-    function share(Level storage l, address with) internal {
-        if (euint64.unwrap(l.value) == 0) revert NotSealed();
-        FHE.allow(l.value, with);
-    }
-
     /// @notice Compare with `at` (not 0). Refused when the answer already follows from an earlier one. Nobody can read it
     /// until `show`.
     function ask(Level storage l, uint64 at, bool rising) internal returns (bytes32) {

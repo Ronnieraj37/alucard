@@ -663,22 +663,17 @@ contract SealedPlansTest is AutopilotFixture, TestFhevm {
         assertEq(pilot.whyNot(id, false), IAutopilot.ConditionNotMet.selector);
     }
 
-    function test_onlyTheOwner_sealsAndShares() public {
+    function test_onlyTheOwner_sealsAndReads() public {
         uint256 id = _opened(alice);
         (externalEuint32[] memory h, bytes memory proof) = _encrypt(bob, _none(28));
         vm.startPrank(bob);
         vm.expectRevert(SealedPlans.NotOwner.selector);
         plans.seal(id, h, proof);
-        vm.expectRevert(SealedPlans.NoPlan.selector); // bob has none of his own for it
-        plans.share(id, bob);
         vm.stopPrank();
         euint32 level = plans.levelsOf(alice, id)[LOWER_A];
         assertEq(this.read(level, "alice"), _lowerAt(-100));
         vm.expectRevert();
         this.read(level, "bob");
-        vm.prank(alice);
-        plans.share(id, bob);
-        assertEq(this.read(level, "bob"), _lowerAt(-100));
     }
 
     function read(euint32 h, string memory who) external returns (uint32) {
