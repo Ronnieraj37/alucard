@@ -1,5 +1,7 @@
 import { DEPLOYMENT as deployment } from "./chain";
 
+/** Our Autopilots before this one, in lower case. */
+export const PREVIOUS = ((deployment as { previous?: string[] }).previous ?? []).map((a) => a.toLowerCase());
 export const CORE = deployment.core as {
   autopilot: `0x${string}`;
   ruleBook: `0x${string}`;

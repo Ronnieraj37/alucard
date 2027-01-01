@@ -36,6 +36,8 @@ interface IAutopilot {
     error NotHeldLongEnough();
     /// @notice Thrown when the pool's price is too far from Chainlink to act on
     error PriceMoved();
+    /// @notice Thrown while the price list's owner has stopped runs like this one (IPrices.stop), or new rules
+    error Stopped();
 
     // ---------------------------------------------------------------- runs
 

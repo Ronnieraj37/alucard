@@ -165,12 +165,12 @@ export const SECTIONS: DocSection[] = [
         <h3>What you approve</h3>
         <p>
           The Autopilot contract, for that one position. A plan that follows the price opens new positions for you, so it needs permission for all your Uniswap v4
-          positions; the app asks for that only then. No admin can change the contract. A plan is refused while anyone else is approved for the position.
+          positions; the app asks for that only then. No admin can change the contract or your plan. A plan is refused while anyone else is approved for the position.
         </p>
         <h3>How to stop</h3>
         <ul>
           <li>
-            <Kbd>Take it off</Kbd> on the position&apos;s page. The position stays as it is.
+            <Kbd>Take it off</Kbd> on the position&apos;s page. The position stays as it is, and our permission for it ends too.
           </li>
           <li>Or without us: unsubscribe or transfer the NFT. Both end the plan at Uniswap&apos;s contract.</li>
           <li>Taking the approval back only pauses it: approve again, and it can run again.</li>
@@ -459,7 +459,7 @@ npm run bot -- --once     # one round, for a scheduler`}</Code>
     id: "safety",
     title: "Safety and limits",
     group: "guide",
-    keywords: "safety security manipulation flash loan slippage expiry payout withdraw chainlink pushed price admin",
+    keywords: "safety security manipulation flash loan slippage expiry payout withdraw chainlink pushed price admin emergency stop pause bug new version migrate",
     render: () => (
       <Section id="safety" title="Safety and limits" lead="What protects your position, and what does not.">
         <Cards
@@ -467,7 +467,7 @@ npm run bot -- --once     # one round, for a scheduler`}</Code>
             { icon: ShieldCheck, title: "Checked against Chainlink", text: `A pool's price counts only within about ${BAND.pct}% of Chainlink's (${BAND.stablePct}% for two stablecoins).` },
             { icon: ArrowLeftRight, title: "Swaps have a limit", text: "A swap fills within your slippage of the better of the two prices, or the whole step waits." },
             { icon: Layers, title: "Failed payouts are kept", text: "If a transfer to you fails, it is kept for you to withdraw to any address." },
-            { icon: KeyRound, title: "No admin over your plan", text: "Fees, limits and the contract are fixed. The price list's owner can only add tokens and allow hooks." },
+            { icon: KeyRound, title: "No admin over your plan", text: "Fees, limits and the contract are fixed. We can add tokens and, in an emergency, stop steps from running. We can never move your money or change your plan." },
           ]}
         />
         <Callout kind="warn" title="What can still go wrong">
@@ -480,6 +480,12 @@ npm run bot -- --once     # one round, for a scheduler`}</Code>
             <li>A position that falls under ${MIN_POSITION_USD} after its plan was set keeps the plan, but keepers are not paid enough to run it.</li>
           </ul>
         </Callout>
+        <h3>If a problem is found in the contracts</h3>
+        <ul>
+          <li>Your position is an ordinary Uniswap NFT in your wallet. You can always take the plan off or withdraw at Uniswap, whatever happens to us.</li>
+          <li>We can stop the steps that put money in, or all of them. While everything is stopped, no stop loss runs either.</li>
+          <li>A fixed version goes live next to the old one. You move your plan to it from the position&apos;s page. Nobody can move it for you.</li>
+        </ul>
         <p>
           The full list for reviewers is in <a href="https://github.com/Ronnieraj37/alucard/blob/main/audits/README.md" target="_blank" rel="noreferrer">audits/README.md</a>.
         </p>
@@ -522,9 +528,9 @@ npm run bot -- --once     # one round, for a scheduler`}</Code>
         <Architecture />
         <Rows
           rows={[
-            ["Autopilot", "Keeps the rules and runs them. Uniswap's PositionManager tells it when a position is subscribed, unsubscribed, transferred or burned (ISubscriber). No admin."],
+            ["Autopilot", "Keeps the rules and runs them. Uniswap's PositionManager tells it when a position is subscribed, unsubscribed, transferred or burned (ISubscriber). Nobody can change it."],
             ["RuleBook", "Is a condition true, is a pool's price near Chainlink, is a rule valid; swap limits and amounts. Holds nothing."],
-            ["Prices", "The tokens and their Chainlink feeds, and what a run is paid for gas. Its owner can only add."],
+            ["Prices", "The tokens and their Chainlink feeds, and what a run is paid for gas. Its owner can add tokens and stop runs."],
             ["Steps", "A library Autopilot runs: take out, swap, put in, open."],
             ["Scanner", "Read-only: which rules are due, a page at a time."],
           ]}

@@ -56,7 +56,8 @@ what moves. Positions under $10 cannot have a rule.
 
 They use [`OrderState`](src/libraries/OrderState.sol) (packs one side of a rule into 256 bits),
 [`PriceMath`](src/libraries/PriceMath.sol) and [`IAlucardCondition`](src/interfaces/IAlucardCondition.sol) (for a condition
-contract of your own). `src/testnet/` holds test tokens, a faucet and a mock feed. Nothing is upgradeable or pausable.
+contract of your own). `src/testnet/` holds test tokens, a faucet and a mock feed. Nothing is upgradeable. The price list's owner
+can stop runs in an emergency (`Prices.stop`), and can never move money or change a plan.
 
 Trust assumptions and known limits: [`audits/README.md`](audits/README.md).
 

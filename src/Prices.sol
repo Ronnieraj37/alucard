@@ -12,7 +12,8 @@ import {IL1FeeOracle} from "./interfaces/external/IL1FeeOracle.sol";
 
 /// @title Prices
 /// @notice The tokens rules can use, each with its Chainlink USD feed. The owner can add a token; nobody can change or
-/// remove one. A feed that stops answering gives no price, and the rules that need it wait.
+/// remove one. A feed that stops answering gives no price, and the rules that need it wait. The owner can also stop runs
+/// for a while, if a mistake is found: that holds rules back and touches nobody's money.
 contract Prices is IPrices {
     /// @inheritdoc IPrices
     uint24 public constant BAND = 200;
@@ -32,11 +33,13 @@ contract Prices is IPrices {
     uint256 internal constant GAS_SELL = 620_000;
     uint256 internal constant GAS_REINVEST = 750_000;
     uint256 internal constant GAS_MOVE = 1_250_000;
+    uint256 internal constant GAS_WAIT = 700_000;
     uint256 internal constant GAS_GROUP = 350_000; // of a group, shared by its members
     uint256 internal constant GAS_MEMBER = 250_000; // of each member
     uint256 internal constant GAS_ASK = 200_000; // more, for a side that asks the owner's own condition contract
     uint256 internal constant SLOTS_EXIT = 3;
     uint256 internal constant SLOTS_MOVE = 11; // coming back opens both edges of the range again; going out leaves 4
+    uint256 internal constant SLOTS_WAIT = 5;
     uint256 internal constant SLOTS_FOLLOW = 14;
     uint256 internal constant NEW_SLOT = 22_100;
 
@@ -52,6 +55,10 @@ contract Prices is IPrices {
     /// @inheritdoc IPrices
     mapping(address token => Feed) public feeds;
     address[] internal _tokens;
+    /// @inheritdoc IPrices
+    uint40 public stoppedUntil;
+    /// @inheritdoc IPrices
+    bool public exitsToo;
     /// @inheritdoc IPrices
     uint256 public storageGas;
     uint256 internal _measured;
@@ -80,6 +87,17 @@ contract Prices is IPrices {
         feeds[token] = feed;
         _tokens.push(token);
         emit Listed(token, aggregator, maxAge, stable);
+    }
+
+    /// @inheritdoc IPrices
+    function stop(uint40 until, bool exits) external onlyOwner {
+        (stoppedUntil, exitsToo) = (until, exits);
+        emit RunsStopped(until, exits);
+    }
+
+    /// @inheritdoc IPrices
+    function stopped(bool exit) external view returns (bool) {
+        return block.timestamp < stoppedUntil && (!exit || exitsToo);
     }
 
     /// @inheritdoc IPrices
@@ -133,12 +151,14 @@ contract Prices is IPrices {
 
     /// @inheritdoc IPrices
     function runGas(Run run, bool asks, uint256 members) public view returns (uint256 units) {
-        uint256 slots = run == Run.Follow ? SLOTS_FOLLOW : run == Run.Move ? SLOTS_MOVE : SLOTS_EXIT;
+        uint256 slots = run == Run.Follow
+            ? SLOTS_FOLLOW
+            : run == Run.Move ? SLOTS_MOVE : run == Run.Wait ? SLOTS_WAIT : SLOTS_EXIT;
         if (run == Run.Exit) units = GAS_EXIT;
         else if (run == Run.ExitAndSell) units = GAS_SELL;
         else if (run == Run.Reinvest) units = GAS_REINVEST;
         else if (run == Run.Member) units = members == 1 ? GAS_EXIT : GAS_MEMBER + GAS_GROUP / members;
-        else units = GAS_MOVE;
+        else units = run == Run.Wait ? GAS_WAIT : GAS_MOVE;
         units += slots * storageGas;
         if (asks) units += GAS_ASK;
     }

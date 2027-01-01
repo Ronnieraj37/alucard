@@ -1,6 +1,6 @@
 # Testnet deployments
 
-**Version 2 is live on Ethereum Sepolia only** (deployed 2026-12-22 from the code in `src/`, not audited). `script/Deploy.s.sol`
+**Version 2 is live on Ethereum Sepolia only** (deployed 2027-01-01 from the code in `src/`, not audited). `script/Deploy.s.sol`
 writes `<chain>-v2.json` here, and `npm run sync` (in `frontend/`) reads it into the app. How to deploy: [`DEPLOY.md`](../DEPLOY.md).
 
 Version 2 reuses the test tokens (open mint, no value) and the faucet (`drip()` gives every token in one call).
@@ -9,10 +9,10 @@ Version 2 reuses the test tokens (open mint, no value) and the faucet (`drip()` 
 
 | | Address |
 |---|---|
-| Autopilot | [`0x41cD507aBe4712f3F86dC62604656D7Bd3e53031`](https://sepolia.etherscan.io/address/0x41cD507aBe4712f3F86dC62604656D7Bd3e53031) |
-| RuleBook | [`0xdc3739c3c3A4aEf5868Ad4Ff4533fBF24bE59FF9`](https://sepolia.etherscan.io/address/0xdc3739c3c3A4aEf5868Ad4Ff4533fBF24bE59FF9) |
-| Prices | [`0x3ffCA26236796d0c0c78a22c61Df44dB365ABBAB`](https://sepolia.etherscan.io/address/0x3ffCA26236796d0c0c78a22c61Df44dB365ABBAB) |
-| Scanner | [`0x5fF876249cdb5A7E2c4a549400dd89464DcC04c3`](https://sepolia.etherscan.io/address/0x5fF876249cdb5A7E2c4a549400dd89464DcC04c3) |
+| Autopilot | [`0x9a939bEa82718de658d2F3036eF9A21a5DC3EC6D`](https://sepolia.etherscan.io/address/0x9a939bEa82718de658d2F3036eF9A21a5DC3EC6D) |
+| RuleBook | [`0x39eEed8CC110F3e3058A7B49A44793158BD2BB17`](https://sepolia.etherscan.io/address/0x39eEed8CC110F3e3058A7B49A44793158BD2BB17) |
+| Prices | [`0xBEA0Aa98365F7e0e0171013F35B232C4c10BD101`](https://sepolia.etherscan.io/address/0xBEA0Aa98365F7e0e0171013F35B232C4c10BD101) |
+| Scanner | [`0x1dB338c87a164a2D1f67913F705dE3A8fbC1C2FC`](https://sepolia.etherscan.io/address/0x1dB338c87a164a2D1f67913F705dE3A8fbC1C2FC) |
 | Faucet | [`0xE991cFD1A6EF2f42CdD2A1633a5605D5ea5d18fF`](https://sepolia.etherscan.io/address/0xE991cFD1A6EF2f42CdD2A1633a5605D5ea5d18fF) |
 | tWETH | [`0x4119A4dab16764aD6056DD6C7f744F6cd8d9B4Ca`](https://sepolia.etherscan.io/address/0x4119A4dab16764aD6056DD6C7f744F6cd8d9B4Ca) |
 | tWBTC | [`0x3630EEB9719BCabC532f049Ef663991f4E110E74`](https://sepolia.etherscan.io/address/0x3630EEB9719BCabC532f049Ef663991f4E110E74) |
@@ -22,6 +22,12 @@ Version 2 reuses the test tokens (open mint, no value) and the faucet (`drip()` 
 | tLINK | [`0xCe340f6faE8c61787f4Af123a97e344b53122510`](https://sepolia.etherscan.io/address/0xCe340f6faE8c61787f4Af123a97e344b53122510) |
 
 DAI and LINK are test tokens only: they are not on the price list, so no plan can use them.
+
+There is no pool with native ETH here: anyone can mint the test tokens and take the testnet ETH out with them, which happened on
+26 and 27 December 2026. Plans on native ETH are tested on a fork (`script/rehearse-fork.sh`).
+
+The deployment of 2026-12-22, [`0x41cD…3031`](https://sepolia.etherscan.io/address/0x41cD507aBe4712f3F86dC62604656D7Bd3e53031), is replaced: the
+app offers to move a plan from it in one transaction.
 
 Two earlier version 2 deployments of 2026-12-14 are not used any more:
 [`0x4cFC…479F`](https://sepolia.etherscan.io/address/0x4cFCd8f64358e6fC7F1955B1A7534478eDCd479F) and

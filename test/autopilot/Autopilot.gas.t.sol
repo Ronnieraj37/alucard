@@ -102,7 +102,7 @@ contract AutopilotGas is AutopilotFixture {
         c.awayUpper = _moveAt(-60, true, false, false);
         id = _open(alice, home, -240, 240, L / 10, c);
         _go(home, -400);
-        _checkSlots("wait in tokens", id, false, IPrices.Run.Move);
+        _checkSlots("wait in tokens", id, false, IPrices.Run.Wait);
         _go(home, 30);
         _checkSlots("come back from waiting", id, true, IPrices.Run.Move);
 

@@ -757,8 +757,7 @@ export function validate(p: Pool, r: Rules, range?: [number, number]): Validatio
       out.advice.push("A full range is never left: use a price level instead of “leaves my range”.");
     if (out.advice.length === 0 && contractValid(out) && waysOverlap(p, r, range))
       out.advice.push("The way out and the way back can both be true at the same price, so the money would go back and forth, and every trip costs a fee. Leave a gap between the two prices, or come back from the other direction.");
-    const often = (l: Lane) => live(l) && l.repeat && !has(l, "move") && [l.trigger, l.trigger2].some((t, i) => t?.kind === "timer" && (i ? l.combine === "or" : !l.trigger2 || l.combine === "or") && (t.hours ?? 0) < 2);
-    if ((isApr(r.down) && often(r.up)) || (isApr(r.up) && often(r.down)))
+    if ((isApr(r.down) && often(r.up, r.down)) || (isApr(r.up) && often(r.down, r.up)))
       out.advice.push("“Fees earn less than” needs time to measure: let the other side run every 2 hours or less often.");
   }
   // both legs of a move are fixed positions, so the range cannot follow the price as well
@@ -768,6 +767,22 @@ export function validate(p: Pool, r: Rules, range?: [number, number]): Validatio
 
 /** Steps._level: an edge further out than this is beyond every price. */
 const canLeave = (p: Pool, [lo, hi]: [number, number]) => lo > -MAX_TICK + 1000 && hi < MAX_TICK - 1000;
+
+/** Steps._checkOften: whether a side can collect the fees again within 2 hours, before the other side's fee rate is measured. */
+function often(l: Lane, apr: Lane): boolean {
+  if (!live(l) || !l.repeat || has(l, "move")) return false;
+  const rate = [apr.trigger, apr.trigger2].find((t) => t?.kind === "apr")?.aprPct ?? 0; // % a year
+  const pace = (t?: Trigger | null) =>
+    t?.kind === "timer" ? ((t.hours ?? 0) < 2 ? "fast" : "slow") : t?.kind === "fees" ? ((t.feesPct ?? 0) * 365 * 24 < rate * 2 ? "fast" : "slow") : null;
+  const both = [pace(l.trigger), pace(l.trigger2)];
+  return both.includes("fast") && !(l.trigger2 && l.combine !== "or" && both.includes("slow"));
+}
+
+/** Steps._samePrice: whether the ticks of two pools are the same price: one pool, or two of the same pair. */
+function samePrice(a: number, b: number): boolean {
+  const [x, y] = [poolByIndex(a), poolByIndex(b)];
+  return a === b || (!!x && !!y && x.token0.address === y.token0.address && x.token1.address === y.token1.address);
+}
 
 /** Steps._checkWays: whether a way out and a way back are both true at some price. Ways joined with "and" are not judged. */
 function waysOverlap(p: Pool, r: Rules, range: [number, number]): boolean {
@@ -785,7 +800,7 @@ function waysOverlap(p: Pool, r: Rules, range: [number, number]): boolean {
   const away = e.away.poolIndex || p.index;
   const out = [...levels(e.lower, p.index, true, false), ...levels(e.upper, p.index, true, true)];
   const back = [...levels(e.awayLower, away, false, false), ...levels(e.awayUpper, away, false, true)];
-  return out.some((a) => back.some((b) => a.pool === b.pool && (a.above === b.above || (a.above ? a.tick < b.tick : b.tick < a.tick))));
+  return out.some((a) => back.some((b) => samePrice(a.pool, b.pool) && (a.above === b.above || (a.above ? a.tick < b.tick : b.tick < a.tick))));
 }
 
 // ---------------------------------------------------------------- the position's own condition contract

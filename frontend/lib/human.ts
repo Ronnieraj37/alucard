@@ -14,6 +14,8 @@ export const HUMAN_ERRORS: Record<string, string> = {
   Expired: "This rule has expired, so nothing runs. Set it again to keep using it, or remove it: then you can take out tokens it was holding.",
   OwnerChanged: "The position changed hands, or another app follows the second position, so the rule does not run.",
   NotApproved: "Alucard's approval for this position was taken away, so nothing runs. Save the rule again to restore it.",
+  Stopped: "Alucard has stopped steps like this one while a problem is looked at. Your position is yours: you can take the plan off or withdraw at any time.",
+  WouldLeaveAgain: "Its way out is still true, so it would leave again at once. It comes back when that has passed.",
   // why a rule cannot be set
   FeesNotCollected: "This position has fees from before the rule. Collect them first: the rule counts from zero.",
   TooSmall: "The position is worth less than $10: running a rule on it would cost more than it is worth.",

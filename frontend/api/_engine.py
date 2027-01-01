@@ -475,8 +475,10 @@ MAX_COST = 0.10  # Autopilot.MAX_COST_BPS: gas is never more of what a run moves
 FEES_COST = 0.02  # Autopilot.FEES_COST_BPS: fees are moved only when that costs at most this much of them
 
 
-def gas_units(d: Side) -> float:
-    """Autopilot._gasFor, in millions."""
+def gas_units(d: Side, waits: bool = False) -> float:
+    """Prices.runGas, in millions."""
+    if waits:
+        return 0.7
     if d.actions & ACT_MOVE or (d.actions & ACT_ADD and d.add_mode == ADD_CENTERED):
         return 1.25
     if d.actions & ACT_ADD:
@@ -891,7 +893,9 @@ class Sim:
         value = self.usd(w0, w1, sp, k)
         if value <= 0:
             return None  # NothingToMove
-        gas = gas_units(d) * (p.gas_usd_per_m if s.gas_usd is None else float(s.gas_usd[k]))
+        # going out to plain tokens has its own price; coming back is a move
+        waits = bool(d.actions & ACT_MOVE) and st.home and self.plan is not None and self.plan.away_kind == LEG_IDLE
+        gas = gas_units(d, waits) * (p.gas_usd_per_m if s.gas_usd is None else float(s.gas_usd[k]))
         cost = gas * GAS_MARGIN
         offer = min(cost, value * MAX_COST, p.max_cost_usd or math.inf)
         if offer < gas:
@@ -1076,6 +1080,8 @@ class Sim:
         new.w1 += w1 + pay1
         new.runs += 1
         new.moves += 1
+        if to_home and any(x.actions & ACT_MOVE and self.met(new, n, x, k, k + 1)[0] for n, x in new.sides.items()):
+            return None  # WouldLeaveAgain (Steps.checkStays): a way out is still true, so the move back waits
         if all(x.checker == CHECK_OFF for x in new.sides.values()):
             note.append("the plan is finished")  # the money stays where it is
             if not new.home:

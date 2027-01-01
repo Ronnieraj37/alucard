@@ -31,7 +31,9 @@ for (const n of NETS) {
   const { faucet } = read(`deployments/${n.name}-faucet.json`);
   const listed = new Set(Object.values(pools).flatMap((p) => [p.currency0, p.currency1]));
   const tokens = Object.fromEntries(Object.entries(read(`deployments/${n.name}-tokens.json`)).filter(([, a]) => listed.has(a)));
-  chains[n.chainId] = { chainId, name: n.name, core: { ...core, faucet }, tokens, pools };
+  // our earlier Autopilots: the app reads a plan that is still there, and moves it here in one transaction
+  const previous = (read("deployments/previous.json")[n.name] ?? []).filter((a) => a.toLowerCase() !== core.autopilot.toLowerCase());
+  chains[n.chainId] = { chainId, name: n.name, core: { ...core, faucet }, previous, tokens, pools };
 }
 if (!Object.keys(chains).length) throw new Error(`no ${dir}/<chain>-v2.json: deploy first (script/Deploy.s.sol)`);
 const deployment = JSON.stringify({ chains }, null, 2) + "\n";

@@ -1,4 +1,5 @@
-# The slow contract tests: 25 times more random actions, and real pools on a copy of Base. Run it by hand before a deployment.
+# The slow checks: 25 times more random actions, real pools on a copy of Base, and the whole product on a copy of Sepolia, where the
+# app's own code signs and sends every kind of transaction. Run it by hand before a deployment.
 name: weekly
 
 on:
@@ -27,3 +28,27 @@ jobs:
       - run: forge test --match-contract AutopilotOnBase -vv
         env:
           BASE_RPC: https://base-rpc.publicnode.com
+
+  rehearsal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: v1.7.1
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+        working-directory: frontend
+      - run: |
+          anvil --fork-url https://ethereum-sepolia-rpc.publicnode.com --port 8547 > anvil.log &
+          until cast chain-id --rpc-url http://127.0.0.1:8547; do sleep 1; done
+          forge build
+          script/rehearse-fork.sh

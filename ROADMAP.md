@@ -6,7 +6,7 @@ The contracts are live on Ethereum Sepolia, with test tokens. Nothing is on a ma
 **Done**
 
 - Reviews by several AI tools, and the fixes (not an audit; see [`audits/README.md`](audits/README.md)).
-- The contracts with those fixes, measured storage gas and the current fees, deployed on Sepolia (2026-12-22).
+- The contracts with those fixes, measured storage gas and the current fees and an emergency stop, deployed on Sepolia (2027-01-01).
 
 **Before mainnet**
 

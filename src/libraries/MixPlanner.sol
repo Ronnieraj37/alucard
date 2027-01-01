@@ -44,7 +44,7 @@ library MixPlanner {
     /// @notice Which token to sell, and the price to stop at, for (h0, h1) to fit [low, high].
     /// @return zeroForOne true to sell token0 for token1
     /// @return amountIn all of the token sold (the stop decides how much goes); 0 = it fits already
-    /// @return stopAt the price to stop at; 0 = the swap never reaches the range, so all of amountIn must go
+    /// @return stopAt the price to stop at; 0 = all of amountIn is sold before the price gets into the range
     function plan(IPoolManager pm, PoolKey memory key, int24 low, int24 high, uint256 h0, uint256 h1)
         internal
         view
@@ -68,24 +68,26 @@ library MixPlanner {
         uint16 cut = zeroForOne ? protocolFee.getZeroForOneFee() : protocolFee.getOneForZeroFee();
         w.fee = cut == 0 ? lpFee : cut.calculateSwapFee(lpFee);
         if (w.fee >= 1e6) return (zeroForOne, amountIn, 0);
-        stopAt = _walk(pm, id, w, key.tickSpacing, zeroForOne, zeroForOne ? low : high);
-        // it started outside, and all of it is sold before the price gets into the range: nothing to stop for
-        if (zeroForOne ? stopAt >= w.b : stopAt <= w.a) stopAt = 0;
+        bool cut_;
+        (stopAt, cut_) = _walk(pm, id, w, key.tickSpacing, zeroForOne, zeroForOne ? low : high);
+        // it started outside, and all of it is sold before the price gets into the range: nothing to stop for. (Not when
+        // the walk ran out of steps there: selling on would carry one token alone into the range, where it does not fit.)
+        if (!cut_ && (zeroForOne ? stopAt >= w.b : stopAt <= w.a)) stopAt = 0;
     }
 
-    /// @dev The price where the mix fits, going towards `edge` (the range's far edge).
+    /// @dev The price where the mix fits, going towards `edge` (the range's far edge), and whether MAX_STEPS cut it short.
     function _walk(IPoolManager pm, PoolId id, Walk memory w, int24 spacing, bool zeroForOne, int24 edge)
         private
         view
-        returns (uint160)
+        returns (uint160, bool)
     {
         for (uint256 i; i < MAX_STEPS; ++i) {
             (int24 next, bool initialized) = _next(pm, id, w.tick, spacing, zeroForOne);
             if (zeroForOne ? next <= edge : next >= edge) (next, initialized) = (edge, false);
             uint160 s = TickMath.getSqrtPriceAtTick(next);
             // the mix is met before s: it is in this stretch, where the liquidity does not change
-            if (_tooMuchToken1(w, s) == zeroForOne) return _search(w, s, zeroForOne);
-            if (next == edge) return s; // not even at the range's edge: go all the way
+            if (_tooMuchToken1(w, s) == zeroForOne) return (_search(w, s, zeroForOne), false);
+            if (next == edge) return (s, false); // not even at the range's edge: go all the way
             (w.h0, w.h1) = _after(w, s);
             w.p = s;
             if (initialized) {
@@ -96,7 +98,7 @@ library MixPlanner {
             }
             w.tick = zeroForOne ? next - 1 : next;
         }
-        return w.p;
+        return (w.p, true);
     }
 
     /// @dev Bisect between w.p and s (liquidity constant) for the price where the mix fits, as RuleBook.mixFor.

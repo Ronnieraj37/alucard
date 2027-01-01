@@ -293,7 +293,7 @@ contract Autopilot is IAutopilot, ReentrancyLock, ISubscriber, IUnlockCallback {
         Job memory job = _load(id, upper, payTo);
         uint8 actions = job.side.actions;
         _takeOut(job);
-        _charge(job, _kindOf(job.side), 1);
+        _charge(job, _kindOf(job), 1);
         if (actions & OrderState.ACT_SWAP != 0) _sellAll(job);
         if (actions & OrderState.ACT_MOVE != 0) return _move(job);
         if (actions & OrderState.ACT_ADD != 0) {
@@ -514,6 +514,7 @@ contract Autopilot is IAutopilot, ReentrancyLock, ISubscriber, IUnlockCallback {
         job.rule.feesSince = uint32(block.timestamp);
         (job.rule.armedLower, job.rule.armedUpper) = (0, 0);
         (_rules[job.id], _plans[job.id]) = (job.rule, plan);
+        if (!plan.away) Steps.checkStays(book, job.id);
         // all its runs are used up: the money stays where it is, in the owner's name
         if (OrderState.bothOff(job.rule.lower, job.rule.upper)) _end(job.id);
         _send(to.currency0, job.rule.owner, amount0);
@@ -631,6 +632,7 @@ contract Autopilot is IAutopilot, ReentrancyLock, ISubscriber, IUnlockCallback {
         if (rule.expiry != 0 && block.timestamp > rule.expiry) return Expired.selector;
         OrderState.Side memory side = OrderState.decodeSide(upper ? rule.upper : rule.lower);
         if (side.checker == OrderState.CHECK_OFF) return SideOff.selector;
+        if (prices.stopped(side.actions & (OrderState.ACT_ADD | OrderState.ACT_MOVE) == 0)) return Stopped.selector;
         // the second position matters only to a side that uses it: whoever may touch that one cannot hold up an exit here
         uint256 parkId = rule.legs == LEGS_PARK && (_plans[id].away || side.actions & OrderState.ACT_MOVE != 0)
             ? _plans[id].parkId
@@ -681,11 +683,14 @@ contract Autopilot is IAutopilot, ReentrancyLock, ISubscriber, IUnlockCallback {
     }
 
     /// @dev What a run is, for its gas
-    function _kindOf(OrderState.Side memory side) internal pure returns (IPrices.Run) {
-        if (_follows(side)) return IPrices.Run.Follow;
-        if (side.actions & OrderState.ACT_MOVE != 0) return IPrices.Run.Move;
-        if (side.actions & OrderState.ACT_ADD != 0) return IPrices.Run.Reinvest;
-        return side.actions & OrderState.ACT_SWAP != 0 ? IPrices.Run.ExitAndSell : IPrices.Run.Exit;
+    function _kindOf(Job memory job) internal pure returns (IPrices.Run) {
+        uint8 actions = job.side.actions;
+        if (_follows(job.side)) return IPrices.Run.Follow;
+        if (actions & OrderState.ACT_MOVE != 0) {
+            return job.rule.legs == LEGS_WAIT && !job.plan.away ? IPrices.Run.Wait : IPrices.Run.Move;
+        }
+        if (actions & OrderState.ACT_ADD != 0) return IPrices.Run.Reinvest;
+        return actions & OrderState.ACT_SWAP != 0 ? IPrices.Run.ExitAndSell : IPrices.Run.Exit;
     }
 
     /// @dev The owner's own condition contract may use up to IRuleBook.CONDITION_GAS: the runner is paid for it.

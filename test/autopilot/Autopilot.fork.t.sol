@@ -121,6 +121,81 @@ contract AutopilotOnBase is Test {
         assertEq(address(pilot).balance, pilot.earned(CurrencyLibrary.ADDRESS_ZERO));
     }
 
+    /// @dev A position of alice's around the price with a rule on it.
+    function _open(IAutopilot.Config memory c) internal returns (uint256 id, int24 tick) {
+        uint160 p;
+        (p, tick,,) = PM.getSlot0(key.toId());
+        int24 mid = tick / 10 * 10;
+        uint128 liq = LiquidityAmounts.getLiquidityForAmounts(
+            p, TickMath.getSqrtPriceAtTick(mid - 1000), TickMath.getSqrtPriceAtTick(mid + 1000), 0.5 ether, 2_000e6
+        );
+        id = POSM.nextTokenId();
+        bytes[] memory a = new bytes[](3);
+        a[0] = abi.encode(
+            key, mid - 1000, mid + 1000, uint256(liq), type(uint128).max, type(uint128).max, alice, bytes("")
+        );
+        a[1] = abi.encode(key.currency0, key.currency1);
+        a[2] = abi.encode(key.currency0, alice);
+        bytes memory acts =
+            abi.encodePacked(uint8(Actions.MINT_POSITION), uint8(Actions.SETTLE_PAIR), uint8(Actions.SWEEP));
+        (c.slippage, c.maxCostCents) = (20, 100);
+        vm.startPrank(alice);
+        POSM.modifyLiquidities{value: 1 ether}(abi.encode(acts, a), block.timestamp);
+        IERC721(address(POSM)).setApprovalForAll(address(pilot), true);
+        PM.setOperator(address(pilot), true);
+        INotifier(address(POSM)).subscribe(id, address(pilot), abi.encode(c));
+        vm.stopPrank();
+    }
+
+    function _timer(uint8 actions, bool repeat) internal pure returns (OrderState.Side memory s) {
+        s.checker = OrderState.CHECK_TIME;
+        s.value = 2;
+        s.actions = actions;
+        s.repeat = repeat;
+        if (actions & OrderState.ACT_REMOVE != 0) s.removeBps = 10_000;
+    }
+
+    function _runs(string memory what, uint256 id, bool upper) internal {
+        vm.warp(block.timestamp + 5 minutes);
+        pilot.run(id, upper, runner);
+        emit log_named_uint(what, vm.lastCallGas().gasTotalUsed);
+    }
+
+    function test_whatEachRunUses() public {
+        if (!live) return vm.skip(true);
+        uint8 all = OrderState.ACT_REMOVE | OrderState.ACT_KEEP_FEES;
+        IAutopilot.Config memory c;
+        c.lower = book.encode(_timer(all, false));
+        (uint256 id,) = _open(c);
+        _runs("exit", id, false);
+        (id,) = _open(c);
+        _runs("exit, treasury and runner known", id, false);
+
+        OrderState.Side memory s = _timer(all | OrderState.ACT_SWAP, false);
+        s.swapToToken1 = true;
+        c.lower = book.encode(s);
+        (id,) = _open(c);
+        _runs("exit and sell", id, false);
+
+        s = _timer(all | OrderState.ACT_ADD, true);
+        s.addMode = OrderState.ADD_CENTERED;
+        s.shape = 100 | (100 << 11);
+        c.lower = book.encode(s);
+        (id,) = _open(c);
+        _runs("follow", id, false);
+
+        s = _timer(all | OrderState.ACT_SWAP | OrderState.ACT_MOVE, true);
+        s.swapToToken1 = true;
+        c.lower = book.encode(s);
+        c.awayLower = book.encode(_timer(OrderState.ACT_MOVE, true));
+        c.legs = 1;
+        (id,) = _open(c);
+        _runs("to plain tokens, sold", id, false);
+        _runs("back from plain tokens", id, false);
+        _runs("to plain tokens again", id, false);
+        _runs("back again", id, false);
+    }
+
     /// forge-config: default.isolate = false
     function test_whatARunsGasIsPaidWith() public {
         if (!live) return vm.skip(true);

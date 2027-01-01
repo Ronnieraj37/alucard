@@ -5,6 +5,7 @@ import {IPoolManager} from "@uniswap/v4-core/src/interfaces/IPoolManager.sol";
 import {PoolKey} from "@uniswap/v4-core/src/types/PoolKey.sol";
 import {PoolIdLibrary} from "@uniswap/v4-core/src/types/PoolId.sol";
 import {Currency, CurrencyLibrary} from "@uniswap/v4-core/src/types/Currency.sol";
+import {LPFeeLibrary} from "@uniswap/v4-core/src/libraries/LPFeeLibrary.sol";
 import {BalanceDelta} from "@uniswap/v4-core/src/types/BalanceDelta.sol";
 import {SwapParams} from "@uniswap/v4-core/src/types/PoolOperation.sol";
 import {FullMath} from "@uniswap/v4-core/src/libraries/FullMath.sol";
@@ -29,6 +30,7 @@ import {MixPlanner} from "./MixPlanner.sol";
 /// changed only through Uniswap's PositionManager, which checks the owner's approval each time.
 library Steps {
     using CurrencyLibrary for Currency;
+    using LPFeeLibrary for uint24;
     using PoolIdLibrary for PoolKey;
     using StateLibrary for IPoolManager;
     using TransientStateLibrary for IPoolManager;
@@ -43,6 +45,7 @@ library Steps {
     error BadSide();
     error FeesNotCollected();
     error NotPaid();
+    error WouldLeaveAgain();
 
     struct Tools {
         IPoolManager pm;
@@ -291,6 +294,8 @@ library Steps {
     ///    not subscribed here, so Uniswap does not tell us its fees or when they were collected;
     ///  - a side that reads the fee rate starts on a position whose fees were collected: older ones would count as new. And
     ///    the other side does not collect them more often than the rate can be measured;
+    ///  - its pools charge no more than the band around Chainlink's price: nobody would earn anything by bringing a pushed
+    ///    pool with a higher fee back into it, and the rule would wait;
     ///  - a side that asks the owner's own condition contract has one;
     ///  - a distance past the range's edge is a price that exists;
     ///  - of a rule with two legs, the way out and the way back are not both true at one price (see _checkWays);
@@ -311,6 +316,7 @@ library Steps {
                 || (legs != 2 && parkId != 0) || (config.expiry != 0 && config.expiry <= block.timestamp)
         ) revert IAutopilot.BadRule();
         uint256[4] memory sides = [config.lower, config.upper, config.awayLower, config.awayUpper];
+        if (t.book.prices().stopped(false)) revert IAutopilot.Stopped();
         t.book.checkRule(home, away, legs, sides);
         if (!_approved(t.posm, owner, id) || (legs == 2 && !_approved(t.posm, owner, parkId))) revert NotApproved();
         if (_othersMay(t.posm, id)) revert NotApproved();
@@ -321,7 +327,9 @@ library Steps {
         (PoolKey memory key, PositionInfo info) = t.posm.getPoolAndPositionInfo(id);
         uint128 liq = t.posm.getPositionLiquidity(id);
         if (t.book.worth(key, info.tickLower(), info.tickUpper(), liq) < minPosition) revert IAutopilot.TooSmall();
-        _checkWays(t.posm, info, parkId, home, away, legs, sides);
+        _checkWays(t, info, parkId, home, away, legs, sides);
+        _checkFee(t.book, key);
+        if (away != home) _checkFee(t.book, t.book.poolKeyAt(away));
         bool asks;
         for (uint256 i; i < 4; ++i) {
             OrderState.Side memory sd = OrderState.decodeSide(sides[i]);
@@ -336,7 +344,8 @@ library Steps {
                 (bool ok, uint256 old) =
                     t.book.feeBps(address(t.posm), id, home, info.tickLower(), info.tickUpper());
                 if (!ok || old != 0) revert FeesNotCollected();
-                _checkOften(OrderState.decodeSide(sides[1 - i]), t.book.MIN_APR_TIME());
+                uint256 rate = uint24(sd.checker == OrderState.CHECK_APR ? sd.value : sd.value2);
+                _checkOften(OrderState.decodeSide(sides[1 - i]), rate, t.book.MIN_APR_TIME());
             } else if (legs == 2) {
                 bool feesApart = sd.actions & OrderState.ACT_REMOVE != 0 && sd.actions & OrderState.ACT_KEEP_FEES == 0;
                 if (apr || feesApart) revert BadSide();
@@ -359,13 +368,31 @@ library Steps {
         ) revert NotApproved();
     }
 
-    /// @dev A side that runs on a timer and collects the fees each time must leave the other one time to measure their rate.
-    function _checkOften(OrderState.Side memory sd, uint256 minTime) private pure {
+    /// @dev A side that runs again and again and collects the fees each time must leave the other one time to measure
+    /// their rate (`apr`, in bps a year). With "and", one slow condition is enough.
+    function _checkOften(OrderState.Side memory sd, uint256 apr, uint256 minTime) private pure {
         if (!sd.repeat || sd.actions & OrderState.ACT_MOVE != 0) return;
-        bool timerA = sd.checker == OrderState.CHECK_TIME && sd.combine != OrderState.COMBINE_AND;
-        bool timerB = sd.checker2 == OrderState.CHECK_TIME && sd.combine == OrderState.COMBINE_OR;
-        uint256 least = 2 * minTime / 60;
-        if ((timerA && uint24(sd.value) < least) || (timerB && uint24(sd.value2) < least)) revert BadSide();
+        (bool fast, bool slow) = _pace(sd.checker, uint24(sd.value), apr, minTime);
+        if (sd.combine != OrderState.COMBINE_NONE) {
+            (bool fast2, bool slow2) = _pace(sd.checker2, uint24(sd.value2), apr, minTime);
+            fast = (fast || fast2) && !(sd.combine == OrderState.COMBINE_AND && (slow || slow2));
+        }
+        if (fast) revert BadSide();
+    }
+
+    /// @dev Whether a condition can come true again within twice `minTime`: a timer, or fees that add up to `value` bps
+    /// while they earn less than `apr` a year. (The others need the price to move: neither.)
+    function _pace(uint8 checker, uint256 value, uint256 apr, uint256 minTime) private pure returns (bool fast, bool slow) {
+        if (checker == OrderState.CHECK_TIME) slow = value * 60 >= 2 * minTime;
+        else if (checker == OrderState.CHECK_FEES) slow = value * 365 days >= apr * 2 * minTime;
+        else return (false, false);
+        fast = !slow;
+    }
+
+    /// @dev One tick is 0.01%, 100 units of a pool's fee.
+    function _checkFee(IRuleBook book, PoolKey memory key) private view {
+        uint256 band = book.prices().bandOf(Currency.unwrap(key.currency0), Currency.unwrap(key.currency1));
+        if (!key.fee.isDynamicFee() && key.fee > band * 100) revert IRuleBook.PoolNotAllowed();
     }
 
     /// @dev A price a side waits for, as a tick of a pool: the side is true on one side of it.
@@ -380,7 +407,7 @@ library Steps {
     /// are both true at one price: anyone could then move the money back and forth, a fee and a swap each time, while the
     /// price stands still. Ways with two joined conditions ("and") are not judged: both may never hold together.
     function _checkWays(
-        IPositionManager posm,
+        Tools memory t,
         PositionInfo info,
         uint256 parkId,
         uint24 home,
@@ -390,7 +417,7 @@ library Steps {
     ) private view {
         Level[2][4] memory levels;
         for (uint256 i; i < 4; ++i) {
-            if (i == 2 && legs == 2) (, info) = posm.getPoolAndPositionInfo(parkId);
+            if (i == 2 && legs == 2) (, info) = t.posm.getPoolAndPositionInfo(parkId);
             OrderState.Side memory sd = OrderState.decodeSide(sides[i]);
             if (sd.checker == OrderState.CHECK_OFF) continue;
             uint24 own = i < 2 ? home : away;
@@ -403,9 +430,16 @@ library Steps {
         }
         for (uint256 k; k < 16; ++k) {
             (Level memory a, Level memory b) = (levels[k & 1][(k >> 1) & 1], levels[2 + ((k >> 2) & 1)][k >> 3]);
-            if (!a.is_ || !b.is_ || a.pool != b.pool) continue;
+            if (!a.is_ || !b.is_ || !_samePrice(t.book, a.pool, b.pool)) continue;
             if (a.above == b.above || (a.above ? a.tick < b.tick : b.tick < a.tick)) revert BadSide();
         }
+    }
+
+    /// @dev Whether the ticks of two pools are the same price: one pool, or two of the same pair.
+    function _samePrice(IRuleBook book, uint24 a, uint24 b) private view returns (bool) {
+        if (a == b) return true;
+        (PoolKey memory x, PoolKey memory y) = (book.poolKeyAt(a), book.poolKeyAt(b));
+        return x.currency0 == y.currency0 && x.currency1 == y.currency1;
     }
 
     function _level(uint8 checker, int24 value, uint24 pool, uint24 own, PositionInfo info, bool upper)
@@ -448,7 +482,20 @@ library Steps {
         if (_ownerOf(posm, parkId) != owner || _subscriber(posm, parkId) != address(0)) {
             return IAutopilot.OwnerChanged.selector;
         }
+        // whoever is approved for one of the two could take what the run brings into it (when the rule was set, nobody was)
+        if (_othersMay(posm, id) || _othersMay(posm, parkId)) return NotApproved.selector;
         return all || IERC721(address(posm)).getApproved(parkId) == address(this) ? bytes4(0) : NotApproved.selector;
+    }
+
+    /// @notice Once a move has brought the money home: revert if a side there would move it out again now. Anyone could
+    /// otherwise send it back and forth, a fee and a swap each time, when both ways are true at once (two pairs whose
+    /// prices go together, or two that have nothing to do with each other: `_checkWays` cannot compare those).
+    function checkStays(IRuleBook book, uint256 id) external view {
+        for (uint256 i; i < 2; ++i) {
+            IRuleBook.Look memory look = IAutopilot(address(this)).lookOf(id, i == 1);
+            uint8 actions = OrderState.decodeSide(i == 1 ? look.upper : look.lower).actions;
+            if (actions & OrderState.ACT_MOVE != 0 && book.met(look)) revert WouldLeaveAgain();
+        }
     }
 
     /// @notice Whether a run may go by the price now: the pool is near Chainlink, or (`takesOut`, for a side that only takes

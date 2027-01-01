@@ -30,10 +30,10 @@ const posmCall = (functionName: string, args: readonly unknown[]) => encodeFunct
 // ------------------------------------------------------------------ what a run costs
 
 // the fixed gas amounts (GAS_* in src/Prices.sol)
-const GAS = { exit: 480_000, sell: 140_000, fees: 750_000, move: 1_250_000 };
+const GAS = { exit: 480_000, sell: 140_000, fees: 750_000, wait: 700_000, move: 1_250_000 };
 const MARGIN = 1.2;
 // the new storage slots a run leaves behind (SLOTS_* in src/Prices.sol): paid on top where a slot costs more than 22,100 gas
-const SLOTS = { exit: 3, move: 11, follow: 14 };
+const SLOTS = { exit: 3, wait: 5, move: 11, follow: 14 };
 const STORAGE_GAS = parseAbi(["function storageGas() view returns (uint256)"]);
 
 /** The gas a rule's most expensive run is paid for. `storageGas` is what the contract measured a new slot to cost extra. */
@@ -473,8 +473,12 @@ export async function attachCalls(client: PublicClient, o: AttachInput, deadline
   return steps;
 }
 
-/** End a rule: the position stays as it is. */
-export const endCall = (id: bigint): Call => ({ to: posm, data: posmCall("unsubscribe", [id]), value: 0n });
+/** End a rule, and take back Autopilot's approval for its positions: they stay as they are, and nothing of ours can touch them. */
+export const endCall = (id: bigint, parkId = 0n): Call => ({
+  to: posm,
+  data: posmCall("multicall", [[posmCall("unsubscribe", [id]), ...[id, ...(parkId ? [parkId] : [])].map((i) => posmCall("approve", [ZERO, i]))]]),
+  value: 0n,
+});
 
 /** Close positions at Uniswap: everything in them, with the fees, to the owner. Also ends their rules. */
 /** The least a withdrawal may give of each token: what the position holds if the price moves `bps` either way before it is

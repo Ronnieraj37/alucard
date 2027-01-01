@@ -3,7 +3,8 @@ pragma solidity ^0.8.0;
 
 /// @title IPrices
 /// @notice The tokens rules can use, each with its Chainlink USD feed. Tokens are only ever added: nobody can change or
-/// remove a feed, so a rule keeps the prices it was made with whatever happens to the owner's key.
+/// remove a feed, so a rule keeps the prices it was made with whatever happens to the owner's key. The owner can stop runs
+/// (`stop`), for a mistake nobody knows of yet. It cannot change a rule, move money, or keep an owner from taking theirs out.
 interface IPrices {
     /// @notice Thrown when someone other than the owner (or the pending owner) calls an owner function
     error NotOwner();
@@ -25,6 +26,8 @@ interface IPrices {
     event Listed(address indexed token, address aggregator, uint32 maxAge, bool stable);
     /// @notice Emitted when the owner changes (and once at deployment)
     event OwnerChanged(address indexed owner);
+    /// @notice Emitted when runs are stopped until a time, or go on (`until` in the past)
+    event RunsStopped(uint40 until, bool exitsToo);
 
     /// @notice What a run does, as far as its gas is concerned
     enum Run {
@@ -33,7 +36,8 @@ interface IPrices {
         Reinvest,
         Move, // to the rule's other leg
         Follow, // into a new position around the price
-        Member // one exit of a group
+        Member, // one exit of a group
+        Wait // to plain tokens (coming back from them is a Move)
     }
 
     /// @notice How far (in ticks, ~0.01% each) a pool may be from Chainlink for a rule to act on it
@@ -54,7 +58,7 @@ interface IPrices {
     /// @notice On an OP Stack chain, its L1 fee oracle (0 = not one)
     function l1Fee() external view returns (address);
 
-    /// @notice Who can list tokens (and allow hooks in the RuleBook)
+    /// @notice Who can list tokens and stop runs (and allow hooks in the RuleBook)
     function owner() external view returns (address);
 
     /// @notice Who `acceptOwnership` would make the owner
@@ -73,6 +77,22 @@ interface IPrices {
     /// @param maxAge the oldest answer, in seconds, that still counts as a price
     /// @param stable whether it is a dollar stablecoin (two of them use the narrower band)
     function list(address token, address aggregator, uint32 maxAge, bool stable) external;
+
+    /// @notice Stop runs, and new rules, until a time. Owner only. Nothing else is held back: owners can still end a rule,
+    /// take out at Uniswap, and cash out what waits for them. It ends by itself.
+    /// @param until the time, in unix seconds (0 = go on now)
+    /// @param exits also the runs that only take out; without it, only those that put money in or move it wait
+    function stop(uint40 until, bool exits) external;
+
+    /// @notice When the last stop ends, or ended
+    function stoppedUntil() external view returns (uint40);
+
+    /// @notice Whether that stop holds exits back too
+    function exitsToo() external view returns (bool);
+
+    /// @notice Whether runs are stopped now
+    /// @param exit for a run that only takes out (and sells)
+    function stopped(bool exit) external view returns (bool);
 
     /// @notice Name the next owner, who must accept. Owner only.
     function transferOwnership(address to) external;

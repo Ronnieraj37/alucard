@@ -165,8 +165,12 @@ contract RuleBook is IRuleBook {
     function _met(Look memory look, uint8 mode) internal view returns (bool) {
         Ctx memory ctx = _ctx(look, mode);
         // a side that can run again (moves always can), or that puts the money back in: someone pushing the pool back and
-        // forth would wear the owner down run by run, so Chainlink must agree. An exit that runs once does not wait for it.
-        if (mode == MODE_POOL && (ctx.side.repeat || ctx.side.actions & OrderState.ACT_ADD != 0)) ctx.mode = MODE_ALL;
+        // forth would wear the owner down run by run, so Chainlink must agree; and at the end of a hold, which a push could
+        // otherwise complete. An exit that runs once, at once, does not wait for it.
+        if (
+            mode == MODE_POOL
+                && (ctx.side.repeat || ctx.side.holdMinutes != 0 || ctx.side.actions & OrderState.ACT_ADD != 0)
+        ) ctx.mode = MODE_ALL;
         bool a = _cond(ctx, ctx.side.checker, ctx.side.value, ctx.side.checkPool);
         if (ctx.side.combine == OrderState.COMBINE_AND) {
             return a && _cond(ctx, ctx.side.checker2, ctx.side.value2, ctx.side.checkPool2);
@@ -243,7 +247,9 @@ contract RuleBook is IRuleBook {
         word = look.isUpper ? look.upper : look.lower;
         OrderState.Side memory side = OrderState.decodeSide(word);
         if (side.checker == OrderState.CHECK_OFF) return (word, armed, false);
-        (bool trails, bool ok, int24 t,,) = _trail(look.pool, side, look.isUpper);
+        (bool trails, bool ok, int24 t, bool linked, int24 link) = _trail(look.pool, side, look.isUpper);
+        // a side that only takes out runs by Chainlink's price while the pool is away from it, so it remembers that too
+        if (!ok && linked && side.onlyTakesOut()) (ok, t) = (true, link);
         if (trails && ok && (look.isUpper ? t < side.best : t > side.best)) {
             side.best = t;
             word = OrderState.encodeSide(side);

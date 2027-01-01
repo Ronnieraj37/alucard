@@ -20,7 +20,7 @@ import { useTx } from "@/lib/tx";
 import { FEE_TEXT, KEEPER_LOOKS } from "@/lib/facts";
 import { useReturning } from "@/lib/returning";
 
-const pilotCall = (functionName: string, args: readonly unknown[]) => ({ to: CORE.autopilot, data: encodeFunctionData({ abi: autopilotAbi as Abi, functionName, args }), value: 0n });
+const callOn = (to: `0x${string}`) => (functionName: string, args: readonly unknown[]) => ({ to, data: encodeFunctionData({ abi: autopilotAbi as Abi, functionName, args }), value: 0n });
 
 export default function PositionDetail({ id }: { id: bigint }) {
   const router = useRouter();
@@ -50,6 +50,8 @@ export default function PositionDetail({ id }: { id: bigint }) {
   const rangeLabel = full ? "Full range" : `${fmt(lo)} – ${fmt(hi)} ${p.pool.quote.symbol}`;
   const mine = !!address && address.toLowerCase() === p.owner.toLowerCase();
   const small = p.usd !== null && p.usd < MIN_POSITION_USD;
+  const pilotCall = callOn(p.pilot);
+  const older = !!r && p.pilot.toLowerCase() !== CORE.autopilot.toLowerCase();
 
   /** All of them in one confirmation where the wallet can, one after the other otherwise. */
   const sendAll = async (label: string, steps: Step[]) => {
@@ -62,7 +64,7 @@ export default function PositionDetail({ id }: { id: bigint }) {
     }, done);
   const run = (lane: LaneId) => act("Run this step", { label: "", call: pilotCall("run", [p.id, liveSide({ ...r!, pool: p.pool }, lane), address]) }, "Done");
   const poke = (lane: LaneId) => act("Update", { label: "", call: pilotCall("poke", [p.id, liveSide({ ...r!, pool: p.pool }, lane)]) }, "Updated");
-  const end = () => act("Take the plan off", { label: "", call: endCall(p.id) }, "Plan removed. The position is as it was.");
+  const end = () => act("Take the plan off", { label: "", call: endCall(p.id, r?.parkId) }, "Plan removed. The position is as it was.");
   const save = (rules: Rules, adv: Advanced) =>
     tx.run(async () => {
       // a second position that still fits is used again
@@ -137,6 +139,17 @@ export default function PositionDetail({ id }: { id: bigint }) {
       {r?.broken && (
         <div className="flex items-start gap-2 rounded-[12px] bg-[var(--amber-lt)] px-4 py-3 text-[13px] text-[var(--amber)]" role="status">
           <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" /> {r.broken}
+        </div>
+      )}
+
+      {older && (
+        <div className="flex flex-wrap items-center gap-3 rounded-[12px] bg-[var(--amber-lt)] px-4 py-3 text-[13px] text-[var(--amber)]" role="status">
+          <span className="flex-1 basis-[260px]">This plan is on an older version of our contracts. {away ? "Once its money is back, you can move it to the new one." : "Move it to the new one: the same plan, and your position stays as it is."}</span>
+          {mine && !away && (
+            <button className="btn btn-dark !py-1.5" disabled={tx.state.busy} onClick={() => save(r.rules, r.advanced)}>
+              Move the plan
+            </button>
+          )}
         </div>
       )}
 

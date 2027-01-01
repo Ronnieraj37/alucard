@@ -9,9 +9,9 @@ import { CHAIN_ID, rpcUrl } from "./chain";
 import { errorName } from "./errors";
 import { autopilotAbi, pricesAbi, ruleBookAbi } from "./generated/abis";
 import { getLogsSince } from "./logs";
-import { CORE, type Pool, TOKENS, type Token, ZERO, amountsFor, makePool, poolByIndex, priceAtTick, rememberPool, sqrtFromX96, tokenByAddress } from "./pools";
+import { CORE, PREVIOUS, type Pool, TOKENS, type Token, ZERO, amountsFor, makePool, poolByIndex, priceAtTick, rememberPool, sqrtFromX96, tokenByAddress } from "./pools";
 import { type Advanced, type ChainPlan, type Lane, type LaneId, type Rules, daysLeft, decodeStrategy, legPools, markBackIn, slotsOf, withCondition } from "./rules";
-import { CHECK, LEG, decodeSide } from "./side";
+import { CHECK, LEG, decodeSide, encodeSide } from "./side";
 import { HUMAN_ERRORS } from "./human";
 
 /** Where a rule's money is now: in its position, waiting as plain tokens, or in the rule's second position. */
@@ -50,12 +50,16 @@ export type Position = {
   usd: number | null;
   feesUsd: number | null;
   subscriber: `0x${string}`;
+  /** The Autopilot its plan is on: the current one, or an earlier one of ours it can be moved from. */
+  pilot: `0x${string}`;
   rule: RuleInfo | null;
 };
 /** A position whose pool we cannot put a rule on (a token without a Chainlink price on our list, or a hook). */
 export type Other = { id: bigint; why: string };
 
-const pilot = { address: CORE.autopilot, abi: autopilotAbi } as const;
+const pilotAt = (address: `0x${string}`) => ({ address, abi: autopilotAbi }) as const;
+type Pilot = ReturnType<typeof pilotAt>;
+const pilot = pilotAt(CORE.autopilot);
 const book = { address: CORE.ruleBook, abi: ruleBookAbi } as const;
 const posm = { address: CORE.positionManager, abi: positionManagerAbi } as const;
 
@@ -142,20 +146,21 @@ export async function loadPosition(client: PublicClient, id: bigint, mustBe?: `0
     throw e;
   });
   if (!owner || (mustBe && owner.toLowerCase() !== mustBe.toLowerCase())) return null;
-  const [[key, info], liq, subscriber, r, plan] = await Promise.all([
+  const [[key, info], liq, subscriber] = await Promise.all([
     client.readContract({ ...posm, functionName: "getPoolAndPositionInfo", args: [id] }),
     client.readContract({ ...posm, functionName: "getPositionLiquidity", args: [id] }),
     client.readContract({ ...posm, functionName: "subscriber", args: [id] }),
-    client.readContract({ ...pilot, functionName: "ruleOf", args: [id] }),
-    client.readContract({ ...pilot, functionName: "planOf", args: [id] }),
   ]);
+  const older = PREVIOUS.includes(subscriber.toLowerCase());
+  const at = older ? pilotAt(subscriber) : pilot;
+  const [r, plan] = await (older ? olderRule(client, at, id) : ruleAt(client, at, id));
   const hasRule = r.owner !== ZERO;
   if (liq === 0n && !hasRule) return null; // emptied
   const pool = await poolOf(client, key);
   if (typeof pool === "string") return { id, why: pool };
   const [tickLower, tickUpper] = [s24(info >> 8n), s24(info >> 32n)];
   const home = await stateOf(client, pool);
-  const base = { id, owner, pool, tickLower, tickUpper, tick: home.tick, subscriber };
+  const base = { id, owner, pool, tickLower, tickUpper, tick: home.tick, subscriber, pilot: at.address };
 
   let [live, amounts, liveRange, liveId] = [pool, amountsFor(home.sp, tickLower, tickUpper, Number(liq)), [tickLower, tickUpper] as [number, number] | null, id];
   let rule: RuleInfo | null = null;
@@ -176,7 +181,7 @@ export async function loadPosition(client: PublicClient, id: bigint, mustBe?: `0
       liveTick = st.tick;
       amounts = amountsFor(st.sp, liveRange[0], liveRange[1], Number(pliq));
     }
-    rule = await ruleInfo(client, id, pool, live, [tickLower, tickUpper], r, plan, status, liveRange, liveTick);
+    rule = await ruleInfo(client, at, id, pool, live, [tickLower, tickUpper], r, plan, status, liveRange, liveTick);
   }
   const value = await usd(client, [[live.token0, amounts[0]], [live.token1, amounts[1]]]);
   const bps =
@@ -196,6 +201,26 @@ export async function loadPosition(client: PublicClient, id: bigint, mustBe?: `0
   };
 }
 
+const ruleAt = (client: PublicClient, pilot: Pilot, id: bigint): Promise<[ChainRule, ChainLegs]> =>
+  Promise.all([client.readContract({ ...pilot, functionName: "ruleOf", args: [id] }), client.readContract({ ...pilot, functionName: "planOf", args: [id] })]);
+
+/** A rule on an earlier Autopilot, with its pools by their numbers here: each version numbers them in its own table. */
+async function olderRule(client: PublicClient, pilot: Pilot, id: bigint): Promise<[ChainRule, ChainLegs]> {
+  const [[r, plan], table] = await Promise.all([ruleAt(client, pilot, id), client.readContract({ ...pilot, functionName: "book" })]);
+  const here = async (index: number): Promise<number> => {
+    if (!index) return 0;
+    const p = await poolOf(client, await client.readContract({ address: table, abi: ruleBookAbi, functionName: "poolKeyAt", args: [index] }));
+    if (typeof p === "string") throw new Error(p);
+    return p.index;
+  };
+  const word = async (w: bigint) => {
+    const s = decodeSide(w);
+    return encodeSide({ ...s, checkPool: await here(s.checkPool), checkPool2: await here(s.checkPool2) });
+  };
+  const [pool, lower, upper, otherPool, otherLower, otherUpper] = await Promise.all([here(r.pool), word(r.lower), word(r.upper), here(plan.otherPool), word(plan.otherLower), word(plan.otherUpper)]);
+  return [{ ...r, pool, lower, upper }, { ...plan, otherPool, otherLower, otherUpper }];
+}
+
 async function poolOfIndex(client: PublicClient, index: number): Promise<Pool | null> {
   const known = poolByIndex(index);
   if (known) return known;
@@ -204,9 +229,9 @@ async function poolOfIndex(client: PublicClient, index: number): Promise<Pool | 
 }
 
 type ChainRule = { owner: string; pool: number; slippage: number; expiry: number; lower: bigint; upper: bigint; condition: string; maxCostCents: number; legs: number };
-type ChainLegs = { parkId: bigint; otherLower: bigint; otherUpper: bigint; otherPool: number; away: boolean };
+type ChainLegs = { held0: bigint; held1: bigint; parkId: bigint; otherLower: bigint; otherUpper: bigint; otherPool: number; away: boolean };
 
-async function ruleInfo(client: PublicClient, id: bigint, pool: Pool, live: Pool, range: [number, number], r: ChainRule, plan: ChainLegs, status: Status, liveRange: [number, number] | null, liveTick: number): Promise<RuleInfo> {
+async function ruleInfo(client: PublicClient, pilot: Pilot, id: bigint, pool: Pool, live: Pool, range: [number, number], r: ChainRule, plan: ChainLegs, status: Status, liveRange: [number, number] | null, liveTick: number): Promise<RuleInfo> {
   // the editor's decoder reads a plan as two legs: the position itself, and waiting or a range in another pool
   const homeLeg = { poolIndex: pool.index, kind: LEG.RANGE, a: range[0], b: range[1] };
   let chainPlan: ChainPlan | undefined;
@@ -232,7 +257,7 @@ async function ruleInfo(client: PublicClient, id: bigint, pool: Pool, live: Pool
   const block = async (lane: LaneId): Promise<string | null> => {
     if (whys[lane] !== null) return null;
     return client
-      .simulateContract({ ...pilot, functionName: "run", args: [id, liveSide(info, lane), CORE.autopilot], account: r.owner as `0x${string}` })
+      .simulateContract({ ...pilot, functionName: "run", args: [id, liveSide(info, lane), pilot.address], account: r.owner as `0x${string}` })
       .then(() => null)
       // a step is "ready" only when its run would go through: any other answer says why not, or that it could not be checked
       .catch((e) => {
@@ -314,6 +339,13 @@ export async function loadPortfolio(client: PublicClient, owner: `0x${string}`):
 export function usePortfolio(owner?: `0x${string}`) {
   const client = usePublicClient({ chainId: CHAIN_ID });
   return useQuery({ queryKey: ["portfolio", owner], enabled: !!owner && !!client, queryFn: () => loadPortfolio(client as PublicClient, owner!), refetchInterval: 60_000 });
+}
+
+/** Whether new plans and runs are stopped now, and exits with them (Prices.stop: for a mistake found in the contracts). */
+export function useStopped() {
+  const client = usePublicClient({ chainId: CHAIN_ID });
+  const ask = (exit: boolean) => client!.readContract({ address: CORE.prices, abi: pricesAbi, functionName: "stopped", args: [exit] });
+  return useQuery({ queryKey: ["stopped"], enabled: !!client, queryFn: () => Promise.all([ask(false), ask(true)]), refetchInterval: 60_000 }).data;
 }
 
 export function usePosition(id: bigint) {

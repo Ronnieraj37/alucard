@@ -73,12 +73,10 @@ contract DeployV2 is Script {
         _pool("WBTC_USDC_3000", wbtc, usdc, 3000, 60, 5_000_000);
         _pool("WETH_WBTC_3000", weth, wbtc, 3000, 60, 2_000_000);
         _pool("USDC_USDT_100", usdc, usdt, 100, 1, 5_000_000);
-        // native ETH, as most real pools have: it takes real testnet ETH, so its size is chosen (ETH_POOL_USD per side)
+        // native ETH: real testnet ETH, which anyone can take out with free test tokens, so only rehearsals on a fork open
+        // it (ETH_POOL_USD per side). A pool can be registered later too, by anyone
         uint256 ethUsd = vm.envOr("ETH_POOL_USD", uint256(0));
-        // one that exists already is registered as it is
-        (uint160 p,,,) =
-            pm.getSlot0(PoolKey(Currency.wrap(address(0)), Currency.wrap(usdc), 500, 10, IHooks(address(0))).toId());
-        if (ethUsd > 0 || p != 0) _pool("ETH_USDC_500", address(0), usdc, 500, 10, ethUsd);
+        if (ethUsd > 0) _pool("ETH_USDC_500", address(0), usdc, 500, 10, ethUsd);
         vm.stopBroadcast();
 
         string memory j = vm.serializeAddress("v2", "prices", address(prices));
@@ -97,7 +95,7 @@ contract DeployV2 is Script {
     }
 
     /// @dev Open a pool at Chainlink's price with full-range liquidity worth `usd` per side (the deployer mints the
-    /// test tokens), unless it exists already.
+    /// test tokens), unless it has liquidity already.
     function _pool(string memory name, address a, address b, uint24 fee, int24 spacing, uint256 usd) internal {
         (address t0, address t1) = a < b ? (a, b) : (b, a);
         PoolKey memory key = PoolKey(Currency.wrap(t0), Currency.wrap(t1), fee, spacing, IHooks(address(0)));
@@ -107,8 +105,9 @@ contract DeployV2 is Script {
             require(ok, "no Chainlink price");
             p = TickMath.getSqrtPriceAtTick(tick);
             pm.initialize(key, p);
-            _fill(key, p, _units(t0, usd), _units(t1, usd));
         }
+        // an emptied pool keeps its last price: filled at that one, and the bot then trades it back to Chainlink's
+        if (pm.getLiquidity(key.toId()) == 0) _fill(key, p, _units(t0, usd), _units(t1, usd));
         uint24 index = book.registerPool(key);
         vm.serializeAddress(name, "currency0", t0);
         vm.serializeAddress(name, "currency1", t1);

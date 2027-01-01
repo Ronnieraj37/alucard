@@ -9,7 +9,8 @@ import { type Step, attachCalls, beforeOpen, closeCall, endCall, openCalls, remi
 import { CHAIN, CHAIN_ID } from "../../lib/chain";
 import { autopilotAbi, mockAggregatorAbi, pricesAbi, testTokenAbi } from "../../lib/generated/abis";
 import { planMix, poolState } from "../../lib/mix";
-import { maxUsable, minUsable, CORE, POOLS, type Pool, type Token, ZERO, priceAtTick, rangeAround, toRaw } from "../../lib/pools";
+import { loadPosition } from "../../lib/positions";
+import { maxUsable, minUsable, CORE, POOLS, PREVIOUS, type Pool, type Token, ZERO, priceAtTick, rangeAround, toRaw } from "../../lib/pools";
 import { quotes, routeLabel, swapCall } from "../../lib/quote";
 import { type Advanced, DEFAULT_ADVANCED, type Rules, TEMPLATES, allErrors, emptyLane, validate } from "../../lib/rules";
 import { arbitrage } from "./arb";
@@ -108,12 +109,48 @@ const usdc = WETH_USDC.quote;
 const eth = await mockFeed(weth);
 const market = async (pct: number) => {
   await eth.set((eth.start * BigInt(Math.round((100 + pct) * 100))) / 10_000n);
-  await arbitrage(bots, 5, quiet);
+  await arbitrage(bots, 5, quiet, true);
 };
 await market(0);
 const tickOf = async (p: Pool) => (await poolState(client, p)).tick;
 const around = async (p: Pool, pct: number) => rangeAround(p, await tickOf(p), pct);
 const T = async (id: string, p: Pool, range: [number, number]) => TEMPLATES.find((t) => t.id === id)!.build(p, priceAtTick(p, await tickOf(p)), range)!;
+
+// plans on our earlier Autopilots move here, by the app's own button: the same plan, one transaction
+for (const old of PREVIOUS as `0x${string}`[]) {
+  console.log(`\nplans on the older version ${old.slice(0, 8)}…`);
+  const before = { address: old, abi: autopilotAbi } as const;
+  for (const id of await client.readContract({ ...before, functionName: "ids", args: [0n, 20n] })) {
+    const p = await loadPosition(client, id);
+    if (!p || !("pool" in p) || !p.rule) {
+      check(false, `#${id} could not be read`);
+      continue;
+    }
+    if (p.rule.status !== "home" || p.rule.broken) {
+      console.log(`       #${id}: ${p.rule.broken ?? "its money is away"}`);
+      continue;
+    }
+    await rpc("anvil_impersonateAccount", [p.owner]);
+    await rpc("anvil_setBalance", [p.owner, `0x${parseEther("10").toString(16)}`]);
+    const wallet = createWalletClient({ account: p.owner, chain: CHAIN, transport: http(RPC) });
+    const input = { id, pool: p.pool, range: [p.tickLower, p.tickUpper] as [number, number], rules: p.rule.rules, adv: p.rule.advanced, owner: p.owner, chainId: CHAIN_ID, subscriber: p.subscriber, parkId: p.rule.parkId || undefined };
+    try {
+      const steps = await attachCalls(client, input, await deadline(), () => Promise.reject(new Error("nothing to sign")));
+      for (const s of steps) await client.waitForTransactionReceipt({ hash: await wallet.sendTransaction({ to: s.call.to, data: s.call.data, value: s.call.value }) });
+      const now = await loadPosition(client, id);
+      const same = !!now && "pool" in now && JSON.stringify(now.rule?.rules) === JSON.stringify(p.rule.rules);
+      const gone = (await client.readContract({ ...before, functionName: "ruleOf", args: [id] })).owner === ZERO;
+      check(same && gone && (await rule(id)).owner === p.owner, `#${id} moved with the same plan (${steps.length} transaction${steps.length > 1 ? "s" : ""})`);
+      // off again, so that the counts below are only of what this script opens; and nothing of ours may touch it then
+      const off = endCall(id, p.rule.parkId);
+      await client.waitForTransactionReceipt({ hash: await wallet.sendTransaction({ to: off.to, data: off.data }) });
+      const approved = await client.readContract({ ...posm, functionName: "getApproved", args: [id] });
+      check((await rule(id)).owner === ZERO && approved === ZERO, `#${id}: taken off, and the approval with it`);
+    } catch (e) {
+      check(false, `#${id}: ${reason(e)}`);
+    }
+  }
+}
 
 console.log("\nswaps");
 {
@@ -261,7 +298,7 @@ await market(-9);
   // selling this much moves the pool: the last ones wait for arbitrage rather than sell under their limit
   check(r.waits.every((w) => w.includes("SlippageLimit")), `${first} of ${r.due} ran at once, ${r.waits.length} wait for a fair price`);
   for (let i = 0; i < 3 && r.ran < 10; i++) {
-    await arbitrage(bots, 5, quiet);
+    await arbitrage(bots, 5, quiet, true);
     const n = await keep(bots, quiet);
     r.ran += n.ran;
     r.waits = n.waits;
@@ -302,7 +339,7 @@ console.log("\nsomeone pushes the pool; Chainlink has not moved");
   const tick = await tickOf(WETH_USDC);
   const k = await keep(bots, quiet);
   check((tick < r[0] || tick > r[1]) && k.ran === 0 && (await liquidity(s.id)) > 0n, "the pool is outside the range, and the stop-loss does not fire");
-  await arbitrage(bots, 5, quiet);
+  await arbitrage(bots, 5, quiet, true);
 }
 
 console.log("\nclosing");

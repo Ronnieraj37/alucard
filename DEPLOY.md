@@ -62,8 +62,8 @@ On Render, `render.yaml` does the same as a background worker: New > Blueprint, 
 secrets.
 
 - **The key**: a new account with a little ETH and nothing else. The bot has no special rights, so a stolen key costs only
-  that ETH. Do not use the deployer's key or the owner of the price list. For arbitrage on a testnet the account also
-  needs test tokens (the faucet).
+  that ETH. Do not use the deployer's key or the owner of the price list. The arbitrage on a testnet uses
+  test tokens only, which the bot mints; it never sells ETH.
 - **RPC_URL**: a server-side key, not the one in the browser.
 - **Is it alive?** `GET /` on port 8790 answers 200 while rounds succeed and 503 when none has for two minutes. Point an
   uptime monitor at it.
@@ -123,12 +123,19 @@ faucet are reused.
    `--resume`. `-g 900` is needed: Sepolia has the Glamsterdam upgrade, where creating a contract costs about 7 times the
    gas Foundry estimates. Unused gas is not charged. Then check that `storageGas()` on `Prices` is about 88,000 on Sepolia
    (0 on a chain without the upgrade). If it is 0 there, call `measureStorage()` once: anyone can, and it only goes up.
-3. `cd frontend && npm run sync`, commit `deployments/`, `frontend/lib/generated/` and `frontend/api/_data/deployment.json`,
+3. Add the Autopilot it replaces to `deployments/previous.json`: the app then offers to move the plans that are on it.
+   `cd frontend && npm run sync`, commit `deployments/`, `frontend/lib/generated/` and `frontend/api/_data/deployment.json`,
    push. After a rehearsal, run `npm run sync` too: the rehearsal leaves the app pointing at the fork.
 4. Start the bot (section 2).
 
 Who can do what afterwards: the owner of `Prices` can list a token that is not listed yet. Nobody can change or remove a
-listed price, pause the Autopilot, or touch a position. On a mainnet, make that owner a multisig.
+listed price, or touch a position. The owner can also stop runs in an emergency:
+
+```bash
+cast send <Prices> "stop(uint40,bool)" $(( $(date +%s) + 604800 )) false --rpc-url "$SEPOLIA_RPC" --private-key "$PRIVATE_KEY"   # a week, exits go on; "true": exits too; until 0: go on
+```
+
+On a mainnet, make that owner a multisig.
 
 ### Base (mainnet, after the audit)
 

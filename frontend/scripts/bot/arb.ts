@@ -1,5 +1,8 @@
 // Testnets only: trades each pool back to its Chainlink price, as arbitrageurs do on mainnet. Rules act only while a pool
 // is near Chainlink, so without this nothing would ever run on a testnet.
+//
+// It trades test tokens only, and never sells ETH (sellEth is for rehearsals on a fork): anyone can mint test tokens, sell
+// them into a pool for its ETH, and let us put ETH back. That took 7.4 testnet ETH from us on 26 and 27 December 2026.
 import { encodeFunctionData, erc20Abi, maxUint256 } from "viem";
 import { pricesAbi, ruleBookAbi, testTokenAbi } from "../../lib/generated/abis";
 import { CORE as core, POOLS, type Pool, sqrtFromX96 } from "../../lib/pools";
@@ -9,8 +12,9 @@ import { type Env, reason, sleep } from "./env";
 const approved = new Set<string>();
 
 const skipped = new Set<string>(); // said once, not every round
+const left = new Set<string>();
 
-export async function arbitrage(e: Env, within = 5, log: (l: string) => void = console.log): Promise<number> {
+export async function arbitrage(e: Env, within = 5, log: (l: string) => void = console.log, sellEth = false): Promise<number> {
   if (!e.testnet) throw new Error("the arbitrage bot is for testnets: on mainnet others do this");
   const { client, wallet, account } = e;
   if (!wallet || !account) return 0;
@@ -48,8 +52,12 @@ export async function arbitrage(e: Env, within = 5, log: (l: string) => void = c
         let amountIn = BigInt(Math.max(1, Math.ceil(raw / (1 - p.key.fee / 1e6)))); // gross of the pool's fee
         const [tokenIn, tokenOut] = down ? [p.token0, p.token1] : [p.token1, p.token0];
         if (tokenIn.native) {
-          // testnet ETH cannot be minted: use at most half of what the bot has, the rest pays for gas
-          const has = (await client.getBalance({ address: account.address })) / 2n;
+          if (!sellEth) {
+            if (!left.has(p.name)) log(`${p.name}: its price is off, but setting it right takes ETH: left as it is`);
+            left.add(p.name);
+            break;
+          }
+          const has = (await client.getBalance({ address: account.address })) / 2n; // the rest pays for gas
           if (amountIn > has) amountIn = has;
         } else {
           const a = tokenIn.address;
