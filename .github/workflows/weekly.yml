@@ -1,0 +1,29 @@
+# The slow contract tests: 25 times more random actions, and real pools on a copy of Base. Run it by hand before a deployment.
+name: weekly
+
+on:
+  schedule:
+    - cron: "43 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  long:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: v1.7.1
+      - run: forge test --match-path 'test/{invariant,libraries}/*'
+        env:
+          FOUNDRY_PROFILE: deep
+      - run: forge test --match-contract AutopilotOnBase -vv
+        env:
+          BASE_RPC: https://base-rpc.publicnode.com

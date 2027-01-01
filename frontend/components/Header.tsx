@@ -6,6 +6,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import { APP_NAME } from "@/lib/brand";
 import { Mark } from "@/components/Mark";
 import { useMenu } from "@/components/ui";
+import { useConnected } from "@/components/WalletCheck";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useAccount, useDisconnect, useSwitchChain } from "wagmi";
@@ -18,6 +19,7 @@ const NAV = [
   { href: "/docs", label: "Docs" },
 ];
 
+/** The same bar on every page, in three fixed columns: nothing in it moves when a page or the wallet changes. */
 export default function Header() {
   const path = usePathname();
   const { address, chainId, isConnected } = useAccount();
@@ -25,71 +27,65 @@ export default function Header() {
   const { disconnect } = useDisconnect();
   const { switchChain } = useSwitchChain();
   const tx = useTx();
-  // the network and the wallet are only known in the browser
-  const [mounted, setMounted] = useState(false);
-  useEffect(() => setMounted(true), []);
-  // the app follows the wallet onto any network we are deployed on; anywhere else, it asks to switch
+  // the wallet is only known in the browser
+  const mine = useConnected();
+  // the app follows the wallet onto any network we are deployed on; on the pages that send transactions it asks to switch
   const walletSupported = !!chainId && SUPPORTED.includes(chainId as ChainId);
-  const wrongChain = isConnected && !walletSupported;
+  const wrongChain = !!mine && !walletSupported && /^\/(pool|keeper)/.test(path);
   useEffect(() => {
     if (isConnected && walletSupported && chainId !== CHAIN_ID) setChain(chainId as ChainId);
   }, [isConnected, walletSupported, chainId]);
 
-  // the landing page has its own navigation
-  if (path === "/") return null;
-
   return (
-    <header className="sticky top-0 z-30 px-2 pt-2 sm:px-3 sm:pt-3">
-      <div className="mx-auto flex h-14 max-w-[1200px] items-center gap-1 rounded-full border border-white/10 bg-[rgba(8,10,32,0.78)] pl-2.5 pr-1.5 sm:pl-4 sm:pr-2 shadow-[0_20px_50px_-30px_rgba(0,0,0,0.9)] backdrop-blur-md sm:gap-5">
-        <Link href="/" className="flex shrink-0 items-center gap-2.5" aria-label="Alucard home">
+    <header className={`${path === "/" ? "fixed" : "sticky"} inset-x-0 top-0 z-40 px-2 pt-2 sm:px-3 sm:pt-3`}>
+      <div className="mx-auto grid h-14 max-w-[1200px] grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-1 rounded-full border border-white/10 bg-[rgba(8,10,32,0.94)] pl-3 pr-1.5 shadow-[0_20px_50px_-30px_rgba(0,0,0,0.9)] sm:pl-4 sm:pr-2">
+        <Link href="/" className="flex items-center gap-2.5 justify-self-start" aria-label="Alucard home">
           <Mark size={26} />
           <span className="hidden text-[15px] font-semibold tracking-tight sm:inline">{APP_NAME}</span>
         </Link>
         <nav className="flex gap-0.5">
-          {NAV.map((n) => (
-            <Link
-              key={n.href}
-              href={n.href}
-              aria-current={path.startsWith(n.href) ? "page" : undefined}
-              className={`rounded-full px-1.5 py-1.5 text-[13px] transition-colors md:px-3.5 md:py-2 md:text-sm ${path.startsWith(n.href) ? "bg-white/10 text-white" : "text-[var(--muted)] hover:bg-white/5 hover:text-white"}`}
-            >
-              {n.label}
-            </Link>
-          ))}
+          {NAV.map((n) => {
+            const on = path.startsWith(n.href);
+            return (
+              <Link
+                key={n.href}
+                // a connected wallet's own report opens at once, not through the empty box
+                href={n.href === "/wallet" && mine ? `/wallet/${mine}` : n.href}
+                aria-current={on ? "page" : undefined}
+                className={`rounded-full px-2.5 py-2 text-sm transition-colors md:px-4 ${on ? "bg-white/10 text-white" : "text-[var(--muted)] hover:bg-white/5 hover:text-white"}`}
+              >
+                {n.label}
+              </Link>
+            );
+          })}
         </nav>
-        {mounted && (
-        <div className="ml-auto flex items-center gap-1 sm:gap-2">
-          <span className="hidden lg:contents">
-            {tx.state.busy && <span className="max-w-[220px] truncate text-xs text-[var(--muted)]">{tx.state.message}</span>}
-          </span>
-          <NetworkMenu
-            onPick={(id) => {
-              if (isConnected) switchChain({ chainId: id }); // the wallet moves, then the app follows it
-              else setChain(id);
-            }}
-          />
-          {isConnected && !wrongChain && (
-            <button className="btn btn-light !rounded-full max-sm:!hidden" disabled={tx.state.busy} onClick={tx.faucet} title="Mint free test tokens: one transaction">
-              <Droplets className="h-4 w-4" /> Faucet
-            </button>
+        <div className="flex items-center gap-2 justify-self-end">
+          {SUPPORTED.length > 1 && (
+            <NetworkMenu
+              onPick={(id) => {
+                if (isConnected) switchChain({ chainId: id }); // the wallet moves, then the app follows it
+                else setChain(id);
+              }}
+            />
           )}
           {wrongChain ? (
-            <button className="btn btn-dark !rounded-full max-sm:!px-3 max-sm:!text-[13px]" onClick={() => switchChain({ chainId: CHAIN_ID })}>
-              Switch<span className="hidden sm:inline"> to {CHAINS[CHAIN_ID].short}</span>
+            <button className={WALLET_BTN} onClick={() => switchChain({ chainId: CHAIN_ID })}>
+              Switch<span className="max-sm:hidden"> to {CHAINS[CHAIN_ID].short}</span>
             </button>
-          ) : isConnected ? (
+          ) : mine ? (
             <WalletMenu address={address!} onFaucet={tx.faucet} busy={tx.state.busy} onDisconnect={() => disconnect()} />
           ) : (
-            <button className="btn btn-dark !rounded-full !py-2 max-sm:!px-3 max-sm:!text-[13px]" onClick={() => connect()}>
-              Connect
+            <button className={WALLET_BTN} onClick={() => connect()}>
+              <Wallet className="h-4 w-4 max-sm:hidden" /> Connect
             </button>
           )}
         </div>
-        )}
       </div>
     </header>
   );
 }
+/** As wide with an address in it as without one. */
+const WALLET_BTN = "btn btn-light !h-10 !rounded-full !py-0 max-sm:min-w-[84px] max-sm:!px-3 max-sm:!text-[13px] sm:min-w-[156px]";
 
 /** The connected wallet: its address, test tokens, and disconnecting (never by accident with the first tap). */
 function WalletMenu({ address, busy, onFaucet, onDisconnect }: { address: string; busy: boolean; onFaucet: () => void; onDisconnect: () => void }) {
@@ -103,8 +99,8 @@ function WalletMenu({ address, busy, onFaucet, onDisconnect }: { address: string
   );
   return (
     <div ref={ref} className="relative">
-      <button className="btn btn-light !rounded-full max-sm:!px-3" onClick={() => (setOpen((o) => !o), setCopied(false))} aria-haspopup="menu" aria-expanded={open} aria-label={`Your wallet, ${address.slice(0, 6)}…${address.slice(-4)}`}>
-        <Wallet className="h-4 w-4" />
+      <button className={WALLET_BTN} onClick={() => (setOpen((o) => !o), setCopied(false))} aria-haspopup="menu" aria-expanded={open} aria-label={`Your wallet, ${address.slice(0, 6)}…${address.slice(-4)}`}>
+        <Wallet className="h-4 w-4 max-sm:hidden" />
         <span>
           <span className="max-sm:hidden">{address.slice(0, 6)}…</span>
           {address.slice(-4)}

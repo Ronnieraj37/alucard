@@ -1,13 +1,7 @@
 // The home page's simulated position: one price, one range, and one plan. Prices are made up, and time runs fast (half an
 // hour is a second). What happens is what Autopilot does with this plan: lib/rules.ts's template "plan", at these prices.
 
-export const PARTS = [
-  { id: "leave", name: "If ETH falls" },
-  { id: "earn", name: "Move to dollars" },
-  { id: "back", name: "Come back" },
-  { id: "rise", name: "If it rises, sell some" },
-] as const;
-export type PartId = (typeof PARTS)[number]["id"];
+export type PartId = "stop" | "back" | "take";
 
 export const P_MIN = 2080;
 export const P_MAX = 2800;
@@ -40,11 +34,17 @@ export const sold = (s: Sim) => 1 - 0.75 ** s.takes;
 /** How much is not in the range: everything while it is away. */
 export const out = (s: Sim) => (s.away ? 1 : sold(s));
 
-const usd = (n: number) => `$${Math.round(n).toLocaleString("en-US")}`;
+export const usd = (n: number) => `$${Math.round(n).toLocaleString("en-US")}`;
+/** The plan, as its owner would read it. */
+export const PARTS: { id: PartId; name: string; text: string }[] = [
+  { id: "stop", name: "Stop loss", text: `Under ${usd(LEAVE)} for 30 minutes, move to USDC / USDT.` },
+  { id: "back", name: "Buy back", text: `Over ${usd(BACK)}, return to the ETH range.` },
+  { id: "take", name: "Take profit", text: `At ${usd(TAKE)}, sell 25%. Again every 5% higher.` },
+];
 /** The prices the plan waits for now. */
 export function linesOf(s: Sim): { price: number; label: string }[] {
-  if (s.away) return [{ price: BACK, label: `Back at ${usd(BACK)}` }];
-  return [{ price: LEAVE, label: `Leave at ${usd(LEAVE)}` }, ...(s.takes < TAKES && nextTake(s) <= P_MAX ? [{ price: nextTake(s), label: `Take 25% at ${usd(nextTake(s))}` }] : [])];
+  if (s.away) return [{ price: BACK, label: `Buy back ${usd(BACK)}` }];
+  return [{ price: LEAVE, label: `Stop loss ${usd(LEAVE)}` }, ...(s.takes < TAKES && nextTake(s) <= P_MAX ? [{ price: nextTake(s), label: `Take profit ${usd(nextTake(s))}` }] : [])];
 }
 
 /** Move the price and let the plan answer. Changes `s`. */
@@ -56,14 +56,14 @@ export function step(s: Sim, price: number, dt: number) {
   s.below = !s.away && price < LEAVE ? s.below + dt : 0;
   if (s.below >= HOLD) {
     s.away = true;
-    ran(s, "earn");
+    ran(s, "stop");
   } else if (s.away && price >= BACK) {
     s.away = false;
     s.trips += 1;
     ran(s, "back");
   } else if (!s.away && s.takes < TAKES && price >= nextTake(s)) {
     s.takes += 1;
-    ran(s, "rise");
+    ran(s, "take");
   }
 }
 
@@ -75,18 +75,17 @@ function ran(s: Sim, part: PartId) {
 
 /** The part of the plan that is at work now, if any. */
 export function partOf(s: Sim): PartId | null {
-  if (s.away) return "earn";
-  if (s.below > 0) return "leave";
-  return s.last && s.last.ago < 3 ? s.last.part : null;
+  if (s.away || s.below > 0) return "stop";
+  return s.last && s.last.ago < 4 ? s.last.part : null;
 }
 
 /** What is going on, in one line. */
 export function say(s: Sim): string {
-  if (s.away) return "Out of ETH. Earning in dollars until it is back.";
-  if (s.below > 0) return "Below $2,180. Waiting 30 minutes, in case it is a short dip.";
+  if (s.away) return "Out of ETH, earning in dollars.";
+  if (s.below > 0) return "Waiting 30 minutes, in case it is a short dip.";
   const now = partOf(s);
   if (now === "back") return "Back in range. It sold low and bought higher: the cost of protection.";
-  if (now === "rise") return "25% sold, and sent to the wallet.";
+  if (now === "take") return "25% sold, and sent to the wallet.";
   if (s.price < s.lo) return "Below the range, earning nothing.";
   if (s.price > s.hi) return "Above the range, earning nothing.";
   return "In range, earning fees.";
@@ -98,7 +97,7 @@ const PATH: [number, number][] = [
 ];
 export const PATH_LENGTH = PATH[PATH.length - 1][0];
 /** Where each part begins in it. */
-export const PART_AT: Record<PartId, number> = { leave: 3.2, earn: 5.2, back: 10.2, rise: 15.4 };
+export const PART_AT: Record<PartId, number> = { stop: 3.2, back: 10.2, take: 15.4 };
 export function pathAt(t: number): number {
   let i = 0;
   while (i < PATH.length - 2 && t > PATH[i + 1][0]) i++;

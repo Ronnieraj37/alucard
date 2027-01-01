@@ -1,6 +1,7 @@
 "use client";
 
 // The box to check a wallet, on the app pages: paste an address or an ENS name, or use the wallet that is connected.
+import { useAppKit } from "@reown/appkit/react";
 import { ArrowRight, Loader2, Wallet } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useTransition } from "react";
@@ -22,51 +23,73 @@ export function useConnected() {
   return mounted ? address : undefined;
 }
 
-export default function WalletCheck({ current }: { current?: string }) {
+export const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
+
+/** One box, one button: it checks what was pasted, else the connected wallet, else it connects one and goes on. */
+export function useWalletBox(current?: string) {
   const router = useRouter();
   const mine = useConnected();
+  const { open: connect } = useAppKit();
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [asked, setAsked] = useState(false); // a wallet was asked for here: its report opens once it is connected
   const [opening, start] = useTransition(); // until the report's page is there
-  const open = (t: string) => start(() => router.push(walletPath(t)));
-  const go = (e: React.FormEvent) => {
-    e.preventDefault();
-    const t = text.trim();
-    if (!looksLikeWallet(t)) return setError("Paste a wallet address (0x…), an ENS name or a Uniswap position link.");
-    setText("");
-    open(t);
-  };
   const isMine = !!mine && current?.toLowerCase() === mine.toLowerCase();
+  const go = (t: string) => start(() => router.push(walletPath(t)));
+  useEffect(() => {
+    if (!asked || !mine) return;
+    setAsked(false);
+    start(() => router.push(`/wallet/${mine}`));
+  }, [asked, mine, router]);
+  return {
+    mine,
+    error,
+    opening,
+    /** Nothing was pasted and no wallet is connected: the button connects one. */
+    connects: !text.trim() && !mine,
+    /** Nothing was pasted, and the connected wallet is not the one on the page: the button opens its report. */
+    opensMine: !text.trim() && !!mine && !isMine,
+    input: {
+      name: "w",
+      value: text,
+      onChange: (e: React.ChangeEvent<HTMLInputElement>) => {
+        setText(e.target.value);
+        setError(null);
+      },
+      autoComplete: "off",
+      spellCheck: false,
+      "aria-invalid": !!error,
+    },
+    submit: (e: React.FormEvent) => {
+      e.preventDefault();
+      const t = text.trim();
+      if (!t && !mine) {
+        setAsked(true);
+        return void connect();
+      }
+      if (!t && mine && !isMine) return go(mine);
+      if (!looksLikeWallet(t)) return setError("Paste a wallet address (0x…), an ENS name or a Uniswap position link.");
+      setText("");
+      go(t);
+    },
+  };
+}
+
+export default function WalletCheck({ current }: { current?: string }) {
+  const box = useWalletBox(current);
+  const Icon = box.opening ? Loader2 : box.connects || box.opensMine ? Wallet : ArrowRight;
   return (
-    <form action="/wallet" onSubmit={go} noValidate className="flex flex-col gap-2">
+    <form action="/wallet" onSubmit={box.submit} noValidate className="flex flex-col gap-2">
       <div className="flex flex-wrap gap-2">
         <label htmlFor="check-wallet" className="sr-only">
           Wallet, ENS name or Uniswap position link
         </label>
-        <input
-          id="check-wallet"
-          name="w"
-          value={text}
-          onChange={(e) => {
-            setText(e.target.value);
-            setError(null);
-          }}
-          placeholder="Wallet, ENS name or Uniswap position link"
-          autoComplete="off"
-          spellCheck={false}
-          aria-invalid={!!error}
-          className="input min-w-0 flex-1 basis-[260px]"
-        />
-        <button type="submit" className="btn btn-dark !rounded-full" disabled={opening}>
-          Check {opening ? <Loader2 className="h-4 w-4 animate-spin" aria-label="Opening" /> : <ArrowRight className="h-4 w-4" />}
+        <input id="check-wallet" {...box.input} placeholder="Wallet, ENS name or Uniswap position link" className="input min-w-0 flex-1 basis-[260px]" />
+        <button type="submit" className="btn btn-dark min-w-[168px] !rounded-full" disabled={box.opening}>
+          {box.connects ? "Connect wallet" : box.opensMine ? "My wallet" : "Check"} <Icon className={`h-4 w-4 ${box.opening ? "animate-spin" : ""}`} aria-label={box.opening ? "Opening" : undefined} />
         </button>
-        {mine && !isMine && (
-          <button type="button" className="btn btn-light !rounded-full" disabled={opening} onClick={() => open(mine)}>
-            <Wallet className="h-4 w-4" /> My wallet
-          </button>
-        )}
       </div>
-      {error && <p className="text-[13px] text-[var(--amber)]">{error}</p>}
+      {box.error && <p className="text-[13px] text-[var(--amber)]">{box.error}</p>}
     </form>
   );
 }

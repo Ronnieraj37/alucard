@@ -1,0 +1,60 @@
+# The live site, after each deployment and once a day: every page in Chrome, one real wallet check, and whether the contracts
+# on Sepolia are the ones in src/. GitHub sends an email when it fails.
+name: live
+
+on:
+  status: # Vercel reports each deployment as a commit status
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: live
+  cancel-in-progress: true
+
+jobs:
+  site:
+    if: github.event_name != 'status' || (github.event.context == 'Vercel' && github.event.state == 'success' && contains(github.event.branches.*.name, 'main'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci --ignore-scripts
+        working-directory: frontend
+      - run: npm run test:pages
+        working-directory: frontend
+        env:
+          BASE_URL: https://www.alucard.finance
+
+  contracts:
+    if: github.event_name != 'status'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: v1.7.1
+      - run: npm ci --ignore-scripts
+        working-directory: frontend
+      - run: forge build src
+      - run: npm run check:live
+        working-directory: frontend

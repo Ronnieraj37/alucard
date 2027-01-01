@@ -13,7 +13,7 @@ export type Scene = {
   lo: number; // all in planet radii
   hi: number;
   price: number;
-  lines: [number, number]; // the rules' orbits, 0 = none
+  lines: [number, number]; // the rules' orbits, 0 = none: the one below the price (negative: the way back), and take profit
   left: number; // how much of the position is still in the ring
   fees: number;
   pulse: number; // 1 right after a run, then down to 0
@@ -32,6 +32,7 @@ uniform vec3 wallet;
 
 const vec3 ICE = vec3(0.56, 0.76, 1.0);
 const vec3 PINK = vec3(1.0, 0.42, 0.70);
+const vec3 STOP = vec3(1.0, 0.62, 0.30), BACK = vec3(0.56, 0.76, 1.0), TAKE = vec3(0.38, 0.95, 0.68); // as in landing.css
 const vec3 L = vec3(-0.62, 0.50, 0.605);
 
 // 1 below a, 0 above b (smoothstep with its edges swapped is undefined in GLSL)
@@ -89,10 +90,10 @@ vec4 ring(vec2 q, float px){
   float orbit = fall(0.2 * w, 1.7 * w, abs(r - price));
   float haze = exp(-abs(r - price) * 26.0) * 0.35;
   col += vec3(1.0, 0.94, 0.98) * (orbit * 1.1 + haze * 0.5); alpha += orbit * 0.9;
-  if (lines.x + lines.y > 0.0) {
+  if (lines.x != 0.0) {
     float dash = smoothstep(0.42, 0.5, abs(fract(a * 14.0 + time * 0.12) - 0.5) * 2.0);
-    float o = fall(0.6 * w, 2.2 * w, min(abs(r - lines.x), abs(r - lines.y))) * dash;
-    col += vec3(1.0, 0.72, 0.36) * o * 1.2; alpha += o;
+    vec2 o = vec2(fall(0.6 * w, 2.2 * w, abs(r - abs(lines.x))), fall(0.6 * w, 2.2 * w, abs(r - lines.y)) * step(0.1, lines.y)) * dash;
+    col += ((lines.x < 0.0 ? BACK : STOP) * o.x + TAKE * o.y) * 1.3; alpha += max(o.x, o.y);
   }
   // a run sends a wave through the ring
   float far = (r - mix(3.4, 1.3, pulse)) * 9.0;

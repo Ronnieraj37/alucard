@@ -68,6 +68,18 @@ cd frontend && npm install && npm run setup:api && cd ..
 forge test                                   # one test compares the contract with the app's code, so it needs the npm install
 ```
 
+What GitHub checks, and the same checks here:
+
+| When | What | Here |
+|---|---|---|
+| every push | contracts: size limit and all tests | `forge build --sizes src && forge test` |
+| every push | known kinds of contract bugs | `python3 script/slither.py` |
+| every push | types, the app's numbers against the contracts, the Python services | `cd frontend && npm run check` |
+| every push | a production build, and every page in Chrome | `cd frontend && npm run build && npm start`, then `npm run test:pages` |
+| after each deployment of the site, and daily | the live site, with one real wallet check | `BASE_URL=https://www.alucard.finance npm run test:pages` |
+| daily | the contracts on Sepolia are the ones in `src/` | `forge build src && cd frontend && npm run check:live` |
+| weekly | 25 times more random actions, and real pools on a copy of Base | see `.github/workflows/weekly.yml` |
+
 The whole product on a local copy of Sepolia:
 
 ```bash

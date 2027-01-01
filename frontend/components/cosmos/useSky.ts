@@ -2,12 +2,12 @@
 
 import { type RefObject, useCallback, useEffect, useRef, useState } from "react";
 import { createCosmos, type Scene, type View } from "./gl";
-import { PART_AT, PATH_LENGTH, P_MAX, P_MIN, type PartId, type Sim, fresh, linesOf, out, partOf, pathAt, say, simAt, sold, step } from "./sim";
+import { PART_AT, PATH_LENGTH, P_MAX, P_MIN, type PartId, type Sim, fresh, linesOf, out, partOf, pathAt, say, simAt, sold, step, usd } from "./sim";
 
 export type Act = "hero" | "plan";
-const SPRING = 6.5; // the planet needs about a second from one screen to the other
+const SPRING = 10; // the planet needs about half a second from one screen to the other
+const SPEED = 1.7; // how fast the story plays
 const IDLE = 5; // seconds after the last touch before it plays by itself again
-const usd = (n: number) => `$${Math.round(n).toLocaleString("en-US")}`;
 /** A price as a distance from the planet, in planet radii. */
 const SPAN = 1.32;
 const orbit = (price: number) => 1.5 + ((price - P_MIN) / (P_MAX - P_MIN)) * SPAN;
@@ -15,12 +15,11 @@ const orbit = (price: number) => 1.5 + ((price - P_MIN) / (P_MAX - P_MIN)) * SPA
 /** The planet beside the headline, or under the wallet box on a phone. */
 const heroPose = (w: number, h: number, copy: number): View =>
   w < 900 ? { cx: w * 0.5, cy: (copy + h) / 2, r: Math.max(24, Math.min(w * 0.17, (h - copy) * 0.27)), tilt: 0.42, roll: 0.25, dim: h - copy < 90 ? 0 : 1, veil: 0 } : { cx: w * 0.735, cy: h * 0.42, r: Math.min(w * 0.102, h * 0.19), tilt: 0.4, roll: 0.25, dim: 1, veil: 0.56 };
-/** The planet between the plan's words and its controls: it takes the room that is there, with its moon and labels. */
-function planPose(w: number, top: number, bottom: number): View {
+/** The planet beside the plan, where it was beside the headline. On a phone: between the plan's words and its parts. */
+function planPose(w: number, h: number, start: number, top: number, bottom: number): View {
   const room = bottom - top;
-  if (w < 900) return { cx: w * 0.5, cy: top + room * 0.46, r: Math.max(30, Math.min(w * 0.14, room * 0.22)), tilt: 0.42, roll: 0.2, dim: 1, veil: 0 };
-  const r = Math.min(w * 0.12, room / 3.8);
-  return { cx: w * 0.5, cy: top + room / 2 - r * 0.28, r, tilt: 0.32, roll: 0.22, dim: 1, veil: 0 };
+  if (w < 900) return { cx: w * 0.5, cy: top + room * 0.46, r: Math.max(30, Math.min(w * 0.155, room * 0.24)), tilt: 0.42, roll: 0.2, dim: 1, veil: 0 };
+  return { cx: w * 0.72, cy: start + h * 0.5, r: Math.min(w * 0.095, h * 0.2), tilt: 0.42, roll: 0.22, dim: 1, veil: 0.4 };
 }
 /** The planet's horizon under the last screen, always below its words. */
 function endPose(w: number, h: number, words: number): View {
@@ -33,7 +32,7 @@ const mix = (a: View, b: View, k: number): View => Object.fromEntries((Object.ke
 
 /** The planet, the simulated position in its ring, and the controls to play with it.
  *
- * The first screen and the plan share one pinned stage (`pin`, which holds the canvas): a little scrolling changes from
+ * The first screen and the plan share one pinned stage (`pin`, which holds the canvas): one scroll changes from
  * one to the other, and the planet travels. The canvas is part of the page, so the browser itself scrolls it away with
  * the words. The last screen has its own canvas (`horizon`): the same drawing, copied. Nothing is drawn off the screen. */
 export function useSky(canvas: RefObject<HTMLCanvasElement | null>, horizon: RefObject<HTMLCanvasElement | null>, pin: RefObject<HTMLElement | null>, demo: RefObject<HTMLElement | null>) {
@@ -81,6 +80,7 @@ export function useSky(canvas: RefObject<HTMLCanvasElement | null>, horizon: Ref
       Object.assign(horizon.current!, { width: Math.round(w * ratio), height: Math.round(endH * ratio) });
     };
     const measure = () => {
+      if (!pin.current) return; // the page is being left
       const [stage, plan, end] = [pin.current!, demo.current!, horizon.current!];
       const wrap = stage.parentElement!;
       [w, h] = [document.documentElement.clientWidth, window.innerHeight];
@@ -91,10 +91,10 @@ export function useSky(canvas: RefObject<HTMLCanvasElement | null>, horizon: Ref
       endH = end.offsetHeight;
       endAt = end.getBoundingClientRect().top + window.scrollY;
       size();
-      const [words, copy, dock] = [".lo-hero-copy", ".lo-demo-copy", ".lo-dock-wrap"].map((q) => stage.querySelector<HTMLElement>(q)!);
-      const top = pinned ? 0 : plan.offsetTop;
+      const [words, copy, dock] = [".lo-hero-copy", ".lo-demo .lo-h2", ".lo-dock"].map((q) => stage.querySelector<HTMLElement>(q)!);
+      const edge = (el: HTMLElement, side: "top" | "bottom") => el.getBoundingClientRect()[side] - stage.getBoundingClientRect().top;
       const form = end.parentElement!.querySelector("form")!.getBoundingClientRect().bottom + window.scrollY - endAt;
-      poses = { hero: heroPose(w, pinned ? tall : plan.offsetTop, words.offsetTop + words.offsetHeight), plan: planPose(w, top + copy.offsetTop + copy.offsetHeight, top + dock.offsetTop), end: endPose(w, endH, form) };
+      poses = { hero: heroPose(w, pinned ? tall : plan.offsetTop, words.offsetTop + words.offsetHeight), plan: planPose(w, h, pinned ? 0 : plan.offsetTop, edge(copy, "bottom"), edge(dock, "top")), end: endPose(w, endH, form) };
       // the ring stays faint up to where the headline ends
       const title = stage.querySelector("h1 em")?.getBoundingClientRect();
       if (title && poses.hero.veil) poses.hero.veil = title.right / w + 0.13;
@@ -104,7 +104,8 @@ export function useSky(canvas: RefObject<HTMLCanvasElement | null>, horizon: Ref
 
     const view = (k: number, dt: number): View => {
       const y = window.scrollY - from;
-      const next: Act = (pinned ? y > tall * 0.08 : y > demo.current!.offsetTop - h * 0.5) ? "plan" : "hero";
+      // soon after leaving the first screen, and until the page is back at it
+      const next: Act = (pinned ? y > travel * (now === "plan" ? 0.06 : 0.12) : y > demo.current!.offsetTop - h * 0.5) ? "plan" : "hero";
       if (next !== now) {
         setAct((now = next));
         c.hand = -99;
@@ -146,7 +147,7 @@ export function useSky(canvas: RefObject<HTMLCanvasElement | null>, horizon: Ref
       s3.price = orbit(s.price);
       s3.lo = toward(s3.lo || orbit(s.lo), orbit(s.lo), k);
       s3.hi = toward(s3.hi || orbit(s.hi), orbit(s.hi), k);
-      for (const i of [0, 1]) s3.lines[i] = lines[i] && acting ? orbit(lines[i].price) : 0;
+      for (const i of [0, 1]) s3.lines[i] = lines[i] && acting ? orbit(lines[i].price) * (s.away ? -1 : 1) : 0;
       s3.left = toward(s3.left, 1 - gone, k * 0.55);
       if (Math.abs(s3.left - 1) < 0.004) s3.left = 1;
       s3.fees = s.away ? 0 : s.fees;
@@ -164,12 +165,14 @@ export function useSky(canvas: RefObject<HTMLCanvasElement | null>, horizon: Ref
         const el = els.current[key];
         if (!el) return;
         el.style.opacity = show && acting ? "1" : "0";
-        if (show) el.style.transform = `translate3d(${Math.min(w - 64, v.cx + (cr * x - sr * y) * v.r).toFixed(1)}px, ${(v.cy - (sr * x + cr * y) * v.r).toFixed(1)}px, 0)`;
+        if (show) el.style.transform = `translate3d(${Math.min(w - (key === "wallet" ? 88 : 60), v.cx + (cr * x - sr * y) * v.r).toFixed(1)}px, ${(v.cy - (sr * x + cr * y) * v.r).toFixed(1)}px, 0)`;
       };
       const on = (radius: number, angle: number): [number, number] => [Math.cos(angle) * radius, Math.sin(angle) * radius * st];
       put("price", ...s3.moon, true);
-      put("line", ...on(s3.lines[0], -2.5), true);
-      put("line2", ...on(s3.lines[1], -2.5), !!lines[1]);
+      const front = phone ? -2.35 : -1.95; // where their names are, away from the price's
+      put("line", ...on(Math.abs(s3.lines[0]), front), true);
+      put("line2", ...on(s3.lines[1], front), !!lines[1]);
+      if (els.current.line) els.current.line.dataset.part = s.away ? "back" : "stop";
       put("wallet", s3.wallet[0] - sr * 0.32, s3.wallet[1] - cr * 0.32, gone > 0);
       const write = (key: string, t: string) => {
         const el = els.current[key];
@@ -197,20 +200,20 @@ export function useSky(canvas: RefObject<HTMLCanvasElement | null>, horizon: Ref
       clock += dt;
       lookX += (toX - lookX) * (1 - Math.exp(-dt * 3));
       lookY += (toY - lookY) * (1 - Math.exp(-dt * 3));
-      s3.pulse = Math.max(0, s3.pulse - dt * 0.75);
-      if (s3.stream >= 0) s3.stream = s3.stream > 1.1 ? -1 : s3.stream + dt * 0.5;
+      s3.pulse = Math.max(0, s3.pulse - dt * 1.2);
+      if (s3.stream >= 0) s3.stream = s3.stream > 1.1 ? -1 : s3.stream + dt * 0.85;
 
       const held = clock - c.hand < IDLE;
       if (acting || held) {
         if (c.play && !held) {
-          c.t += dt;
+          c.t += dt * SPEED;
           if (c.t > PATH_LENGTH + 1.6) start();
           else c.want = pathAt(c.t);
         }
         const cur = sim.current;
         const before = cur.runs;
-        const go = (c.want - cur.price) * (1 - Math.exp(-dt * (held ? 9 : 14)));
-        step(cur, cur.price + Math.max(-900 * dt, Math.min(900 * dt, go)), dt);
+        const go = (c.want - cur.price) * (1 - Math.exp(-dt * (held ? 12 : 20)));
+        step(cur, cur.price + Math.max(-1500 * dt, Math.min(1500 * dt, go)), dt * SPEED);
         if (cur.runs !== before) {
           setRan(true);
           s3.pulse = 1;
@@ -223,7 +226,7 @@ export function useSky(canvas: RefObject<HTMLCanvasElement | null>, horizon: Ref
         const words = say(cur);
         setText((t) => (t === words ? t : words));
       }
-      paint(1 - Math.exp(-dt * 5), dt);
+      paint(1 - Math.exp(-dt * 8), dt);
     };
 
     /** Reduced motion: nothing moves by itself, each change is drawn once. */
@@ -250,6 +253,28 @@ export function useSky(canvas: RefObject<HTMLCanvasElement | null>, horizon: Ref
       last = performance.now();
       raf = requestAnimationFrame(frame);
     }
+
+    // One scroll is one step between the first screen and the plan, however hard: the page jumps to the other one (it is
+    // pinned, so nothing but the planet is seen to move) and the rest of that scroll, its momentum too, is ignored.
+    // Below the plan the page scrolls as any other. Touch has the same from CSS (scroll-snap).
+    let [until, seen, size_, sum] = [0, 0, 0, 0];
+    const wheel = (e: WheelEvent) => {
+      if (!pinned || !e.cancelable || e.ctrlKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+      const [t, d] = [performance.now(), Math.abs(e.deltaY)];
+      const again = t - seen > 150 || (t > until && d > size_ * 1.6 + 4); // a new scroll: after a pause, or it speeds up again
+      [seen, size_] = [t, d];
+      if (until && !again) return e.preventDefault();
+      if (again) [until, sum] = [0, 0];
+      const y = window.scrollY - from;
+      if (e.deltaY > 0 ? now === "plan" : y > travel + 1 || y <= 0) return; // on from the plan, or back to it
+      e.preventDefault();
+      sum += e.deltaY;
+      if (Math.abs(sum) < 12) return; // a finger resting on the trackpad
+      until = t + 700;
+      window.scrollTo({ top: from + (sum > 0 ? travel : 0), behavior: "instant" });
+    };
+    const stage_ = pin.current!;
+    stage_.addEventListener("wheel", wheel, { passive: false });
 
     // drag anywhere on the sky: out = a higher price, in = a lower one
     const area = demo.current!;
@@ -281,6 +306,7 @@ export function useSky(canvas: RefObject<HTMLCanvasElement | null>, horizon: Ref
       ro.disconnect();
       window.removeEventListener("resize", measure);
       window.removeEventListener("scroll", onScroll);
+      stage_.removeEventListener("wheel", wheel);
       area.removeEventListener("pointerdown", down);
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);

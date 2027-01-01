@@ -7,7 +7,7 @@ export const metadata: Metadata = { title: "Your positions · Alucard", descript
 
 export default function Page() {
   return (
-    <InBrowser title="Your positions" text={description}>
+    <InBrowser narrow title="Your positions" text={description}>
       <Positions />
     </InBrowser>
   );

@@ -1,87 +1,31 @@
 "use client";
 
 // Home: check a wallet, see a plan at work, what it costs, leave an email. Everything else is in the docs.
-import { ArrowRight, Loader2, Pause, Play } from "lucide-react";
+import { ArrowRight, ChevronDown, Loader2, Pause, Play, Wallet } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useRef, useState, useTransition } from "react";
-import { Mark } from "@/components/Mark";
+import { useRef } from "react";
 import Waitlist from "@/components/Waitlist";
-import { looksLikeWallet, useConnected, walletPath } from "@/components/WalletCheck";
+import { short, useWalletBox } from "@/components/WalletCheck";
 import { PARTS } from "@/components/cosmos/sim";
 import { useSky } from "@/components/cosmos/useSky";
 import { CONTACT_X, FEE } from "@/lib/facts";
 
 const GITHUB = "https://github.com/Ronnieraj37/alucard";
 
-function Nav() {
-  return (
-    <header className="lo-nav">
-      <div className="lo-nav-in">
-        <Link href="/" className="flex shrink-0 items-center gap-2.5" aria-label="Alucard home">
-          <Mark size={26} />
-          <span className="text-[15px] font-semibold tracking-tight">Alucard</span>
-        </Link>
-        <nav className="flex items-center gap-0.5">
-          <Link href="/wallet" className="lo-navlink">
-            Check
-          </Link>
-          <Link href="/pool" className="lo-navlink">
-            Pool
-          </Link>
-          <Link href="/docs" className="lo-navlink">
-            Docs
-          </Link>
-        </nav>
-      </div>
-    </header>
-  );
-}
-
 function WalletForm() {
-  const router = useRouter();
-  const mine = useConnected();
-  const [text, setText] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [opening, start] = useTransition(); // until the report's page is there
-  const go = (e: React.FormEvent) => {
-    e.preventDefault();
-    const t = text.trim();
-    if (!looksLikeWallet(t)) return setError("Paste a wallet address (0x…), an ENS name or a Uniswap position link.");
-    start(() => router.push(walletPath(t)));
-  };
+  const box = useWalletBox();
   return (
-    <form action="/wallet" className="lo-check" onSubmit={go} noValidate>
+    <form action="/wallet" className="lo-check" onSubmit={box.submit} noValidate>
       <label htmlFor="wallet" className="sr-only">
         Wallet, ENS name or Uniswap position link
       </label>
-      <input
-        id="wallet"
-        name="w"
-        value={text}
-        onChange={(e) => {
-          setText(e.target.value);
-          setError(null);
-        }}
-        placeholder="Wallet address or ENS name"
-        autoComplete="off"
-        spellCheck={false}
-        aria-invalid={!!error}
-        aria-describedby="wallet-note"
-      />
-      <button type="submit" className="lo-btn lo-btn-primary" disabled={opening}>
-        Check wallet {opening ? <Loader2 className="h-4 w-4 animate-spin" aria-label="Opening" /> : <ArrowRight className="h-4 w-4" />}
+      <input id="wallet" {...box.input} placeholder={box.mine ? `${short(box.mine)} (yours)` : "Wallet address or ENS name"} aria-describedby="wallet-note" />
+      <button type="submit" className="lo-btn lo-btn-primary" disabled={box.opening}>
+        {box.connects ? "Connect wallet" : "Check wallet"}
+        {box.opening ? <Loader2 className="h-4 w-4 animate-spin" aria-label="Opening" /> : box.connects ? <Wallet className="h-4 w-4" /> : <ArrowRight className="h-4 w-4" />}
       </button>
-      <p id="wallet-note" className={error ? "bad" : undefined}>
-        {error ?? "Nothing to connect or sign."}
-        {mine && !error && (
-          <>
-            {" "}
-            <button type="button" className="underline underline-offset-4" disabled={opening} onClick={() => start(() => router.push(`/wallet/${mine}`))}>
-              Check my connected wallet
-            </button>
-          </>
-        )}
+      <p id="wallet-note" className={box.error ? "bad" : undefined}>
+        {box.error ?? (box.mine ? "Or paste another address. Nothing to sign." : "Or paste any address. Nothing to sign.")}
       </p>
     </form>
   );
@@ -100,8 +44,9 @@ export default function Landing() {
   const { label } = sky;
   return (
     <div className="lo-page">
-      <Nav />
       <div className="lo-stage">
+        <i className="lo-stop" />
+        <i className="lo-stop plan" id="plan" />
         <div className="lo-pin" ref={pin} data-act={sky.act}>
           <canvas ref={canvas} className="lo-sky" aria-hidden="true" />
           <section className="lo-hero" inert={sky.act === "plan"}>
@@ -114,6 +59,9 @@ export default function Landing() {
               <p className="lo-lead">See how your Uniswap positions did, and how a plan would have changed it.</p>
               <WalletForm />
             </div>
+            <a href="#plan" className="lo-more" aria-label="See a plan at work">
+              <ChevronDown className="h-5 w-5" />
+            </a>
           </section>
 
           <section className="lo-demo" ref={demo} inert={sky.act === "hero"}>
@@ -121,7 +69,7 @@ export default function Landing() {
               <span ref={label("line")} className="rule">
                 <b ref={label("lineT")} />
               </span>
-              <span ref={label("line2")} className="rule">
+              <span ref={label("line2")} className="rule" data-part="take">
                 <b ref={label("line2T")} />
               </span>
               <span ref={label("wallet")} className="mid">
@@ -133,30 +81,31 @@ export default function Landing() {
                 </b>
               </span>
             </div>
-            <div className="lo-wrap lo-demo-copy">
+            <div className="lo-wrap lo-demo-in">
               <h2 className="lo-h2">
                 Give the next one <em>a plan.</em>
               </h2>
-            </div>
-            <div className="lo-wrap lo-dock-wrap">
-              <p className="lo-say" aria-live={sky.playing ? "off" : "polite"}>
-                {sky.text}
-              </p>
-              <div className="lo-plan" role="group" aria-label="A plan, in four parts">
-                {PARTS.map((r) => (
-                  <button key={r.id} type="button" data-on={sky.part === r.id} aria-pressed={sky.part === r.id} onClick={() => sky.play(r.id)}>
-                    {r.name}
-                  </button>
-                ))}
-                {!sky.still && (
-                  <button type="button" className="icon" onClick={sky.toggle} aria-label={sky.playing ? "Pause the animation" : "Play the animation"}>
-                    {sky.playing ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
-                  </button>
-                )}
+              <div className="lo-dock">
+                <div className="lo-plan" role="group" aria-label="A plan, in three parts">
+                  {PARTS.map((r) => (
+                    <button key={r.id} type="button" data-part={r.id} data-on={sky.part === r.id} aria-pressed={sky.part === r.id} onClick={() => sky.play(r.id)}>
+                      <b>{r.name}</b>
+                      <span>{r.text}</span>
+                    </button>
+                  ))}
+                </div>
+                <div className="lo-now">
+                  {!sky.still && (
+                    <button type="button" onClick={sky.toggle} aria-label={sky.playing ? "Pause the animation" : "Play the animation"}>
+                      {sky.playing ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
+                    </button>
+                  )}
+                  <p aria-live={sky.playing ? "off" : "polite"}>{sky.text}</p>
+                </div>
+                <p className="lo-note">
+                  A simulation. <Link href="/pool/new">Try it on testnet</Link>
+                </p>
               </div>
-              <p className="lo-note">
-                A simulation. <Link href="/pool/new">Try it on testnet</Link>
-              </p>
             </div>
           </section>
         </div>

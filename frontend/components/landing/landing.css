@@ -2,14 +2,13 @@
    position: how far from the planet is the price, the bright band is the range (components/cosmos). */
 .lo-page{ position: relative; color: var(--ink); font-size: 17px; overflow-x: clip; }
 
-/* nav: the app's floating pill */
-.lo-nav{ position: fixed; inset: 0 0 auto; z-index: 40; padding: 12px 12px 0; }
-/* what scrolls up fades out behind the pill */
-.lo-nav::before{ content: ""; position: absolute; inset: 0 0 auto; z-index: -1; height: 96px; background: linear-gradient(rgba(5, 7, 26, 0.95) 40%, transparent); pointer-events: none; }
-.lo-nav-in{ margin: 0 auto; max-width: 1200px; height: 56px; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 8px 0 16px;
-  border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.1); background: rgba(8, 10, 32, 0.94); box-shadow: 0 20px 50px -30px rgba(0, 0, 0, 0.9); }
-.lo-navlink{ padding: 8px 12px; border-radius: 999px; font-size: 14px; color: var(--muted); transition: color 0.2s, background-color 0.2s; }
-.lo-navlink:hover{ color: #fff; background: rgba(255, 255, 255, 0.05); }
+/* a hard swipe stops at each screen (a mouse or a trackpad: see `wheel` in useSky). Not on a very low screen: there they are longer */
+@media (hover: none) and (pointer: coarse) and (min-height: 541px){
+  html:has(.lo-page){ scroll-snap-type: y mandatory; }
+  .lo-stop, .lo-sec, .lo-end{ scroll-snap-align: start; scroll-snap-stop: always; }
+}
+.lo-stop{ position: absolute; top: 0; height: 100svh; width: 1px; pointer-events: none; }
+.lo-stop.plan{ top: 100svh; }
 
 /* buttons */
 .lo-btn{ display: inline-flex; align-items: center; justify-content: center; gap: 10px; min-height: 48px; padding: 0 24px; border-radius: 999px; font-size: 15px; font-weight: 600; white-space: nowrap;
@@ -27,20 +26,23 @@
 
 /* the stage: the first screen and the plan, in one place. It holds still while you scroll from one to the other, so each
    is always whole on the screen (data-act, set in useSky). */
-.lo-stage{ height: 165svh; }
+.lo-stage{ position: relative; height: 200svh; }
 .lo-pin{ position: sticky; top: 0; z-index: 1; height: 100svh; }
-.lo-hero, .lo-demo{ position: absolute; inset: 0; display: flex; flex-direction: column; transition: opacity 0.5s ease; will-change: opacity; }
+.lo-hero, .lo-demo{ position: absolute; inset: 0; display: flex; flex-direction: column; transition: opacity 0.3s ease; will-change: opacity; }
 .lo-hero{ padding: 84px 0 24px; }
-.lo-hero > *, .lo-demo-copy, .lo-dock-wrap{ will-change: transform; transition: transform 0.8s cubic-bezier(0.33, 1, 0.68, 1); }
+.lo-hero > *, .lo-demo-in{ will-change: transform; transition: transform 0.45s cubic-bezier(0.33, 1, 0.68, 1); }
 /* drag the sky to move the price */
-.lo-demo{ justify-content: space-between; gap: 16px; padding: clamp(84px, 12vh, 116px) 0 24px; cursor: grab; touch-action: pan-y; user-select: none; }
+.lo-demo{ justify-content: center; padding: 84px 0 24px; cursor: grab; touch-action: pan-y; user-select: none; }
 .lo-demo.held{ cursor: grabbing; }
-.lo-pin[data-act="plan"] .lo-hero, .lo-pin[data-act="hero"] .lo-demo{ opacity: 0; pointer-events: none; transition: opacity 0.35s ease; }
+.lo-pin[data-act="plan"] .lo-hero, .lo-pin[data-act="hero"] .lo-demo{ opacity: 0; pointer-events: none; transition: opacity 0.2s ease; }
 .lo-pin[data-act="plan"] .lo-hero > *{ transform: translateY(-16px); }
-.lo-pin[data-act="hero"] :is(.lo-demo-copy, .lo-dock-wrap){ transform: translateY(16px); }
-.lo-pin[data-act="plan"] .lo-demo{ transition-delay: 0.25s; }
-.lo-demo-copy{ cursor: auto; user-select: text; text-align: center; text-shadow: 0 2px 28px rgba(5, 7, 26, 0.9); }
-.lo-demo-copy .lo-h2{ font-size: clamp(2.5rem, min(5vw, 9vh), 4.6rem); }
+.lo-pin[data-act="hero"] .lo-demo-in{ transform: translateY(16px); }
+.lo-pin[data-act="plan"] .lo-demo{ transition-delay: 0.1s; }
+.lo-demo-in{ display: flex; flex-direction: column; gap: clamp(20px, 4vh, 40px); text-shadow: 0 2px 28px rgba(5, 7, 26, 0.9); pointer-events: none; }
+.lo-demo-in > *{ max-width: min(27rem, 40vw); }
+.lo-demo-in :is(a, button){ pointer-events: auto; }
+.lo-demo-in .lo-h2{ font-size: clamp(2.5rem, min(5.2vw, 9.5vh), 5rem); text-wrap: wrap; }
+.lo-demo-in em{ white-space: nowrap; }
 .lo-hero-copy{ position: relative; margin-block: auto; cursor: auto; user-select: text; text-shadow: 0 2px 28px rgba(5, 7, 26, 0.9), 0 0 48px rgba(5, 7, 26, 0.72); }
 .lo-h1{ margin-top: 20px; font-family: var(--font-instrument), "Times New Roman", serif; font-weight: 400; font-size: clamp(3.2rem, min(7.6vw, 14.5vh), 8rem); line-height: 0.92; letter-spacing: -0.015em; }
 .lo-lead{ margin-top: 24px; max-width: 27rem; font-size: clamp(16px, 1.4vw, 19px); line-height: 1.55; color: var(--ink2); }
@@ -50,31 +52,53 @@
 .lo-marks{ position: absolute; inset: 0; overflow: hidden; pointer-events: none; font-size: 12.5px; }
 /* hidden until the sky places them (it sets their opacity): before that they would sit in the top-left corner */
 .lo-marks > span{ position: absolute; left: 0; top: 0; opacity: 0; transition: opacity 0.4s; will-change: transform; }
-.lo-marks b{ position: absolute; left: 0; top: 10px; transform: translateX(-50%); padding: 3px 9px; border-radius: 999px; font-weight: 500; white-space: nowrap; color: var(--ink2); background: rgba(5, 7, 26, 0.72); }
-.lo-marks .rule b{ color: #ffc98f; }
-.lo-marks .price b{ top: 16px; padding: 5px 12px; font-size: 14px; color: #140a2e; background: linear-gradient(180deg, #fff, #eadfff); }
+.lo-marks b{ position: absolute; left: 0; top: 0; transform: translate(-50%, -50%); padding: 5px 12px; border-radius: 999px; font-size: 13px; font-weight: 600; white-space: nowrap; color: #08091f; background: var(--part, #c9dcff); }
+.lo-marks .price b{ top: 16px; transform: translateX(-50%); font-size: 14px; color: #140a2e; background: linear-gradient(180deg, #fff, #eadfff); }
 .lo-marks .price i{ font-style: normal; font-weight: 650; }
+.lo-page [data-part="stop"]{ --part: #ffb273; }
+.lo-page [data-part="back"]{ --part: #a9cbff; }
+.lo-page [data-part="take"]{ --part: #7fe8bb; }
 
-/* the plan: what is going on now, and its four parts */
-.lo-dock-wrap{ display: flex; flex-direction: column; align-items: center; gap: 16px; cursor: default; text-align: center; }
-.lo-say{ min-height: 1.5em; font-size: 17px; color: var(--ink); }
-.lo-plan{ display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
-.lo-plan button{ min-height: 42px; padding: 0 18px; border-radius: 999px; font-size: 14.5px; color: var(--ink2); background: rgba(14, 16, 48, 0.85); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14); transition: background-color 0.4s, box-shadow 0.4s, color 0.4s; }
-.lo-plan button[data-on="true"]{ color: #fff; background: rgba(90, 40, 84, 0.95); box-shadow: inset 0 0 0 1px rgba(247, 168, 207, 0.6); }
-.lo-plan .icon{ display: grid; place-items: center; width: 42px; padding: 0; }
-@media (hover: hover) { .lo-plan button:hover{ color: #fff; } }
+/* the plan: its three parts in the colours of their orbits, and what is going on now */
+.lo-plan{ display: flex; flex-direction: column; gap: 6px; margin-left: -18px; }
+.lo-plan button{ position: relative; display: block; padding: 12px 18px 12px 34px; border-radius: 16px; text-align: left; transition: background-color 0.2s; }
+.lo-plan button::before{ content: ""; position: absolute; left: 18px; top: 14px; bottom: 14px; width: 3px; border-radius: 3px; background: var(--part); opacity: 0.45; transition: opacity 0.2s, box-shadow 0.2s; }
+.lo-plan b{ display: block; font-size: 17px; font-weight: 600; color: var(--ink); transition: color 0.2s; }
+.lo-plan span{ display: block; margin-top: 2px; font-size: 15px; line-height: 1.45; color: var(--ink2); }
+.lo-plan button[data-on="true"]{ background: rgba(255, 255, 255, 0.07); }
+.lo-plan button[data-on="true"] b{ color: var(--part); }
+.lo-plan button[data-on="true"]::before{ opacity: 1; box-shadow: 0 0 14px var(--part); }
+@media (hover: hover) { .lo-plan button:hover{ background: rgba(255, 255, 255, 0.05); } }
+.lo-now{ display: flex; align-items: center; gap: 12px; min-height: 40px; margin-top: 18px; font-size: 15px; line-height: 1.35; color: var(--ink); }
+.lo-now button{ display: grid; flex: none; place-items: center; width: 40px; height: 40px; border-radius: 999px; color: var(--ink2); background: rgba(14, 16, 48, 0.85); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14); }
+.lo-now button:hover{ color: #fff; }
+.lo-dock .lo-note{ margin-top: 14px; }
+/* more below */
+.lo-more{ position: absolute; left: 50%; bottom: 20px; display: grid; place-items: center; width: 44px; height: 44px; margin-left: -22px; border-radius: 999px; color: var(--ink2); }
+.lo-more:hover{ color: #fff; }
 .lo-note{ text-wrap: balance; font-size: 14px; color: var(--muted); }
 .lo-note a{ color: var(--ink2); text-decoration: underline; text-underline-offset: 3px; }
 
 @media (max-width: 899px){
-  .lo-demo{ padding: 84px 0 20px; }
+  .lo-demo{ padding: 84px 0 16px; }
+  .lo-demo-in{ flex: 1; justify-content: space-between; gap: 0; }
+  .lo-demo-in > *{ max-width: none; }
+  .lo-demo-in .lo-h2{ font-size: clamp(2.3rem, 11vw, 4rem); }
+  .lo-marks b, .lo-marks .price b{ padding: 3px 9px; font-size: 12px; }
+  .lo-plan{ gap: 0; margin-inline: -10px; }
+  .lo-plan button{ padding: 7px 10px 7px 26px; }
+  .lo-plan button::before{ left: 10px; top: 10px; bottom: 10px; }
+  .lo-plan b{ font-size: 15.5px; }
+  .lo-plan span{ font-size: 14px; line-height: 1.35; }
+  .lo-now{ margin-top: 8px; font-size: 14px; }
+  .lo-dock .lo-note{ margin-top: 6px; }
+  .lo-more{ bottom: 8px; }
   .lo-hero-copy{ margin: 0 auto; }
   .lo-hero-copy .lo-lead{ margin-top: 14px; }
   .lo-h1{ font-size: clamp(2.7rem, 13.5vw, 5rem); }
-  .lo-plan button{ padding: 0 14px; font-size: 14px; }
 }
 
-.lo-sec{ position: relative; padding-top: clamp(72px, 14vh, 140px); padding-bottom: clamp(72px, 14vh, 140px); text-align: center; }
+.lo-sec{ position: relative; display: flex; min-height: 100svh; flex-direction: column; justify-content: center; padding-top: clamp(72px, 14vh, 140px); padding-bottom: clamp(72px, 14vh, 140px); text-align: center; }
 .lo-h2{ font-family: var(--font-instrument), "Times New Roman", serif; font-weight: 400; font-size: clamp(2.5rem, 4.8vw, 4.4rem); line-height: 1; letter-spacing: -0.015em; text-wrap: balance; }
 .lo-p{ max-width: 36rem; font-size: clamp(16px, 1.3vw, 18px); line-height: 1.6; color: var(--ink2); }
 
@@ -111,7 +135,7 @@
 .lo-check input{ flex: 1 1 18rem; min-height: 52px; padding: 0 20px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.22); background: rgba(9, 11, 34, 0.88); color: var(--ink); font-size: 15.5px; font-family: var(--font-geist-mono), ui-monospace, monospace; }
 .lo-check input::placeholder{ color: var(--muted2); font-family: var(--font-geist), system-ui, sans-serif; }
 .lo-check input:focus{ outline: none; border-color: var(--glow); box-shadow: 0 0 0 3px rgba(247, 168, 207, 0.22); }
-.lo-check .lo-btn{ min-height: 52px; }
+.lo-check .lo-btn{ min-width: 180px; min-height: 52px; } /* as wide for "Connect wallet" as for "Check wallet" */
 .lo-check p{ flex-basis: 100%; text-wrap: balance; padding-left: 20px; font-size: 13px; color: var(--ink2); }
 .lo-check p.bad{ color: var(--amber); }
 .lo-end .lo-check{ margin: 28px auto 0; justify-content: center; }
@@ -131,5 +155,5 @@
   .lo-pin{ position: relative; }
   .lo-hero, .lo-demo{ position: relative; inset: auto; min-height: 100svh; opacity: 1 !important; }
   .lo-demo{ min-height: 560px; }
-  .lo-pin :is(.lo-hero > *, .lo-demo-copy, .lo-dock-wrap){ transform: none !important; }
+  .lo-pin :is(.lo-hero > *, .lo-demo-in){ transform: none !important; }
 }

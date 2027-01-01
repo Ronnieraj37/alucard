@@ -1,10 +1,9 @@
-# Builds the contracts (fails over the 24,576-byte limit), runs every Foundry test and the app's own checks.
-# The Base fork tests need an RPC and skip themselves here; run them by hand (audits/README.md).
+# Runs on every push. The parts run side by side; all of it takes about as long as the slowest one.
+# After the site is deployed, live.yml checks the live one; the long tests are in weekly.yml.
 name: test
 
 on:
   push:
-    branches: [main]
   pull_request:
   workflow_dispatch:
 
@@ -16,7 +15,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  test:
+  # Builds the contracts (fails over the 24,576-byte limit) and runs every Foundry test. The tests that need a node are in weekly.yml.
+  contracts:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -39,5 +39,45 @@ jobs:
         working-directory: frontend
       - run: forge build --sizes src
       - run: forge test
-      - run: npm run check
+
+  # Known kinds of contract bugs. script/slither.py lists what was looked at and is fine.
+  slither:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: v1.7.1
+      - run: pipx install slither-analyzer==0.11.4
+      - run: python3 script/slither.py
+
+  # Types, facts (the app's numbers against the contracts), the Python services, a production build, and the pages in Chrome.
+  app:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
         working-directory: frontend
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci --ignore-scripts
+      - run: npm run setup:api
+      - run: npm run check
+      - run: npm run build
+      - run: |
+          npm start &
+          curl --retry 30 --retry-delay 1 --retry-connrefused -sSfo /dev/null http://localhost:3000
+          npm run test:pages
+      # only what is known to be critical stops a push: the wallet library brings older packages we cannot update ourselves
+      - run: npm audit --omit=dev --audit-level=critical

@@ -11,7 +11,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ w
   const w = (await searchParams).w?.trim();
   if (w) redirect(`/wallet/${encodeURIComponent(w)}`);
   return (
-    <InBrowser title="Check a wallet" text={description}>
+    <InBrowser narrow title="Check a wallet" text={description}>
       <WalletStart />
     </InBrowser>
   );
