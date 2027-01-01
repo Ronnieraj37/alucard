@@ -11,8 +11,9 @@ on:
 permissions:
   contents: read
 
+# previews of other branches report here too: they are skipped below, and must not cancel a real check
 concurrency:
-  group: live
+  group: live-${{ (github.event_name != 'status' || (github.event.context == 'Vercel' && github.event.state == 'success' && contains(github.event.branches.*.name, 'main'))) && 'site' || github.run_id }}
   cancel-in-progress: true
 
 jobs:
@@ -31,7 +32,8 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci --ignore-scripts
         working-directory: frontend
-      - run: npm run test:pages
+      - run: npm run test:pages | tee pages.log || { grep -E "✖|Error" pages.log | sort -u | sed "s/^/::error::/"; exit 1; }
+        shell: bash
         working-directory: frontend
         env:
           BASE_URL: https://www.alucard.finance

@@ -46,7 +46,8 @@ for (const width of [1280, 390])
 
 test("home: one hard scroll goes to the plan, not past it", async () => {
   const { page } = await open("/");
-  await page.locator('.lo-pin[data-act="hero"]').waitFor();
+  // until the page's script runs (it sizes the canvas), the page scrolls as any other
+  await page.waitForFunction(() => document.querySelector<HTMLCanvasElement>("canvas.lo-sky")!.width !== 300);
   await page.waitForTimeout(500);
   await page.mouse.move(300, 500);
   for (let i = 0; i < 20; i++) await page.mouse.wheel(0, 240);
@@ -113,9 +114,9 @@ async function summary(page: Page) {
   const card = page.locator("section.card").first();
   const said: string[] = [];
   for (const end = Date.now() + 25_000; Date.now() < end; await wait(60)) {
-    const text = await card.innerText({ timeout: 200 }).catch(() => "");
+    const [text, busy] = await card.evaluate((e) => [(e as HTMLElement).innerText, e.ariaBusy], null, { timeout: 200 }).catch(() => ["", null]);
     if (text && text !== said.at(-1)) said.push(text);
-    if (text && (await card.getAttribute("aria-busy")) === "false") return said;
+    if (text && busy === "false") return said;
   }
   throw new Error(`still working: ${said.at(-1)}`);
 }

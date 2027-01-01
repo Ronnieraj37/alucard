@@ -69,6 +69,7 @@ export function useSky(canvas: RefObject<HTMLCanvasElement | null>, horizon: Ref
     let [w, h, raf, last, clock, slow, quality] = [0, 0, 0, 0, 20, 0, 1.5];
     let [lookX, lookY, toX, toY, from, travel, tall, endAt, endH, turn] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
     let [pinned, now, acting] = [true, "hero" as Act, false]; // acting: the plan is on the screen
+    let beat = 16; // how long a frame takes here at its slowest, in ms
     let [trip, speed] = [0, 0]; // from beside the headline (0) to the plan (1), on a spring: it starts and stops softly
     let poses: Record<Act | "end", View>;
     const s3: Scene = { lo: 0, hi: 0, price: 0, lines: [0, 0], left: 1, fees: 0, pulse: 0, stream: -1, moon: [0, 0], wallet: [0, 0, 0] };
@@ -189,6 +190,7 @@ export function useSky(canvas: RefObject<HTMLCanvasElement | null>, horizon: Ref
       const real = (now - last) / 1000;
       last = now;
       if (document.hidden) return;
+      beat = Math.max(real * 1000, beat * 0.95);
       const dt = Math.min(0.033, real);
       // a slow machine gets fewer pixels
       slow = real > 0.024 && real < 0.2 ? slow + 1 : Math.max(0, slow - 0.5);
@@ -260,8 +262,8 @@ export function useSky(canvas: RefObject<HTMLCanvasElement | null>, horizon: Ref
     let [until, seen, size_, sum] = [0, 0, 0, 0];
     const wheel = (e: WheelEvent) => {
       if (!pinned || !e.cancelable || e.ctrlKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
-      const [t, d] = [performance.now(), Math.abs(e.deltaY)];
-      const again = t - seen > 150 || (t > until && d > size_ * 1.6 + 4); // a new scroll: after a pause, or it speeds up again
+      const [t, d] = [e.timeStamp, Math.abs(e.deltaY)];
+      const again = t > until && (t - seen > Math.max(150, Math.min(beat * 5, 900)) || d > size_ * 1.6 + 4); // a new scroll: after a pause (a slow computer sends them late), or it speeds up again
       [seen, size_] = [t, d];
       if (until && !again) return e.preventDefault();
       if (again) [until, sum] = [0, 0];
