@@ -191,11 +191,11 @@ export function tryLink(pos: WalletPosition, idea: PlanIdea, testnetPrice: (p: P
   return rules ? `/pool/new?p=${pack({ pool, price, range, rules })}` : null;
 }
 
-/** Uniswap's position managers (v3, v4) and a public node, on each network the check reads. */
-const OWNERS: Record<Network, { nft: Record<3 | 4, string>; rpc: string }> = {
-  ethereum: { nft: { 3: "0xc36442b4a4522e871399cd717abdd847ab11fe88", 4: "0xbd216513d74c8cf14cf4747e6aaa6420ff64ee9e" }, rpc: "https://eth-mainnet.public.blastapi.io" },
-  base: { nft: { 3: "0x03a520b32c04bf3beef7beb72e919cf822ed34f1", 4: "0x7c5f5a4bbd8fd63184577525326123b519429bdc" }, rpc: "https://base-mainnet.public.blastapi.io" },
-  arbitrum: { nft: { 3: "0xc36442b4a4522e871399cd717abdd847ab11fe88", 4: "0xd88f38f930b7952f2db2432cb002e7abbf3dd869" }, rpc: "https://arbitrum-one.public.blastapi.io" },
+/** Uniswap's position managers (v3, v4) and two public nodes, on each network the check reads. The second is asked when the first does not answer. */
+const OWNERS: Record<Network, { nft: Record<3 | 4, string>; rpcs: string[] }> = {
+  ethereum: { nft: { 3: "0xc36442b4a4522e871399cd717abdd847ab11fe88", 4: "0xbd216513d74c8cf14cf4747e6aaa6420ff64ee9e" }, rpcs: ["https://eth-mainnet.public.blastapi.io", "https://ethereum-rpc.publicnode.com"] },
+  base: { nft: { 3: "0x03a520b32c04bf3beef7beb72e919cf822ed34f1", 4: "0x7c5f5a4bbd8fd63184577525326123b519429bdc" }, rpcs: ["https://base-mainnet.public.blastapi.io", "https://base-rpc.publicnode.com"] },
+  arbitrum: { nft: { 3: "0xc36442b4a4522e871399cd717abdd847ab11fe88", 4: "0xd88f38f930b7952f2db2432cb002e7abbf3dd869" }, rpcs: ["https://arbitrum-one.public.blastapi.io", "https://arbitrum-one-rpc.publicnode.com"] },
 };
 const NET_NAMES: Record<string, Network> = { ethereum: "ethereum", mainnet: "ethereum", base: "base", arbitrum: "arbitrum", arbitrum_one: "arbitrum" };
 export type PositionRef = { net: Network; v: 3 | 4; id: string };
@@ -229,17 +229,20 @@ export const positionKey = (p: PositionRef) => `${p.net}-v${p.v}-${p.id}`;
 
 /** Who holds a position now: the wallet to check. (A vault or a smart wallet can hold it too: then that is what opens.) */
 async function ownerOf({ net, v, id }: PositionRef): Promise<`0x${string}`> {
-  const { nft, rpc } = OWNERS[net];
+  const { nft, rpcs } = OWNERS[net];
   const call = { jsonrpc: "2.0", id: 1, method: "eth_call", params: [{ to: nft[v], data: `0x6352211e${BigInt(id).toString(16).padStart(64, "0")}` }, "latest"] };
   const down = `Position #${id} could not be looked up just now. Try again, or paste the owner's wallet.`;
-  let out: { result?: unknown; error?: { message?: string } };
-  try {
-    const res = await fetch(rpc, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(call), cache: "no-store", signal: AbortSignal.timeout(8000) });
-    if (!res.ok) throw new Error(down);
-    out = await res.json();
-  } catch {
+  type Answer = { result?: unknown; error?: { message?: string } };
+  const ask = async (rpc: string): Promise<Answer> => {
+    const res = await fetch(rpc, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(call), cache: "no-store", signal: AbortSignal.timeout(6000) });
+    const a: Answer = res.ok ? await res.json() : {};
+    // a node that refuses says nothing about the position
+    if (a.result || /revert/i.test(a.error?.message ?? "")) return a;
     throw new Error(down);
-  }
+  };
+  const out = await ask(rpcs[0]).catch(() => ask(rpcs[1])).catch((): Answer => {
+    throw new Error(down);
+  });
   if (out.error) {
     // ownerOf reverts for a token that was never made or was burned; any other error is the node's
     if (/revert/i.test(out.error.message ?? "")) throw new Error(`There is no Uniswap v${v} position #${id} on ${NETWORKS[net]} now (it was never made, or it was closed and burned). Paste the owner's wallet instead.`);
@@ -253,13 +256,13 @@ async function ownerOf({ net, v, id }: PositionRef): Promise<`0x${string}`> {
 /** An address, an ENS name, or a Uniswap position link, made into the wallet to check. */
 export async function resolveWallet(text: string): Promise<`0x${string}`> {
   const t = text.trim();
-  const { isAddress, createPublicClient, http } = await import("viem");
+  const { isAddress, createPublicClient, fallback, http } = await import("viem");
   if (isAddress(t)) return t;
   const pos = positionOf(t);
   if (pos) return ownerOf(pos);
   if (!/^[^\s/]+\.[a-z]{2,}$/i.test(t)) throw new Error("That is not a wallet address (0x and 40 characters) or an ENS name.");
   const [{ mainnet }, { normalize }] = await Promise.all([import("viem/chains"), import("viem/ens")]);
-  const client = createPublicClient({ chain: mainnet, transport: http("https://rpc.mevblocker.io") });
+  const client = createPublicClient({ chain: mainnet, transport: fallback([http("https://rpc.mevblocker.io"), http("https://ethereum-rpc.publicnode.com")]) });
   let a: `0x${string}` | null = null;
   try {
     a = await client.getEnsAddress({ name: normalize(t) });
