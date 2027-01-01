@@ -171,7 +171,11 @@ test("the live services answer", { skip: !LIVE && "only on the live site" }, asy
   assert.equal(backtest.ok, true);
   // a closed position: its result never changes
   const { page } = await open("/wallet/ethereum-v3-1260535");
-  await page.getByText("−$181,880").first().waitFor({ timeout: 90_000 });
+  await page
+    .getByText("−$181,880")
+    .first()
+    .waitFor({ timeout: 120_000 })
+    .catch(async () => assert.fail(`no result: ${(await page.locator("main").innerText()).replace(/\s+/g, " ").slice(0, 250)}`));
   const pool = await open("/pool");
   await pool.page.getByRole("button", { name: "Connect wallet" }).waitFor();
   await Promise.all([page.close(), pool.page.close()]);

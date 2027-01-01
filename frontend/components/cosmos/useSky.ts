@@ -192,10 +192,10 @@ export function useSky(canvas: RefObject<HTMLCanvasElement | null>, horizon: Ref
       if (document.hidden) return;
       beat = Math.max(real * 1000, beat * 0.95);
       const dt = Math.min(0.033, real);
-      // a slow machine gets fewer pixels
-      slow = real > 0.024 && real < 0.2 ? slow + 1 : Math.max(0, slow - 0.5);
-      if (slow > 40 && quality > 0.75) {
-        quality = quality > 1 ? 1 : 0.75;
+      // a slow machine gets fewer pixels, sooner the slower it is; the fewest only without a graphics card
+      slow = real > 0.024 && real < 5 ? slow + Math.min(10, real * 40) : Math.max(0, slow - 0.5);
+      if (slow > 40 && quality > (real > 0.05 ? 0.4 : 0.75)) {
+        quality = quality > 1 ? 1 : quality > 0.75 ? 0.75 : 0.4;
         slow = 0;
         size();
       }
@@ -263,7 +263,7 @@ export function useSky(canvas: RefObject<HTMLCanvasElement | null>, horizon: Ref
     const wheel = (e: WheelEvent) => {
       if (!pinned || !e.cancelable || e.ctrlKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
       const [t, d] = [e.timeStamp, Math.abs(e.deltaY)];
-      const again = t > until && (t - seen > Math.max(150, Math.min(beat * 5, 900)) || d > size_ * 1.6 + 4); // a new scroll: after a pause (a slow computer sends them late), or it speeds up again
+      const again = t > until && (t - seen > Math.max(150, Math.min(beat * 5, 2000)) || d > size_ * 1.6 + 4); // a new scroll: after a pause (a slow computer sends them late), or it speeds up again
       [seen, size_] = [t, d];
       if (until && !again) return e.preventDefault();
       if (again) [until, sum] = [0, 0];
